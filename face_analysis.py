@@ -97,13 +97,15 @@ def analyze_face(video_path, model_path, update_progress):
                     for index in LANDMARKS:
                         point = landmarks[index]
                         sample.extend((round(point.x, 6), round(point.y, 6)))
-                        matrix = (
+
+                    matrix = (
                         np.asarray(result.facial_transformation_matrixes[0])
                         if result.facial_transformation_matrixes else None
                     )
                     observation, direction = measure_frame(
                         timestamp_ms, landmarks, matrix, width, height
                     )
+
                 samples.append(sample)
                 gaze.append([timestamp_ms, *direction] if direction is not None else [timestamp_ms])
                 observations.append(asdict(observation))
