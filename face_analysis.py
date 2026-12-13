@@ -66,6 +66,9 @@ def analyze_face(video_path, model_path, update_progress):
         if not source.streams.video:
             raise ValueError("The file has no video stream.")
         origin_seconds = (source.start_time or 0) / av.time_base
+        decoder = source.streams.video[0].cctx
+        decoder.thread_count = 4
+        decoder.thread_type = "AUTO"
         duration_ms = (source.duration or 0) * 1000 / av.time_base
         with mp.tasks.vision.FaceLandmarker.create_from_options(options) as landmarker:
             for frame in source.decode(video=0):

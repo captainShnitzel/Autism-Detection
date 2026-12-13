@@ -92,7 +92,7 @@ function seekButton(ms) {
 
 function renderResults() {
   const result = state.track && state.durationMs
-    ? detectGaze(state.track.gaze, state.durationMs, reference.value) : null;
+        ? detectGaze(state.track.gaze, state.durationMs, reference.value, state.track.observations) : null;
   state.result = result;
   const eventRows = field("event-rows");
   const intervalRows = field("interval-rows");

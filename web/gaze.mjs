@@ -36,15 +36,21 @@ export function detectGaze(samples, durationMs, referenceId = "camera") {
 
     if (time > observedThrough) change(observedThrough, "uncertain");
     observedThrough = end;
-    if (!Number.isFinite(yaw) || !Number.isFinite(pitch)) {
-      change(time, "uncertain");
-      continue;
+        let nextKind = kind;
+    if (Number.isFinite(yaw) && Number.isFinite(pitch)) {
+      const offset = Math.hypot(yaw - reference.yaw, pitch - reference.pitch);
+      if (offset <= towardAngle) nextKind = "toward";
+      if (offset >= awayAngle) nextKind = "away";
+    } else {
+      const observation = observations[index];
+      const head = observation?.timestamp_ms === time ? observation.head : null;
+      if (!Number.isFinite(head?.yaw_deg)
+          || Math.abs(head.yaw_deg - reference.yaw) < 55) {
+        change(time, "uncertain");
+        continue;
+      }
+      nextKind = "away";
     }
-
-    const offset = Math.hypot(yaw - reference.yaw, pitch - reference.pitch);
-    let nextKind = kind;
-    if (offset <= towardAngle) nextKind = "toward";
-    if (offset >= awayAngle) nextKind = "away";
     if (nextKind === kind) {
       pending = null;
       continue;
