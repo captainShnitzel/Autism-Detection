@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Gaze Review v0.2</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.mjs"></script>
+</head>
+<body>
+  <header class="page-header">
+    <h1>Gaze Review</h1>
+    <div class="open-actions">
+      <form id="path-form" class="path-form">
+        <input id="source-path" aria-label="Local video path" placeholder="Paste a local video path" autocomplete="off" spellcheck="false" required>
+        <button type="submit" class="secondary">Open path</button>
+      </form>
+      <label class="select-label"><span class="sr-only">Recent projects</span>
+        <select id="recent"><option value="">Recent projects</option></select>
+      </label>
+      <button class="primary" id="open" type="button">Open video</button>
+    </div>
+  </header>
+
+  <main class="page">
+    <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+    <div class="workspace">
+      <div class="left-column">
+        <section class="panel player-panel" aria-label="Video player">
+          <div class="panel-head file-head">
+            <h2 id="filename">Recording</h2>
+            <span id="clip-length" class="muted"></span>
+          </div>
+          <div id="stage" class="stage">
+            <video id="video" playsinline preload="metadata"></video>
+            <canvas id="overlay" aria-hidden="true"></canvas>
+            <output id="gaze-label" class="gaze-label" hidden></output>
+            <p id="empty-video" class="empty-video">Open a local video to start a review.</p>
+          </div>
+          <div class="player-controls">
+            <button id="play" type="button" class="secondary" disabled>Play</button>
+            <button id="back" type="button" class="secondary" title="Step back one tenth of a second" disabled>−0.1 s</button>
+            <button id="forward" type="button" class="secondary" title="Step forward one tenth of a second" disabled>+0.1 s</button>
+            <input id="seek" type="range" min="0" max="1" value="0" aria-label="Video playhead" disabled>
+            <output id="clock" for="seek">00:00.000</output>
+            <button id="mute" type="button" class="secondary" aria-pressed="false" disabled>Mute</button>
+          </div>
+          <div class="face-controls">
+            <button id="analyze" type="button" class="secondary" hidden>Retry analysis</button>
+            <label class="check"><input id="show-overlay" type="checkbox" checked disabled> Show overlay</label>
+            <label>Dot size<input id="marker-size" type="range" min="0.5" max="3" step="0.1" value="1.2"></label>
+            <label>Dot opacity<input id="marker-opacity" type="range" min="0" max="100" step="5" value="50"></label>
+            <span id="face-status" class="muted" role="status">Open a video to analyze the full clip.</span>
+            <progress id="face-progress" max="100" hidden aria-label="Gaze analysis progress"></progress>
+          </div>
+        </section>
+
+        <section class="panel timeline-panel" aria-labelledby="timeline-title">
+          <div class="panel-head timeline-head">
+            <div>
+              <h2 id="timeline-title">Interruption rate</h2>
+              <p class="muted">Disengagements per minute of gaze</p>
+            </div>
+            <div id="clip-rate" class="clip-rate" aria-live="polite">Clip average —</div>
+          </div>
+          <div class="chart-wrap">
+            <canvas id="timeline" aria-label="Rolling rate and automatically marked disengagements. Click to seek."></canvas>
+            <div class="legend muted">
+              <span class="legend-toward">Toward reference</span>
+              <span class="legend-away">Away</span>
+              <span class="legend-uncertain">Uncertain</span>
+            </div>
+            <p id="chart-detail" class="muted chart-detail" aria-live="off"></p>
+          </div>
+        </section>
+      </div>
+
+      <div class="right-column">
+        <section class="panel review-panel" aria-labelledby="summary-title">
+          <div class="panel-head"><h2 id="summary-title">Full clip</h2></div>
+          <form id="settings-form" class="fields">
+            <label>Gaze reference<select id="reference" disabled></select></label>
+            <label>Rolling rate window (s)<input id="rolling" type="number" min="1" max="600" step="0.001" value="15" required disabled></label>
+          </form>
+          <dl class="metrics" id="metrics">
+            <div><dt>Gaze time</dt><dd id="gaze-time">—</dd></div>
+            <div><dt>Looks started</dt><dd id="looks">—</dd></div>
+            <div><dt>Disengagements</dt><dd id="breaks">—</dd></div>
+            <div><dt>Interruptions / min of gaze</dt><dd id="range-rate">—</dd></div>
+            <div><dt>Scorable footage</dt><dd id="coverage">—</dd></div>
+            <div><dt>Gaze share of scorable time</dt><dd id="gaze-share">—</dd></div>
+          </dl>
+        </section>
+
+        <section class="panel" aria-labelledby="events-title">
+          <div class="panel-head">
+            <h2 id="events-title">Detected disengagements</h2>
+          </div>
+          <p id="event-empty" class="muted event-empty">Events appear after gaze analysis.</p>
+          <div id="event-table" class="interval-table" hidden>
+            <table>
+              <thead><tr><th>Looked away at</th><th>Scorable away time</th><th>Away observed until</th></tr></thead>
+              <tbody id="event-rows"></tbody>
+            </table>
+          </div>
+          <details id="look-list" hidden>
+            <summary>Gaze intervals</summary>
+            <div class="interval-table">
+              <table>
+                <thead><tr><th>Start</th><th>End</th><th>Duration</th><th>End reason</th></tr></thead>
+                <tbody id="interval-rows"></tbody>
+              </table>
+            </div>
+          </details>
+          <div class="button-row export-actions">
+            <button id="export-events" type="button" class="secondary" disabled>Events CSV</button>
+            <button id="export-intervals" type="button" class="secondary" disabled>Intervals CSV</button>
+            <button id="export-summary" type="button" class="secondary" disabled>Summary CSV</button>
+            <button id="export-rate" type="button" class="secondary" disabled>Rolling rate CSV</button>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+</body>
+</html>

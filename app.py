@@ -1,0 +1,278 @@
+import argparse
+import json
+import os
+import re
+import sqlite3
+import subprocess
+import sys
+import threading
+import time
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+from face_analysis import GAZE_TRACK_VERSION, MODEL_PATH, run_face_worker, setup_available
+from projects import ProjectError, Projects, VIDEO_TYPES, file_identity
+
+
+WEB = Path(__file__).resolve().parent / "web"
+ASSETS = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/css"),
+          "/app.mjs": ("app.mjs", "text/javascript"), "/metrics.mjs": ("metrics.mjs", "text/javascript"),
+          "/charts.mjs": ("charts.mjs", "text/javascript"), "/gaze.mjs": ("gaze.mjs", "text/javascript")}
+PICKER = """
+import tkinter as tk
+from tkinter import filedialog
+root = tk.Tk()
+root.withdraw()
+root.attributes('-topmost', True)
+print(filedialog.askopenfilename(title='Open local recording',
+      filetypes=[('Video', ('*.mp4', '*.m4v', '*.mov', '*.webm')), ('All files', '*')]))
+root.destroy()
+"""
+
+
+class Analysis:
+    def __init__(self, projects, model):
+        self.projects = projects
+        self.model = model
+        self.lock = threading.Lock()
+        self.active = None
+        self.states = {}
+
+    def status(self, project_id):
+        project = self.projects.read(project_id)
+        with self.lock:
+            status = self.states.get(project_id, {"phase": "idle"}).copy()
+        if (project["analysis"] or {}).get("gazeTrackVersion") == GAZE_TRACK_VERSION:
+            status = {"phase": "ready", "summary": project["analysis"]}
+        return status
+
+    def start(self, project_id):
+        status = self.status(project_id)
+        if status["phase"] in {"ready", "running"}:
+            return status
+        if not setup_available(self.model):
+            raise ProjectError("Run Setup-Face-Analysis.cmd, then restart Gaze Review.")
+        path, _, identity = self.projects.video(project_id)
+        with self.lock:
+            if self.active == project_id:
+                return self.states[project_id].copy()
+            if self.states.get(project_id, {}).get("phase") == "ready":
+                return self.states[project_id].copy()
+            if self.active is not None:
+                return {"phase": "waiting"}
+            self.active = project_id
+            self.states[project_id] = {"phase": "running", "positionMs": 0, "percent": 0}
+        threading.Thread(target=self.run, args=(project_id, path, identity), daemon=True).start()
+        return self.status(project_id)
+
+    def run(self, project_id, path, identity):
+        def progress(position, percent):
+            with self.lock:
+                self.states[project_id] = {"phase": "running", "positionMs": position, "percent": percent}
+
+        try:
+            started = time.monotonic()
+            summary, track = run_face_worker(path, self.model, progress)
+            summary["elapsedSeconds"] = round(time.monotonic() - started, 2)
+            if file_identity(path) != identity:
+                raise ValueError("The video changed during analysis. Open the source video again.")
+            self.projects.save_track(project_id, summary, track)
+            status = {"phase": "ready", "summary": summary}
+        except Exception as error:
+            status = {"phase": "error", "message": f"Gaze analysis failed. {error}"}
+        finally:
+            with self.lock:
+                self.states[project_id] = status
+                self.active = None
+
+
+def select_video():
+    result = subprocess.run([sys.executable, "-c", PICKER], capture_output=True,
+                            encoding="utf-8", env={**os.environ, "PYTHONUTF8": "1"})
+    if result.returncode:
+        raise ProjectError("The file picker could not open. Use the video path field instead.")
+    return result.stdout.rstrip("\r\n")
+
+
+class ReviewServer(ThreadingHTTPServer):
+    def __init__(self, projects, model, port):
+        super().__init__(("127.0.0.1", port), Handler)
+        self.projects = projects
+        self.analysis = Analysis(projects, model)
+        self.origin = f"http://127.0.0.1:{self.server_port}"
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *_args):
+        pass
+
+    def check_origin(self):
+        expected_host = self.server.origin.removeprefix("http://")
+        if self.headers.get("Host") != expected_host:
+            raise ProjectError("Open Gaze Review using the local address printed by the launcher.", 403)
+        origin = self.headers.get("Origin")
+        if origin and origin != self.server.origin:
+            raise ProjectError("Use this app from its local review page.", 403)
+
+    def headers_for(self, status, content_type, length, extra=None):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(length))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.send_header("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; object-src 'none'")
+        for name, value in (extra or {}).items():
+            self.send_header(name, value)
+        self.end_headers()
+
+    def send_data(self, data, content_type, status=200, extra=None):
+        self.headers_for(status, content_type, len(data), extra)
+        if self.command != "HEAD":
+            self.wfile.write(data)
+
+    def send_json(self, payload, status=200):
+        self.send_data(json.dumps(payload).encode(), "application/json", status)
+
+    def body(self):
+        if self.headers.get_content_type() != "application/json":
+            raise ProjectError("Expected a JSON request.", 415)
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= 4_000_000:
+                raise ProjectError("The request was empty or too large.", 413)
+            data = json.loads(self.rfile.read(length))
+        except (ValueError, UnicodeError) as error:
+            raise ProjectError("Invalid JSON request.") from error
+        if not isinstance(data, dict):
+            raise ProjectError("Expected an object.")
+        return data
+
+    def do_GET(self):
+        self.handle_request()
+
+    def do_HEAD(self):
+        self.handle_request()
+
+    def do_POST(self):
+        self.handle_request()
+
+    def handle_request(self):
+        try:
+            self.check_origin()
+            address = urlsplit(self.path)
+            project_id = parse_qs(address.query).get("id", [""])[0]
+            if self.command == "POST":
+                self.write_route(address.path, project_id, self.body())
+            else:
+                self.read_route(address.path, project_id)
+        except ProjectError as error:
+            self.send_json({"error": str(error)}, error.status)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except (OSError, sqlite3.Error) as error:
+            print(f"Gaze Review: {error}", file=sys.stderr)
+            self.send_json({"error": "Could not access the local project or video."}, 500)
+
+    def write_route(self, route, project_id, data):
+        projects = self.server.projects
+        if route == "/api/open":
+            path = data.get("path", "")
+            if isinstance(path, str):
+                path = path.strip().removeprefix('"').removesuffix('"')
+            self.send_json(projects.open(path))
+        elif route == "/api/select":
+            path = select_video()
+            self.send_json(projects.open(path) if path else None)
+        elif route == "/api/review":
+            self.send_json(projects.save_review(project_id, data.get("revision"), data.get("review")))
+        elif route == "/api/analysis":
+            self.send_json(self.server.analysis.start(project_id))
+        else:
+            raise ProjectError("Page not found.", 404)
+
+    def read_route(self, route, project_id):
+        projects = self.server.projects
+        if route in ASSETS:
+            filename, content_type = ASSETS[route]
+            self.send_data((WEB / filename).read_bytes(), f"{content_type}; charset=utf-8")
+        elif route == "/api/projects":
+            self.send_json({"projects": projects.recent(), "faceReady": setup_available(self.server.analysis.model)})
+        elif route == "/api/project":
+            self.send_json(projects.read(project_id))
+        elif route == "/api/analysis":
+            self.send_json(self.server.analysis.status(project_id))
+        elif route == "/api/track":
+            self.send_data(projects.track(project_id), "application/json", extra={"Content-Encoding": "gzip"})
+        elif route == "/video":
+            self.serve_video(project_id)
+        else:
+            raise ProjectError("Page not found.", 404)
+
+    def serve_video(self, project_id):
+        video_path, size, _ = self.server.projects.video(project_id)
+        content_type = VIDEO_TYPES[video_path.suffix.lower()]
+        first, last = 0, size - 1
+        status = 200
+        extra = {"Accept-Ranges": "bytes"}
+        request_range = self.headers.get("Range")
+        if request_range:
+            supplied_range = re.fullmatch(r"bytes=(\d{0,20})-(\d{0,20})", request_range)
+            if supplied_range:
+                start, end = supplied_range.groups()
+                if start:
+                    first = int(start)
+                    last = min(last, int(end)) if end else last
+                elif end:
+                    first = max(0, size - int(end))
+                else:
+                    supplied_range = None
+            if not supplied_range or first > last:
+                self.send_data(b"", content_type, 416, {**extra, "Content-Range": f"bytes */{size}"})
+                return
+            status = 206
+            extra["Content-Range"] = f"bytes {first}-{last}/{size}"
+
+        with video_path.open("rb") as source:
+            remaining = last - first + 1
+            self.headers_for(status, content_type, remaining, extra)
+            if self.command == "HEAD":
+                return
+            source.seek(first)
+            while remaining:
+                data = source.read(min(remaining, 256 * 1024))
+                if not data:
+                    break
+                self.wfile.write(data)
+                remaining -= len(data)
+
+
+def main():
+    app_data = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / ".local" / "share"))
+    parser = argparse.ArgumentParser(description="Local gaze video review and metrics")
+    parser.add_argument("--video", type=Path, help="Open this recording at startup")
+    parser.add_argument("--data-dir", type=Path, default=app_data / "Gaze Review")
+    parser.add_argument("--model", type=Path, default=MODEL_PATH)
+    parser.add_argument("--port", type=int, default=0)
+    parser.add_argument("--no-browser", action="store_true")
+    args = parser.parse_args()
+    projects = Projects(args.data_dir / "projects")
+    try:
+        initial = projects.open(str(args.video)) if args.video else None
+    except ProjectError as error:
+        parser.error(str(error))
+    with ReviewServer(projects, args.model, args.port) as server:
+        url = server.origin + (f"/?project={initial['id']}" if initial else "/")
+        print(f"Gaze Review is available at {url}", flush=True)
+        if not args.no_browser:
+            webbrowser.open(url)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+
+
+if __name__ == "__main__":
+    main()

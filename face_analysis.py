@@ -1,0 +1,167 @@
+import gzip
+import hashlib
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+from dataclasses import asdict
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from urllib.request import urlopen
+
+from observations import FrameObservation
+
+MODEL_PATH = Path(__file__).resolve().parent / "models" / "face_landmarker.task"
+MODEL_URL = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task"
+MODEL_SHA256 = "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff"
+GAZE_TRACK_VERSION = 3
+
+# Corners, eyelids and iris points, plus the nose tip for visual orientation.
+LANDMARKS = (33, 133, 159, 145, 263, 362, 386, 374, 468, 469, 470, 471, 472,
+             473, 474, 475, 476, 477, 1)
+
+
+def setup_available(model_path):
+    return model_path.is_file() and all(importlib.util.find_spec(module) is not None
+                                        for module in ("av", "mediapipe", "numpy"))
+
+
+def download_model():
+    if MODEL_PATH.is_file() and hashlib.sha256(MODEL_PATH.read_bytes()).hexdigest() == MODEL_SHA256:
+        return
+    with urlopen(MODEL_URL, timeout=50) as response:
+        model = response.read(4_000_001)
+    if hashlib.sha256(model).hexdigest() != MODEL_SHA256:
+        raise RuntimeError("The downloaded model did not match the expected Face Landmarker file.")
+    MODEL_PATH.parent.mkdir(exist_ok=True)
+    temporary = MODEL_PATH.with_suffix(".download")
+    temporary.write_bytes(model)
+    temporary.replace(MODEL_PATH)
+
+
+def analyze_face(video_path, model_path, update_progress):
+    import av
+    import mediapipe as mp
+    import numpy as np
+    from gaze_features import follow_subject, measure_frame
+
+    model_hash = hashlib.sha256(model_path.read_bytes()).hexdigest()
+    options = mp.tasks.vision.FaceLandmarkerOptions(
+        base_options=mp.tasks.BaseOptions(model_asset_path=str(model_path),
+                                          delegate=mp.tasks.BaseOptions.Delegate.CPU),
+        running_mode=mp.tasks.vision.RunningMode.VIDEO,
+        num_faces=1,
+        output_facial_transformation_matrixes=True,
+    )
+    samples = []
+    gaze = []
+    observations = []
+    detected = 0
+    previous_ms = -1
+    next_progress_ms = 0
+    subject = None
+    last_subject_ms = None
+    with av.open(str(video_path)) as source:
+        if not source.streams.video:
+            raise ValueError("The file has no video stream.")
+        origin_seconds = (source.start_time or 0) / av.time_base
+        duration_ms = (source.duration or 0) * 1000 / av.time_base
+        with mp.tasks.vision.FaceLandmarker.create_from_options(options) as landmarker:
+            for frame in source.decode(video=0):
+                if frame.time is None:
+                    continue
+                timestamp_ms = round((frame.time - origin_seconds) * 1000)
+                if timestamp_ms <= previous_ms:
+                    continue
+                previous_ms = timestamp_ms
+                rgb = frame.to_ndarray(format="rgb24")
+                rotation = frame.rotation % 360
+                if rotation in (90, 180, 270):
+                    rgb = np.ascontiguousarray(np.rot90(rgb, k=int(rotation // 90)))
+                image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
+                result = landmarker.detect_for_video(image, timestamp_ms)
+                sample = [timestamp_ms]
+                if last_subject_ms is not None and timestamp_ms - last_subject_ms >= 500:
+                    subject = None
+                    last_subject_ms = None
+                height, width = rgb.shape[:2]
+                landmarks = result.face_landmarks[0] if result.face_landmarks else None
+                region = follow_subject(landmarks, subject, width, height) if landmarks else None
+                direction = None
+                observation = FrameObservation(timestamp_ms)
+                if region is not None:
+                    subject = region
+                    last_subject_ms = timestamp_ms
+                    detected += 1
+                    for index in LANDMARKS:
+                        point = landmarks[index]
+                        sample.extend((round(point.x, 6), round(point.y, 6)))
+                        matrix = (
+                        np.asarray(result.facial_transformation_matrixes[0])
+                        if result.facial_transformation_matrixes else None
+                    )
+                    observation, direction = measure_frame(
+                        timestamp_ms, landmarks, matrix, width, height
+                    )
+                samples.append(sample)
+                gaze.append([timestamp_ms, *direction] if direction is not None else [timestamp_ms])
+                observations.append(asdict(observation))
+                if timestamp_ms >= next_progress_ms:
+                    update_progress(timestamp_ms, min(99, round(100 * timestamp_ms / duration_ms))
+                                    if duration_ms else None)
+                    next_progress_ms = timestamp_ms + 500
+
+    if not samples:
+        raise ValueError("The video contained no decodable frames with timestamps.")
+    summary = {"processed": len(samples), "detected": detected, "gazeTrackVersion": GAZE_TRACK_VERSION,
+               "mediaPipeVersion": mp.__version__, "modelSha256": model_hash}
+    payload = {
+        "indices": LANDMARKS,
+        "samples": samples,
+        "gaze": gaze,
+        "observations": observations,
+    }
+    return summary, gzip.compress(json.dumps(payload, separators=(",", ":")).encode(), compresslevel=4)
+
+
+def run_face_worker(video_path, model_path, update_progress):
+    # Native decoder or inference failures should leave the review server running.
+    with TemporaryDirectory(prefix="gaze-review-") as directory:
+        result = Path(directory) / "eye-track.json.gz"
+        log = Path(directory) / "worker.log"
+        summary = None
+        command = [sys.executable, str(Path(__file__).resolve()), "--track", str(video_path),
+                   str(model_path), str(result)]
+        with log.open("w", encoding="utf-8") as diagnostics:
+            with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=diagnostics,
+                                  encoding="utf-8", env={**os.environ, "PYTHONUTF8": "1"}) as worker:
+                for line in worker.stdout:
+                    if line.startswith("{"):
+                        update = json.loads(line)
+                        if "summary" in update:
+                            summary = update["summary"]
+                        else:
+                            update_progress(update["positionMs"], update["percent"])
+                exit_status = worker.wait()
+        if exit_status or summary is None or not result.exists():
+            messages = log.read_text(encoding="utf-8", errors="replace").splitlines()
+            last_message = messages[-1] if messages else f"Worker exit code {exit_status}."
+            raise RuntimeError(last_message)
+        return summary, result.read_bytes()
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 5 and sys.argv[1] == "--track":
+        def report(position, percent):
+            print(json.dumps({"positionMs": position, "percent": percent}), flush=True)
+
+        summary, payload = analyze_face(Path(sys.argv[2]), Path(sys.argv[3]), report)
+        Path(sys.argv[4]).write_bytes(payload)
+        print(json.dumps({"summary": summary}), flush=True)
+    else:
+        download_model()
+        import av
+        import mediapipe
+
+        print(f"Face Landmarker is ready (MediaPipe {mediapipe.__version__}, PyAV {av.__version__}).")
