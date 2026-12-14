@@ -96,10 +96,10 @@ def analyze_face(video_path, model_path, update_progress):
     import numpy as np
     from gaze_features import follow_subject, measure_frame
     from head_recovery import (
-    recovery_models,
-    head_crop,
-    head_center,
-    recover_head,
+        recovery_models,
+        head_crop,
+        head_center,
+        recover_head,
     )
 
     model_hash = hashlib.sha256(model_path.read_bytes()).hexdigest()
@@ -155,7 +155,7 @@ def analyze_face(video_path, model_path, update_progress):
                 region = follow_subject(landmarks, subject, width, height) if landmarks else None
                 direction = None
                 observation = FrameObservation(timestamp_ms)
-                if region is not None:
+                if landmarks is not None and region is not None:
                     subject = region
                     last_subject_ms = timestamp_ms
                     detected += 1
@@ -228,14 +228,21 @@ def run_face_worker(video_path, model_path, update_progress):
         with log.open("w", encoding="utf-8") as diagnostics:
             with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=diagnostics,
                                   encoding="utf-8", env={**os.environ, "PYTHONUTF8": "1"}) as worker:
-                for line in worker.stdout:
+                                output = worker.stdout
+
+            if output is None:
+                    raise RuntimeError(
+                        "Analysis worker output pipe is unavailable."
+                    )
+
+            for line in output:
                     if line.startswith("{"):
                         update = json.loads(line)
                         if "summary" in update:
                             summary = update["summary"]
                         else:
                             update_progress(update["positionMs"], update["percent"])
-                exit_status = worker.wait()
+            exit_status = worker.wait()
         if exit_status or summary is None or not result.exists():
             messages = log.read_text(encoding="utf-8", errors="replace").splitlines()
             last_message = messages[-1] if messages else f"Worker exit code {exit_status}."
