@@ -170,7 +170,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.read_route(address.path, project_id)
         except ProjectError as error:
             self.send_json({"error": str(error)}, error.status)
-        except (BrokenPipeError, ConnectionResetError):
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             pass
         except (OSError, sqlite3.Error) as error:
             print(f"Gaze Review: {error}", file=sys.stderr)
