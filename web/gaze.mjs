@@ -11,7 +11,7 @@ const awayAngle = 27;
 const transitionMs = 200;
 const maxFrameHoldMs = 250;
 
-export function detectGaze(samples, durationMs, referenceId = "camera") {
+export function detectGaze(samples, durationMs, referenceId = "camera", observations = []) {
   const reference = references[referenceId];
   const spans = [];
   let kind = "uncertain";
