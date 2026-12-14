@@ -49,17 +49,55 @@ function syncControls() {
 }
 
 function drawOverlay(time = video.currentTime) {
-  const visible = state.durationMs && field("show-overlay").checked;
-  const span = visible && state.result ? gazeAt(state.result.spans, Math.round(time * 1000)) : null;
-   drawEyeOverlay(field("overlay"), video, visible ? state.track : null, time, span?.kind, {
-    radius: Number(field("marker-size").value),
-    opacity: Number(field("marker-opacity").value) / 100,
-  });
+
+  const visible =
+    state.durationMs && field("show-overlay").checked;
+
+  const span = visible && state.result
+    ? gazeAt(state.result.spans, Math.round(time * 1000))
+    : null;
+
+  const tracking = drawEyeOverlay(
+    field("overlay"),
+    video,
+    visible ? state.track : null,
+    time,
+    span?.kind,
+    {
+      radius: Number(field("marker-size").value),
+      opacity: Number(field("marker-opacity").value) / 100,
+    }
+  );
+
   const label = field("gaze-label");
+
   label.hidden = !span;
-  if (span && label.dataset.kind !== span.kind) {
+
+  if (span) {
+
     label.dataset.kind = span.kind;
-    label.textContent = gazeLabels[span.kind];
+
+    const head = tracking?.head;
+
+    const source = head?.source === "profile_retry"
+      ? "profile"
+      : "face";
+
+    let pose;
+
+    if (Number.isFinite(head?.yaw_deg)) {
+      pose = `${source} · yaw ${Math.round(head.yaw_deg)}°`;
+    } else if (tracking?.located) {
+      pose = "head located · angle unknown";
+    } else {
+      pose = "head unavailable";
+    }
+
+    const text = `${gazeLabels[span.kind]} · ${pose}`;
+
+    if (label.textContent !== text) {
+      label.textContent = text;
+    }
   }
 }
 

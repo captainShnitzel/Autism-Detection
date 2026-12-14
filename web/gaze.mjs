@@ -11,8 +11,69 @@ const awayAngle = 27;
 const transitionMs = 200;
 const maxFrameHoldMs = 250;
 
+function confirmedProfiles(samples, observations, durationMs) {
+
+  const confirmed = new Set();
+
+  let start = 0;
+  let side = 0;
+
+  for (let i = 0; i < samples.length; i++) {
+
+    const [time, yaw] = samples[i];
+
+    const observation = observations[i];
+    const head = observation?.head;
+
+    const candidate =
+      observation?.timestamp_ms === time
+      && head?.source === "profile_retry"
+      && !Number.isFinite(yaw)
+      && Number.isFinite(head.yaw_deg)
+      && Math.abs(head.yaw_deg) >= 55;
+
+    const direction = candidate
+      ? Math.sign(head.yaw_deg)
+      : 0;
+
+    if (
+      direction !== side
+      || time - samples[i - 1]?.[0] > 100
+    ) {
+      start = i;
+      side = direction;
+    }
+
+    if (!side || i - start < 2) continue;
+
+    const end = Math.min(
+      samples[i + 1]?.[0] ?? durationMs,
+      time + 100,
+      durationMs
+    );
+
+    if (end - samples[start][0] >= transitionMs) {
+
+      if (!confirmed.has(i - 1)) {
+        for (let j = start; j < i; j++) {
+          confirmed.add(j);
+        }
+      }
+
+      confirmed.add(i);
+    }
+  }
+
+  return confirmed;
+}
+
 export function detectGaze(samples, durationMs, referenceId = "camera", observations = []) {
   const reference = references[referenceId];
+    const profiles = confirmedProfiles(
+    samples,
+    observations,
+    durationMs
+  );
   const spans = [];
   let kind = "uncertain";
   let spanStart = 0;
@@ -44,8 +105,12 @@ export function detectGaze(samples, durationMs, referenceId = "camera", observat
     } else {
       const observation = observations[index];
       const head = observation?.timestamp_ms === time ? observation.head : null;
-      if (!Number.isFinite(head?.yaw_deg)
-          || Math.abs(head.yaw_deg - reference.yaw) < 55) {
+            if (
+        (head?.source === "profile_retry"
+          && !profiles.has(index))
+        || !Number.isFinite(head?.yaw_deg)
+        || Math.abs(head.yaw_deg - reference.yaw) < 55
+      ) {
         change(time, "uncertain");
         continue;
       }

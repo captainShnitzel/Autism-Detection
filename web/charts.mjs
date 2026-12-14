@@ -104,35 +104,109 @@ export function timeAtPointer(canvas, clientX, durationMs) {
 }
 
 export function drawEyeOverlay(
-  canvas, video, track, mediaTime, gazeKind, {radius = 2.2, opacity = 1} = {},
+  canvas,
+  video,
+  track,
+  mediaTime,
+  gazeKind,
+  {radius = 2.2, opacity = 1} = {},
 ) {
+
   const {context, width, height} = canvasContext(canvas);
-  if (!track || !video.videoWidth || !width || !height) return;
+
+  if (!track || !video.videoWidth || !width || !height) {
+    return;
+  }
+
   const ms = Math.round(mediaTime * 1000);
+
   let low = 0;
   let high = track.samples.length;
+
   while (low < high) {
     const middle = (low + high) >> 1;
-    if (track.samples[middle][0] <= ms + 2) low = middle + 1;
-    else high = middle;
+
+    if (track.samples[middle][0] <= ms + 2) {
+      low = middle + 1;
+    } else {
+      high = middle;
+    }
   }
+
   const sample = track.samples[low - 1];
-  if (!sample || sample.length < 3 || ms - sample[0] > 120) return;
-  const scale = Math.min(width / video.videoWidth, height / video.videoHeight);
+
+  if (!sample || ms - sample[0] > 120) return;
+
+  const observation = track.observations?.[low - 1];
+
+  const head = observation?.timestamp_ms === sample[0]
+    ? observation.head
+    : null;
+
+  const center = track.headCenters?.[low - 1];
+
+  const pose = {
+    head,
+    located: Boolean(center)
+  };
+
+  const scale = Math.min(
+    width / video.videoWidth,
+    height / video.videoHeight
+  );
+
   const contentWidth = scale * video.videoWidth;
   const contentHeight = scale * video.videoHeight;
+
   const offsetX = (width - contentWidth) / 2;
   const offsetY = (height - contentHeight) / 2;
-    context.save();
+
+  context.save();
   context.globalAlpha = opacity;
-  for (let index = 0; index < track.indices.length; index += 1) {
-    const x = offsetX + sample[index * 2 + 1] * contentWidth;
-    const y = offsetY + sample[index * 2 + 2] * contentHeight;
-    context.fillStyle = track.indices[index] >= 468 ? "#fff0a0"
-      : gazeKind === "away" ? "#ffc47f" : gazeKind === "uncertain" ? "#cdd7e2" : "#62e9d0";
+
+  // Draw a hollow circle when only the head is located.
+  if (sample.length < 3 && center) {
+
+    context.strokeStyle = "#fff0a0";
     context.beginPath();
-        context.arc(x, y, radius, 0, Math.PI * 2);
-    context.fill();
+
+    context.arc(
+      offsetX + center[0] * contentWidth,
+      offsetY + center[1] * contentHeight,
+      radius * 2,
+      0,
+      Math.PI * 2
+    );
+
+    context.stroke();
   }
+
+  // Draw facial landmarks when available.
+  if (sample.length >= 3) {
+
+    for (let index = 0; index < track.indices.length; index++) {
+
+      const x =
+        offsetX + sample[index * 2 + 1] * contentWidth;
+
+      const y =
+        offsetY + sample[index * 2 + 2] * contentHeight;
+
+      context.fillStyle = track.indices[index] >= 468
+        ? "#fff0a0"
+        : gazeKind === "away"
+          ? "#ffc47f"
+          : gazeKind === "uncertain"
+            ? "#cdd7e2"
+            : "#62e9d0";
+
+      context.beginPath();
+      context.arc(x, y, radius, 0, Math.PI * 2);
+      context.fill();
+    }
+  }
+
   context.restore();
+
+  return pose;
 }

@@ -15,7 +15,19 @@ from observations import FrameObservation
 MODEL_PATH = Path(__file__).resolve().parent / "models" / "face_landmarker.task"
 MODEL_URL = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task"
 MODEL_SHA256 = "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff"
-GAZE_TRACK_VERSION = 3
+POSE_PATH = MODEL_PATH.with_name("pose_landmarker_lite.task")
+
+POSE_URL = (
+    "https://storage.googleapis.com/mediapipe-models/"
+    "pose_landmarker/pose_landmarker_lite/float16/1/"
+    "pose_landmarker_lite.task"
+)
+
+POSE_SHA256 = (
+    "59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a"
+)
+
+GAZE_TRACK_VERSION = 4
 
 # Corners, eyelids and iris points, plus the nose tip for visual orientation.
 LANDMARKS = (33, 133, 159, 145, 263, 362, 386, 374, 468, 469, 470, 471, 472,
@@ -23,21 +35,59 @@ LANDMARKS = (33, 133, 159, 145, 263, 362, 386, 374, 468, 469, 470, 471, 472,
 
 
 def setup_available(model_path):
-    return model_path.is_file() and all(importlib.util.find_spec(module) is not None
-                                        for module in ("av", "mediapipe", "numpy"))
+
+    modules = ("av", "mediapipe", "numpy", "cv2")
+
+    return (
+        model_path.is_file()
+        and model_path.with_name(POSE_PATH.name).is_file()
+        and all(
+            importlib.util.find_spec(module) is not None
+            for module in modules
+        )
+    )
+
+
+def download_verified(path, url, digest):
+
+    if (
+        path.is_file()
+        and hashlib.sha256(path.read_bytes()).hexdigest() == digest
+    ):
+        return
+
+    print(f"Downloading {path.name}...")
+
+    with urlopen(url, timeout=50) as response:
+        model = response.read(6_000_001)
+
+    if hashlib.sha256(model).hexdigest() != digest:
+        raise RuntimeError(
+            f"Checksum mismatch for {path.name}."
+        )
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    temporary = path.with_suffix(".download")
+    temporary.write_bytes(model)
+    temporary.replace(path)
+
+    print(f"{path.name} downloaded successfully.")
 
 
 def download_model():
-    if MODEL_PATH.is_file() and hashlib.sha256(MODEL_PATH.read_bytes()).hexdigest() == MODEL_SHA256:
-        return
-    with urlopen(MODEL_URL, timeout=50) as response:
-        model = response.read(4_000_001)
-    if hashlib.sha256(model).hexdigest() != MODEL_SHA256:
-        raise RuntimeError("The downloaded model did not match the expected Face Landmarker file.")
-    MODEL_PATH.parent.mkdir(exist_ok=True)
-    temporary = MODEL_PATH.with_suffix(".download")
-    temporary.write_bytes(model)
-    temporary.replace(MODEL_PATH)
+
+    download_verified(
+        MODEL_PATH,
+        MODEL_URL,
+        MODEL_SHA256
+    )
+
+    download_verified(
+        POSE_PATH,
+        POSE_URL,
+        POSE_SHA256
+    )
 
 
 def analyze_face(video_path, model_path, update_progress):
@@ -45,6 +95,12 @@ def analyze_face(video_path, model_path, update_progress):
     import mediapipe as mp
     import numpy as np
     from gaze_features import follow_subject, measure_frame
+    from head_recovery import (
+    recovery_models,
+    head_crop,
+    head_center,
+    recover_head,
+    )
 
     model_hash = hashlib.sha256(model_path.read_bytes()).hexdigest()
     options = mp.tasks.vision.FaceLandmarkerOptions(
@@ -57,6 +113,7 @@ def analyze_face(video_path, model_path, update_progress):
     samples = []
     gaze = []
     observations = []
+    head_centers = []
     detected = 0
     previous_ms = -1
     next_progress_ms = 0
@@ -70,7 +127,12 @@ def analyze_face(video_path, model_path, update_progress):
         decoder.thread_count = 4
         decoder.thread_type = "AUTO"
         duration_ms = (source.duration or 0) * 1000 / av.time_base
-        with mp.tasks.vision.FaceLandmarker.create_from_options(options) as landmarker:
+        with (
+            mp.tasks.vision.FaceLandmarker.create_from_options(
+                options
+            ) as landmarker,
+            recovery_models(model_path) as (pose, retry),
+        ):
             for frame in source.decode(video=0):
                 if frame.time is None:
                     continue
@@ -109,6 +171,30 @@ def analyze_face(video_path, model_path, update_progress):
                         timestamp_ms, landmarks, matrix, width, height
                     )
 
+                # Independently locate the subject's head.
+                poses = pose.detect_for_video(
+                    image,
+                    timestamp_ms
+                ).pose_landmarks
+
+                head_centers.append(head_center(poses))
+
+                # Retry orientation detection when the face is lost.
+                if landmarks is None:
+
+                    crop = head_crop(
+                        rgb,
+                        poses,
+                        subject
+                    )
+
+                    head = recover_head(crop, retry)
+
+                    if head is not None:
+                        observation = FrameObservation(
+                            timestamp_ms,
+                            head=head
+                        )
                 samples.append(sample)
                 gaze.append([timestamp_ms, *direction] if direction is not None else [timestamp_ms])
                 observations.append(asdict(observation))
@@ -126,6 +212,7 @@ def analyze_face(video_path, model_path, update_progress):
         "samples": samples,
         "gaze": gaze,
         "observations": observations,
+        "headCenters": head_centers,
     }
     return summary, gzip.compress(json.dumps(payload, separators=(",", ":")).encode(), compresslevel=4)
 
