@@ -5,7 +5,10 @@ import json
 import os
 import subprocess
 import sys
+from contextlib import contextmanager
 from dataclasses import asdict
+
+import gpu_backend
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.request import urlopen
@@ -27,7 +30,7 @@ POSE_SHA256 = (
     "59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a"
 )
 
-GAZE_TRACK_VERSION = 4
+GAZE_TRACK_VERSION = 5
 
 # Corners, eyelids and iris points, plus the nose tip for visual orientation.
 LANDMARKS = (33, 133, 159, 145, 263, 362, 386, 374, 468, 469, 470, 471, 472,
@@ -36,7 +39,7 @@ LANDMARKS = (33, 133, 159, 145, 263, 362, 386, 374, 468, 469, 470, 471, 472,
 
 def setup_available(model_path):
 
-    modules = ("av", "mediapipe", "numpy", "cv2")
+    modules = ("av", "mediapipe", "numpy", "cv2", "websockets")
 
     return (
         model_path.is_file()
@@ -59,7 +62,7 @@ def download_verified(path, url, digest):
     print(f"Downloading {path.name}...")
 
     with urlopen(url, timeout=50) as response:
-        model = response.read(6_000_001)
+        model = response.read(16_000_001)
 
     if hashlib.sha256(model).hexdigest() != digest:
         raise RuntimeError(
@@ -89,27 +92,43 @@ def download_model():
         POSE_SHA256
     )
 
+    try:
+        download_verified(MODEL_PATH.with_name(gpu_backend.BUNDLE), gpu_backend.URL, gpu_backend.SHA256)
+    except (OSError, RuntimeError) as error:
+        print(f"Optional GPU runtime unavailable ({error}). CPU analysis available.")
 
-def analyze_face(video_path, model_path, update_progress):
-    import av
+
+@contextmanager
+def analysis_models(model_path, use_gpu):
+    if use_gpu:
+        with gpu_backend.web_models(model_path) as models:
+            yield models
+        return
+
     import mediapipe as mp
-    import numpy as np
-    from gaze_features import follow_subject, measure_frame
-    from head_recovery import (
-        recovery_models,
-        head_crop,
-        head_center,
-        recover_head,
-    )
+    from head_recovery import recovery_models
 
-    model_hash = hashlib.sha256(model_path.read_bytes()).hexdigest()
     options = mp.tasks.vision.FaceLandmarkerOptions(
-        base_options=mp.tasks.BaseOptions(model_asset_path=str(model_path),
-                                          delegate=mp.tasks.BaseOptions.Delegate.CPU),
+        base_options=mp.tasks.BaseOptions(model_asset_path=str(model_path)),
         running_mode=mp.tasks.vision.RunningMode.VIDEO,
         num_faces=1,
         output_facial_transformation_matrixes=True,
     )
+    with (
+        mp.tasks.vision.FaceLandmarker.create_from_options(options) as landmarker,
+        recovery_models(model_path) as (pose, retry),
+    ):
+        yield landmarker, pose, retry, "CPU"
+
+
+def analyze_face(video_path, model_path, update_progress, use_gpu=False):
+    import av
+    import mediapipe as mp
+    import numpy as np
+    from gaze_features import follow_subject, measure_frame
+    from head_recovery import head_crop, head_center, recover_head
+
+    model_hash = hashlib.sha256(model_path.read_bytes()).hexdigest()
     samples = []
     gaze = []
     observations = []
@@ -127,12 +146,7 @@ def analyze_face(video_path, model_path, update_progress):
         decoder.thread_count = 4
         decoder.thread_type = "AUTO"
         duration_ms = (source.duration or 0) * 1000 / av.time_base
-        with (
-            mp.tasks.vision.FaceLandmarker.create_from_options(
-                options
-            ) as landmarker,
-            recovery_models(model_path) as (pose, retry),
-        ):
+        with analysis_models(model_path, use_gpu) as (landmarker, pose, retry, renderer):
             for frame in source.decode(video=0):
                 if frame.time is None:
                     continue
@@ -171,17 +185,11 @@ def analyze_face(video_path, model_path, update_progress):
                         timestamp_ms, landmarks, matrix, width, height
                     )
 
-                # Independently locate the subject's head.
-                poses = pose.detect_for_video(
-                    image,
-                    timestamp_ms
-                ).pose_landmarks
-
-                head_centers.append(head_center(poses))
-
-                # Retry orientation detection when the face is lost.
+                # The face track already locates the head. Run body pose only on misses.
+                center = None
                 if landmarks is None:
-
+                    poses = pose.detect_for_video(image, timestamp_ms).pose_landmarks
+                    center = head_center(poses)
                     crop = head_crop(
                         rgb,
                         poses,
@@ -195,6 +203,7 @@ def analyze_face(video_path, model_path, update_progress):
                             timestamp_ms,
                             head=head
                         )
+                head_centers.append(center)
                 samples.append(sample)
                 gaze.append([timestamp_ms, *direction] if direction is not None else [timestamp_ms])
                 observations.append(asdict(observation))
@@ -206,6 +215,7 @@ def analyze_face(video_path, model_path, update_progress):
     if not samples:
         raise ValueError("The video contained no decodable frames with timestamps.")
     summary = {"processed": len(samples), "detected": detected, "gazeTrackVersion": GAZE_TRACK_VERSION,
+               "backend": "WebGL GPU" if use_gpu else "CPU", "renderer": renderer,
                "mediaPipeVersion": mp.__version__, "modelSha256": model_hash}
     payload = {
         "indices": LANDMARKS,
@@ -218,12 +228,26 @@ def analyze_face(video_path, model_path, update_progress):
 
 
 def run_face_worker(video_path, model_path, update_progress):
+    if os.environ.get("GAZE_DEVICE", "auto").lower() == "cpu":
+        return run_attempt(video_path, model_path, update_progress, "--track")
+    try:
+        return run_attempt(video_path, model_path, update_progress, "--gpu")
+    except RuntimeError as error:
+        # A context loss invalidates temporal tracking. Restart from frame zero.
+        print(f"GPU analysis unavailable, restarting on CPU: {error}", file=sys.stderr)
+        update_progress(0, 0)
+        summary, data = run_attempt(video_path, model_path, update_progress, "--track")
+        summary["gpuFallback"] = str(error)[:300]
+        return summary, data
+
+
+def run_attempt(video_path, model_path, update_progress, mode):
     # Native decoder or inference failures should leave the review server running.
     with TemporaryDirectory(prefix="gaze-review-") as directory:
         result = Path(directory) / "eye-track.json.gz"
         log = Path(directory) / "worker.log"
         summary = None
-        command = [sys.executable, str(Path(__file__).resolve()), "--track", str(video_path),
+        command = [sys.executable, str(Path(__file__).resolve()), mode, str(video_path),
                    str(model_path), str(result)]
         with log.open("w", encoding="utf-8") as diagnostics:
 
@@ -263,11 +287,12 @@ def run_face_worker(video_path, model_path, update_progress):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 5 and sys.argv[1] == "--track":
+    if len(sys.argv) == 5 and sys.argv[1] in ("--track", "--gpu"):
         def report(position, percent):
             print(json.dumps({"positionMs": position, "percent": percent}), flush=True)
 
-        summary, payload = analyze_face(Path(sys.argv[2]), Path(sys.argv[3]), report)
+        summary, payload = analyze_face(Path(sys.argv[2]), Path(sys.argv[3]), report,
+                                        use_gpu=sys.argv[1] == "--gpu")
         Path(sys.argv[4]).write_bytes(payload)
         print(json.dumps({"summary": summary}), flush=True)
     else:

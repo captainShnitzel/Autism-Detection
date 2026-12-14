@@ -11,69 +11,51 @@ const awayAngle = 27;
 const transitionMs = 200;
 const maxFrameHoldMs = 250;
 
-function confirmedProfiles(samples, observations, durationMs) {
+const maxTransitionGapMs = 150;
 
+// Confirm a profile with at least 200 ms of measured evidence on one side.
+// A brief dropout between matching profiles can maintain the same turn.
+function confirmedProfiles(samples, observations, durationMs, reference) {
   const confirmed = new Set();
-
   let start = 0;
   let side = 0;
+  let through = 0;
+  let support = 0;
+  let count = 0;
 
-  for (let i = 0; i < samples.length; i++) {
-
-    const [time, yaw] = samples[i];
-
+  for (const [i, [time, yaw, pitch]] of samples.entries()) {
     const observation = observations[i];
-    const head = observation?.head;
-
-    const candidate =
-      observation?.timestamp_ms === time
-      && head?.source === "profile_retry"
-      && !Number.isFinite(yaw)
-      && Number.isFinite(head.yaw_deg)
-      && Math.abs(head.yaw_deg) >= 55;
-
-    const direction = candidate
-      ? Math.sign(head.yaw_deg)
-      : 0;
-
-    if (
-      direction !== side
-      || time - samples[i - 1]?.[0] > 100
-    ) {
-      start = i;
-      side = direction;
+    const head = observation?.timestamp_ms === time ? observation.head : null;
+    if (Number.isFinite(yaw) || Number.isFinite(pitch) || (head && head.source !== "profile_retry")) {
+      side = 0;
+      continue;
     }
-
-    if (!side || i - start < 2) continue;
-
-    const end = Math.min(
-      samples[i + 1]?.[0] ?? durationMs,
-      time + 100,
-      durationMs
-    );
-
-    if (end - samples[start][0] >= transitionMs) {
-
-      if (!confirmed.has(i - 1)) {
-        for (let j = start; j < i; j++) {
-          confirmed.add(j);
-        }
-      }
-
-      confirmed.add(i);
+    if (!head) continue;
+    const turn = head.yaw_deg;
+    if (!Number.isFinite(turn) || Math.abs(turn) < 55 || Math.abs(turn - reference.yaw) < 55) {
+      side = 0;
+      continue;
+    }
+    if (side !== Math.sign(turn) || time - through > 100) {
+      start = i;
+      side = Math.sign(turn);
+      support = 0;
+      count = 0;
+    }
+    through = Math.min(samples[i + 1]?.[0] ?? durationMs, time + 100, durationMs);
+    support += through - time;
+    count++;
+    if (count >= 3 && support >= transitionMs) {
+      for (let j = start; j <= i; j++) confirmed.add(j);
+      start = i + 1;
     }
   }
-
   return confirmed;
 }
 
 export function detectGaze(samples, durationMs, referenceId = "camera", observations = []) {
   const reference = references[referenceId];
-    const profiles = confirmedProfiles(
-    samples,
-    observations,
-    durationMs
-  );
+  const profiles = confirmedProfiles(samples, observations, durationMs, reference);
   const spans = [];
   let kind = "uncertain";
   let spanStart = 0;
@@ -97,20 +79,19 @@ export function detectGaze(samples, durationMs, referenceId = "camera", observat
 
     if (time > observedThrough) change(observedThrough, "uncertain");
     observedThrough = end;
-        let nextKind = kind;
+    let nextKind = kind;
+    const observation = observations[index]?.timestamp_ms === time ? observations[index] : null;
     if (Number.isFinite(yaw) && Number.isFinite(pitch)) {
       const offset = Math.hypot(yaw - reference.yaw, pitch - reference.pitch);
-      if (offset <= towardAngle) nextKind = "toward";
+      // Allow a small margin for binocular measurements near the lens.
+      const limit = referenceId === "camera" && observation?.eyes?.eyes_used === 2 ? 20 : towardAngle;
+      if (offset <= limit) nextKind = "toward";
       if (offset >= awayAngle) nextKind = "away";
     } else {
-      const observation = observations[index];
-      const head = observation?.timestamp_ms === time ? observation.head : null;
-            if (
-        (head?.source === "profile_retry"
-          && !profiles.has(index))
-        || !Number.isFinite(head?.yaw_deg)
-        || Math.abs(head.yaw_deg - reference.yaw) < 55
-      ) {
+      const head = observation?.head;
+      if (!profiles.has(index) && (head?.source === "profile_retry"
+          || !Number.isFinite(head?.yaw_deg)
+          || Math.abs(head.yaw_deg - reference.yaw) < 55)) {
         change(time, "uncertain");
         continue;
       }
@@ -135,15 +116,25 @@ export function detectGaze(samples, durationMs, referenceId = "camera", observat
   let observableMs = 0;
   for (const [index, span] of spans.entries()) {
     if (span.kind !== "uncertain") observableMs += span.endMs - span.startMs;
-    if (span.kind === "away" && spans[index - 1]?.kind === "toward") {
-      events.push({startMs: span.startMs, endMs: span.endMs});
+    if (span.kind !== "toward") continue;
+
+    const next = spans[index + 1];
+    const gap = next?.kind === "uncertain" && next.endMs - next.startMs <= maxTransitionGapMs;
+    const departure = gap ? spans[index + 2] : next;
+    const interval = {startMs: span.startMs, endMs: span.endMs,
+      startObserved: spans[index - 1]?.kind === "away", endReason: next ? "unobservable" : "cutoff"};
+    if (departure?.kind === "away") {
+      const event = {startMs: departure.startMs, endMs: departure.endMs};
+      interval.endReason = "look-away";
+      if (gap) {
+        // Count at first observed away frame. The gap remains unscored.
+        event.gapMs = next.endMs - next.startMs;
+        interval.departureMs = departure.startMs;
+        interval.endReason = "look-away-gap";
+      }
+      events.push(event);
     }
-    if (span.kind === "toward") {
-      const next = spans[index + 1]?.kind;
-      const endReason = next === "away" ? "look-away" : next ? "unobservable" : "cutoff";
-      intervals.push({startMs: span.startMs, endMs: span.endMs,
-        startObserved: spans[index - 1]?.kind === "away", endReason});
-    }
+    intervals.push(interval);
   }
   return {durationMs, spans, intervals, events, observableMs};
 }

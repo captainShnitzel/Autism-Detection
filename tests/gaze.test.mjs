@@ -52,3 +52,33 @@ test("a long timestamp jump produces an uncertain span", () => {
   assert.deepEqual(result.events, []);
   assert.deepEqual(result.spans[1], {startMs: 700, endMs: 1500, kind: "uncertain"});
 });
+
+test("two eyes near camera support a borderline look, yaw alone does not", () => {
+  const {samples, duration} = track([500, 19], [400, 40]);
+  const obs = samples.map(([timestamp_ms]) => ({timestamp_ms, eyes: {eyes_used: 2}}));
+  assert.equal(detectGaze(samples, duration, "camera", obs).events[0].startMs, 500);
+  assert.equal(detectGaze(samples, duration).events.length, 0);
+});
+
+test("a brief gap preserves the departure and excludes missing time", () => {
+  const {samples, duration} = track([500, 0], [100, null], [400, 35]);
+  const result = detectGaze(samples, duration);
+  assert.deepEqual(result.events, [{startMs: 600, endMs: 1000, gapMs: 100}]);
+  assert.equal(result.observableMs, 900);
+  assert.equal(summarize(result.intervals, 0, 550).interruptions, 0);
+  assert.equal(summarize(result.intervals, 0, duration).interruptions, 1);
+  assert.equal(summarize(result.intervals, 0, duration).gazeMs, 500);
+});
+
+test("matching profiles survive a lost frame, conflicting turns do not", () => {
+  const {samples, duration} = track([400, 0], [350, null]);
+  function score(yaws) {
+    const obs = samples.map(([timestamp_ms], i) => ({
+      timestamp_ms, head: yaws[i - 8] ? {source: "profile_retry", yaw_deg: yaws[i - 8]} : null,
+    }));
+    return detectGaze(samples, duration, "camera", obs).events.length;
+  }
+  assert.equal(score([65, 65, 65, null, 63, 63, 63]), 1);
+  assert.equal(score([65, 65, 65, null, -63, -63, -63]), 0);
+  assert.equal(score([65, null, null, null, null, null, 65]), 0);
+});

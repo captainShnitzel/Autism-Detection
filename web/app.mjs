@@ -150,7 +150,9 @@ function renderResults() {
 
     for (const event of result.events) {
       const row = eventRows.insertRow();
-      row.insertCell().append(seekButton(event.startMs));
+      const onset = row.insertCell();
+      onset.append(seekButton(event.startMs));
+      if (event.gapMs) onset.append(` (after ${event.gapMs} ms gap)`);
       row.insertCell().textContent = `${seconds(event.endMs - event.startMs)} s`;
       row.insertCell().append(seekButton(event.endMs));
     }
@@ -214,7 +216,10 @@ async function updateAnalysis(start = false) {
       const track = await request(`/api/track?id=${project.id}`);
       if (state.project !== project) return;
       state.track = track;
-      description.textContent = `Analysis complete · ${status.summary.processed.toLocaleString()} frames`;
+      const {processed, backend, renderer, elapsedSeconds, gpuFallback} = status.summary;
+      const device = gpuFallback ? "CPU fallback" : backend;
+      description.textContent = `Analysis complete · ${processed.toLocaleString()} frames · ${device} · ${elapsedSeconds} s`;
+      description.title = gpuFallback || renderer || "";
       renderResults();
     } else if (status.phase === "running" || status.phase === "waiting") {
       const retry = status.phase === "waiting";
@@ -392,9 +397,9 @@ field("analyze").onclick = () => {
 };
 
 field("export-events").onclick = () => exportCsv("gaze-disengagements.csv",
-  ["timecode", "start_ms", "away_through_ms", "scorable_away_s", "gaze_reference"],
+  ["timecode", "start_ms", "away_through_ms", "scorable_away_s", "gaze_reference", "preceding_gap_ms"],
   state.result.events.map(event => [timecode(event.startMs), event.startMs, event.endMs,
-    seconds(event.endMs - event.startMs), reference.value]));
+    seconds(event.endMs - event.startMs), reference.value, event.gapMs ?? 0]));
 field("export-intervals").onclick = () => exportCsv("gaze-intervals.csv",
   ["start", "end", "start_ms", "end_ms", "duration_s", "onset_observed", "end_reason", "gaze_reference"],
   state.result.intervals.map(look => [timecode(look.startMs), timecode(look.endMs), look.startMs, look.endMs,

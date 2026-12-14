@@ -1,5 +1,6 @@
 export const endReasons = {
   "look-away": "Disengagement",
+  "look-away-gap": "Disengagement after tracking gap",
   unobservable: "Gaze became uncertain",
   cutoff: "Clip ended",
 };
@@ -19,7 +20,9 @@ export function summarize(intervals, startMs, endMs) {
       starts += 1;
     }
     // An end at the right edge belongs to the gaze time preceding it.
-    if (interval.endReason === "look-away" && interval.endMs > startMs && interval.endMs <= endMs) {
+    const departure = interval.departureMs ?? interval.endMs;
+    if ((interval.endReason === "look-away" || interval.endReason === "look-away-gap")
+        && departure > startMs && departure <= endMs) {
       interruptions += 1;
     }
   }
