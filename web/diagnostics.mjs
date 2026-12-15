@@ -1,6 +1,8 @@
 import {timecode} from "./metrics.mjs";
 
 export const explanations = {
+  visible_fixation: "Sustained toward angle with steady, visible irises",
+  unconfirmed_return: "Re-engagement lacked a stable pair or sustained strong evidence",
   pixel_down: "Lowered lids and dark centers in both eyes support a downward shift",
   pixel_temporal: "Neighboring measurements and the temporal model agree through a brief angle tie",
   turn_agreement: "Both passes and head agree on a side turn despite different angles",
@@ -72,6 +74,9 @@ export function frameCsv(track, result, reference) {
     "head_x","head_y","head_z","gaze_x","gaze_y","gaze_z",
     "head_speed_deg_s","head_accel_deg_s2","eye_speed_widths_s","outward_deg_s",
     "dispersion_deg","stable_direction","departing","movement_onset","stable_binocular_toward","pitch_tie_active","simulated_down_x","simulated_down_y_up",
+    "eye_fit_frame","verify_returns","motion_pattern","angular_speed_deg_s","ekf_sigma_deg","ekf_head_speed_deg_s",
+    ...["right","left"].flatMap(s=>["ekf_speed_deg_s","upper_lid","lower_lid","upper_curvature","lower_curvature",
+      "iris_visible_fraction","iris_socket_x","iris_socket_y"].map(k=>s+"_"+k)),
     "mesh_active","mesh_weight","mesh_error","mesh_yaw","mesh_pitch","right_ray_x","right_ray_y","right_ray_z",
     "left_ray_x","left_ray_y","left_ray_z","vergence_spans","ray_miss_spans",
     "fusion_active","pixel_weight","corrected_yaw","corrected_pitch","target_x","target_y","target_below",
@@ -92,7 +97,14 @@ export function frameCsv(track, result, reference) {
       f.motion.head?.speed, f.motion.head?.acceleration, f.motion.eyes?.speed,
       f.motion.fixation?.outward, f.motion.fixation?.dispersion, f.motion.fixation?.stable,
       f.motion.fixation?.departing, Boolean(f.motion.onset), Boolean(f.focused),result.pitchTieActive,
-      ...(f.motion.simulatedVector ?? [null,null]),Boolean(o?.meshActive),o?.meshWeight,o?.mesh?.error,
+      ...(f.motion.simulatedVector ?? [null,null]),
+      Boolean(o?.fitActive),result.returnCheck,f.motion.pattern,f.motion.angularSpeed,o?.mesh?.sigma,o?.mesh?.headSpeed,
+      ...["right","left"].flatMap(s=>{
+        const lid=o?.mesh?.lids?.[s];
+        return [o?.mesh?.[s+"Speed"],lid?.upper,lid?.lower,lid?.upperBend,lid?.lowerBend,
+          lid?.visible,lid?.iris?.[0],lid?.iris?.[1]];
+      }),
+      Boolean(o?.meshActive),o?.meshWeight,o?.mesh?.error,
       ...(o?.mesh?.gaze ?? [null,null]),...(o?.mesh?.right ?? [null,null,null]),
       ...(o?.mesh?.left ?? [null,null,null]),o?.mesh?.vergence?.distance,o?.mesh?.vergence?.miss,
       Boolean(result.fusion),f.pixelWeight,
@@ -108,9 +120,9 @@ export function runCsv(summary) {
     ...Object.entries(timingsSeconds ?? {}).map(([name, seconds]) => [name + "_seconds", seconds])]];
 }
 
-export function comparisonCsv(scores, reference, downward, recover = true, pitchTie = false, fusion = false, mesh = false) {
+export function comparisonCsv(scores, reference, downward, recover = true, pitchTie = false, fusion = false, mesh = false, fit = false, verify = false) {
   return [["gaze_reference", "downward_cue_active", "include_recovered", "tolerance_ms", "status", "expected_ms",
-    "detected_ms", "signed_error_ms", "tp", "fp", "fn", "precision", "recall", "f1", "mae_ms", "pitch_tie_active", "fusion_active", "mesh_active"],
+    "detected_ms", "signed_error_ms", "tp", "fp", "fn", "precision", "recall", "f1", "mae_ms", "pitch_tie_active", "fusion_active", "mesh_active", "eye_fit_active", "verify_returns"],
     scores.flatMap(s => s.rows.map(row => [reference, downward, recover, s.toleranceMs, row.status,
-      row.expectedMs, row.detectedMs, row.errorMs, s.tp, s.fp, s.fn, s.precision, s.recall, s.f1, s.maeMs, pitchTie, fusion, mesh]))];
+      row.expectedMs, row.detectedMs, row.errorMs, s.tp, s.fp, s.fn, s.precision, s.recall, s.f1, s.maeMs, pitchTie, fusion, mesh, fit, verify]))];
 }

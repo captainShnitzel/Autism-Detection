@@ -54,6 +54,8 @@ function syncControls() {
   field("compare").disabled = !state.result || state.busy;
   field("recover").disabled = !state.result || state.busy;
   field("mesh").disabled = !state.result || state.busy || !state.track?.scene?.template;
+  field("fit-eyes").disabled = field("mesh").disabled || !field("mesh").checked || !state.track?.scene?.eyes;
+  field("confirm-returns").disabled = !state.result || state.busy;
   field("fusion").disabled = field("pitch-tie").disabled = field("downward").disabled = !state.result || state.busy || reference.value !== "camera";
   for (const id of exports) field(id).disabled = !state.result || state.busy;
 }
@@ -90,10 +92,24 @@ function drawOverlay(time = video.currentTime) {
     field("frame-evidence").textContent = evidence;
     field("frame-quality").textContent = quality;
     const model = frame?.obs?.meshActive ? frame.obs.mesh : null;
-    if (field("scene-panel").open) drawModel(field("scene"),state.track?.scene?.template,model,Number(field("orbit").value));
+    if (field("scene-panel").open) drawModel(field("scene"),state.track?.scene?.template,
+      model, Number(field("orbit").value), frame?.obs?.fitActive ? state.track.scene.eyes : null);
     const m = frame?.motion;
     const fmt = (v, unit) => Number.isFinite(v) ? v.toFixed(2) + unit : "—";
     const vector = v => v ? "[" + v.map(x => x.toFixed(2)).join(", ") + "]" : "—";
+    const lid = k => {
+      const profile = model?.lids?.[k];
+      return profile ? fmt(profile.visible * 100,"%") : "—";
+    };
+    field("fit-frame").textContent = [
+      "Movement — " + (m?.pattern ?? "unavailable"),
+      "Gaze speed " + fmt(m?.angularSpeed,"°/s"),
+      ...(frame?.obs?.fitActive ? [
+        "Estimated visible iris (R/L) " + lid("right") + " / " + lid("left"),
+        "Eye rotation speed (R/L) " + fmt(model?.rightSpeed,"°/s") + " / " + fmt(model?.leftSpeed,"°/s"),
+        "Filter uncertainty " + fmt(model?.sigma, "°"),
+      ] : []),
+    ].join(" · ");
     field("motion-info").textContent = [
       model?.gaze ? "3D contribution " + fmt(100*frame.obs.meshWeight,"%") : "Original eye estimate or unavailable",
       model ? "3D fit error " + fmt(model.error," spans") : "Original pose",
@@ -134,7 +150,8 @@ function drawOverlay(time = video.currentTime) {
       pose = "head unavailable";
     }
 
-    const basis = frame?.motion.simulatedVector ? "estimated down · simulated vector" :
+    const basis = frame?.decision === "unconfirmed_return" ? "unconfirmed return" :
+      frame?.motion.simulatedVector ? "estimated down · simulated vector" :
       frame?.reason === "pitch_tie" ? "estimated from both eyes" : frame?.focused ? "stable binocular direction" :
       frame?.reason === "downward_sequence" ? "estimated down" :
       frame?.reason === "downward_proxy" ? "downward cue" :
@@ -180,21 +197,49 @@ function seekButton(ms) {
 function renderResults() {
   const result = state.track && state.durationMs
         ? detectGaze(state.track.gaze, state.durationMs, reference.value, state.track.observations,
-          field("downward").checked, field("recover").checked, field("pitch-tie").checked, field("fusion").checked, field("mesh").checked) : null;
+          field("downward").checked, field("recover").checked, field("pitch-tie").checked, field("fusion").checked, field("mesh").checked,
+          {fit:field("fit-eyes").checked, confirmReturns:field("confirm-returns").checked}) : null;
   state.result = result;
   const eventRows = field("event-rows");
   const intervalRows = field("interval-rows");
   eventRows.replaceChildren();
   intervalRows.replaceChildren();
 
+  field("return-rows").replaceChildren();
+  field("return-list").hidden = !result?.rejected.length;
+  field("return-summary").textContent = "Unconfirmed returns (" + (result?.rejected.length ?? 0) + ")";
+  for (const entry of result?.rejected ?? []) {
+    const row = field("return-rows").insertRow();
+    row.insertCell().append(seekButton(entry.startMs));
+    row.insertCell().append(seekButton(entry.endMs));
+    row.insertCell().textContent = seconds(entry.firmMs) + " s";
+  }
   field("recovered-rows").replaceChildren();
   field("recovered-list").hidden = !result?.recovered.length;
   field("gap-rows").replaceChildren();
   field("gap-list").hidden = !result?.candidates.length;
   field("diagnostics").hidden = field("interval-note").hidden = !result;
   field("cue-note").textContent = "";
+  field("fit-note").textContent = "";
+  field("fit-detail").textContent = "";
   if (result) {
     const run = state.run;
+    const scene = state.track.scene;
+    const camera = scene?.camera;
+    field("fit-note").textContent = !scene?.eyes
+      ? (scene?.fitStatus ?? "Eye fitting unavailable") + ". Using original estimates."
+      : !field("mesh").checked ? "Enable 3D to use the fitted eye model."
+      : "Clear eye fitting and re-engagement verification to compare with v0.1.11.";
+    if (result.fittedHeads && camera) {
+      const method = camera.method === "centered prior"
+        ? "Camera intrinsics assumed (fit unavailable or rejected)" : "Estimated camera (" + camera.method + ")";
+      field("fit-detail").textContent = [
+        method, "Focal length " + Math.round(camera.f) + " px",
+        "Optical center (" + Math.round(camera.cx) + ", " + Math.round(camera.cy) + ") px",
+        "Eye radius (R/L) " + scene.eyes.right.radius + " / " + scene.eyes.left.radius + " eye widths",
+        "Iris radius (R/L) " + scene.eyes.right.irisRadius + " / " + scene.eyes.left.irisRadius + " eye widths",
+      ].join(" · ");
+    }
     const headed = result.frames.filter(f => f.obs?.head).length;
     const twoEyes = result.frames.filter(f => f.obs?.eyes?.eyes_used === 2).length;
     field("cue-note").textContent = reference.value !== "camera" ? "Available for Near camera only."
@@ -203,6 +248,7 @@ function renderResults() {
       : "Too few open-eye samples for a baseline. Cue inactive.";
     drawDensity(field("density"), result.frames);
     field("tracking-stats").textContent = [
+      result.fittedHeads ? "Fitted model on " + result.fittedHeads + " frames" : "Eye fitting inactive",
       result.meshHeads ? "3D head fits " + result.meshHeads + " · 3D eye pairs " + result.meshPairs : "3D model inactive",
       result.fusion ? "Pixel correction on " + result.fusion.adjusted + " frames · " + result.fusion.anchors +
         " calibration samples · " + result.fusion.resolved + " temporal ties resolved · " +
@@ -366,7 +412,7 @@ function showProject(project) {
   state.project = project;
   clearComparison(true);
   state.run = null;
-  field("mesh").checked = field("fusion").checked = field("pitch-tie").checked = field("downward").checked = true;
+  field("fit-eyes").checked = field("confirm-returns").checked = field("mesh").checked = field("fusion").checked = field("pitch-tie").checked = field("downward").checked = true;
   field("recover").checked = true;
   state.durationMs = 0;
   state.track = null;
@@ -511,10 +557,10 @@ field("clear-comparison").onclick = () => clearComparison(true);
 field("tolerance").onchange = renderMatches;
 field("reference-times").oninput = () => clearComparison();
 field("orbit").oninput = field("scene-panel").ontoggle = () => drawOverlay();
-field("mesh").onchange = field("fusion").onchange = field("pitch-tie").onchange = field("downward").onchange = field("recover").onchange = renderResults;
+field("fit-eyes").onchange = field("confirm-returns").onchange = field("mesh").onchange = field("fusion").onchange = field("pitch-tie").onchange = field("downward").onchange = field("recover").onchange = renderResults;
 field("diagnostics").ontoggle = () => drawOverlay();
 field("export-comparison").onclick = () => exportCsv("gaze-comparison.csv",
-  ...comparisonCsv(state.scores, reference.value, Boolean(state.result.baseline), field("recover").checked, state.result.pitchTieActive, Boolean(state.result.fusion), Boolean(state.result.meshHeads)));
+  ...comparisonCsv(state.scores, reference.value, Boolean(state.result.baseline), field("recover").checked, state.result.pitchTieActive, Boolean(state.result.fusion), Boolean(state.result.meshHeads), Boolean(state.result.fittedHeads), state.result.returnCheck));
 field("export-gaps").onclick = () => exportCsv("gaze-transitions.csv",
   ["gap_start_ms", "gap_end_ms", "status", "counted", "reference"],
   [...state.result.recovered.map(g => [g.startMs, g.endMs, "supported", field("recover").checked, reference.value]),
@@ -603,11 +649,11 @@ field("analyze").onclick = () => {
 };
 
 field("export-events").onclick = () => exportCsv("gaze-disengagements.csv",
-  ["timecode", "start_ms", "away_through_ms", "scorable_away_s", "gaze_reference", "preceding_gap_ms", "inferred_ms", "downward_cue_active", "recovered", "last_toward_ms", "movement_ms", "gap_evidence", "pitch_tie_active","fusion_active","mesh_active"],
+  ["timecode", "start_ms", "away_through_ms", "scorable_away_s", "gaze_reference", "preceding_gap_ms", "inferred_ms", "downward_cue_active", "recovered", "last_toward_ms", "movement_ms", "gap_evidence", "pitch_tie_active","fusion_active","mesh_active","eye_fit_active","verify_returns"],
   state.result.events.map(event => [timecode(event.startMs), event.startMs, event.endMs,
     seconds(event.endMs - event.startMs - (event.inferredMs ?? 0)), reference.value, event.gapMs ?? 0,
     event.inferredMs ?? 0, Boolean(state.result.baseline), Boolean(event.recovered),
-    event.startMs - (event.gapMs ?? 0), event.motionMs, event.gapEvidence, state.result.pitchTieActive, Boolean(state.result.fusion),Boolean(state.result.meshHeads)]));
+    event.startMs - (event.gapMs ?? 0), event.motionMs, event.gapEvidence, state.result.pitchTieActive, Boolean(state.result.fusion),Boolean(state.result.meshHeads),Boolean(state.result.fittedHeads),state.result.returnCheck]));
 field("export-intervals").onclick = () => exportCsv("gaze-intervals.csv",
   ["start", "end", "start_ms", "end_ms", "duration_s", "onset_observed", "end_reason", "gaze_reference", "episode", "recovered"],
   state.result.intervals.map(look => [timecode(look.startMs), timecode(look.endMs), look.startMs, look.endMs,
@@ -619,11 +665,11 @@ field("export-summary").onclick = () => {
     ["clip_duration_s", "scorable_s", "unscored_s", "gaze_s", "longest_observed_look_s",
       "observed_look_starts", "estimated_disengagements", "disengagements_per_minute_of_gaze", "gaze_reference",
       "look_intervals", "inferred_profile_s", "endpoint_only_gaps", "downward_cue_active",
-      "mediapipe", "backend", "episodes", "recovered_events", "recovery_enabled", "pitch_tie_active","fusion_active","mesh_active"],
+      "mediapipe", "backend", "episodes", "recovered_events", "recovery_enabled", "pitch_tie_active","fusion_active","mesh_active","eye_fit_active","verify_returns"],
     [[seconds(result.durationMs), seconds(result.observableMs), seconds(result.durationMs - result.observableMs),
       seconds(summary.gazeMs), seconds(summary.longestMs), summary.starts, result.events.length, summary.rate,
       reference.value, result.intervals.length, seconds(result.inferredMs), result.candidates.length,
-      Boolean(result.baseline), state.run.mediaPipeVersion, state.run.backend, result.episodes, result.events.filter(e => e.recovered).length, field("recover").checked, result.pitchTieActive, Boolean(result.fusion),Boolean(result.meshHeads)]]);
+      Boolean(result.baseline), state.run.mediaPipeVersion, state.run.backend, result.episodes, result.events.filter(e => e.recovered).length, field("recover").checked, result.pitchTieActive, Boolean(result.fusion),Boolean(result.meshHeads),Boolean(result.fittedHeads),result.returnCheck]]);
 };
 field("export-rate").onclick = () => exportCsv("gaze-rolling-rate.csv",
   ["window_start_ms", "window_end_ms", "gaze_s", "estimated_disengagements", "disengagements_per_minute_of_gaze", "gaze_reference"],

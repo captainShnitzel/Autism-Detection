@@ -1,4 +1,4 @@
-# Gaze Review v0.1.11
+# Gaze Review v0.1.16
 
 Gaze Review estimates when a person looks toward or away from a chosen reference. It reads the full recording in presentation order and overlays results on the original video. This is an experimental research aid. The output cannot establish eye contact with a specific person or provide a diagnosis.
 
@@ -12,21 +12,35 @@ Gaze Review estimates when a person looks toward or away from a chosen reference
 
 The 15-second window affects the rolling chart only. Click a marker or a timestamp to inspect the recording. Dot size, opacity and the overlay switch affect only the player.
 
+## Compare the fitted model with v0.1.11
+
+Open the same recording once to rebuild the local track. With the default settings, clear **Fit eyes and filter motion for this clip** and **Verify re-engagement after looking away** together to reproduce v0.1.11. Both controls update the timeline and event comparison immediately. Try either alone to isolate the effect. Counts and the frame CSV reflect the current review.
+
+**Fit eyes and filter motion** uses up to 180 open binocular observations spread across the clip. At least 40 samples over 1.5 seconds and 8° of yaw or pitch variation are required. A bounded nonlinear least-squares fit uses projected iris displacements and two rim diameters. It estimates an effective sphere center, iris radius, axial distance and neutral direction per eye. Symmetry and size priors constrain the fit. All dimensions are relative to the local eye width. Assumed neutral direction may be biased if the subject mostly watches a single object. These are approximate geometric parameters for this clip. They cannot establish anatomical dimensions or the true fixation point.
+
+The camera fit uses multiple poses and tests reprojection error on separate frames and landmarks. It first tries a centered principal point, then a free one. A candidate must improve the previous error by 2% and satisfy bounds. Otherwise projection uses the image center and a focal length of 0.9 times the longer edge. Look for **Camera intrinsics assumed** under **Inspect 3D model**. With insufficient eye data the original model remains available.
+
+The two eyelids are fitted separately. The iris fraction estimates the overlap of a projected ellipse with the opening. Head and eye extended Kalman filters use angular positions and velocities, reset on tracking loss, and skip missing measurements. Filter uncertainty is a model estimate in degrees. The motion labels describe rapid shifts, possible smooth pursuit, possible fixation and blinks. They cannot determine the object of attention.
+
+**Verify re-engagement** applies after an away state. A return needs a steady binocular window or at least 500 ms with strong two-eye support for half the duration. A steady near-camera pair can confirm a borderline return with 200 ms of measured toward evidence, at most 6° dispersion, and consistent iris visibility. Weak returns remain uncertain. Inspect them under **Unconfirmed returns** and seek to the underlying frames. A confirmed toward → uncertain → away transition still counts once by default. The unknown interval adds no gaze time.
+
+The frame CSV reports the upper and lower curves and iris fraction. Lid heights use eye widths, positive down from the eye-corner line. Socket offsets use eye widths, positive up. The performance CSV reports camera settings and fit counts. The software never reads reference times during calibration.
+
 ## Experimental 3D model
 
 Open **Frame evidence and performance → Inspect 3D model**. Rotate the view to separate the head axis (blue), camera axis (white) and each eye ray (pink). The point cloud is a fitted template with the current pose. It does not reproduce changing expressions. The normal video overlay still shows the final estimated direction or a dashed simulated downward cue.
 
-Clear **Use 3D head and eye model** to compare with v0.1.10 on the same data. The switch updates the timeline immediately. Keep pixel tracking unchanged for that comparison. The 3D switch starts enabled on this experimental branch. The model can add false events, particularly when the head turns or the eyes are partly hidden.
+Clear **Use 3D head and eye model** and **Verify re-engagement after looking away** to compare with v0.1.10 on the same data. The switch updates the timeline immediately. Keep pixel tracking unchanged for that comparison. The 3D switch starts enabled on this experimental branch. The model can add false events, particularly when the head turns or the eyes are partly hidden.
 
 Both CPU and WebGL capture all 478 landmarks with relative depth. A single-subject template uses at least 30 frontal, open-eye frames spanning at least one second. The pose fit registers 436 points, with reduced weight for unstable regions, the mouth and jaw. The 42 eye points stay out of the rigid fit. The app combines the registered rotation with MediaPipe's rotation and expresses it relative to the lens. Failed fits retain the earlier estimates.
 
-Each eye uses a sphere whose radius is assumed to be 0.46 times its median-template eye width. The model projects the iris onto that sphere, with an optional check against two rim diameters, then filters each ray separately. A weighted blend limits the contribution of inconsistent 3D estimates before optional pixel correction. The frame CSV includes both rays, fit error, the 3D contribution and the final angles. Missing gaze data is never filled by sphere geometry alone.
+With eye fitting disabled, each eye uses a sphere whose radius is assumed to be 0.46 times its median-template eye width. The model projects the iris onto that sphere, with an optional check against two rim diameters, then filters each ray separately. A weighted blend limits the contribution of inconsistent 3D estimates before optional pixel correction. The frame CSV includes both rays, fit error, the 3D contribution and the final angles. Missing gaze data is never filled by sphere geometry alone.
 
 The unit of distance is the span between the two outer eye corners. Closest approach and ray separation are shown only for sufficiently converging rays passing close to each other. They are experimental geometry diagnostics. Neither metric depth nor the true fixation target is known. Local track data includes the fitted template and rotations. Dense per-frame landmark clouds are discarded after reconstruction.
 
 ## Comparing pixel and landmark tracking
 
-With **Near camera**, toggle **Combine eye pixels and landmarks** to compare both methods on the same cached measurements. The image pass reads local video pixels after landmark reconciliation, including in forward-only mode. It adds processing time. No new model download is needed. Clear both pixel and 3D checkboxes for the pre-fusion classification rules.
+With **Near camera**, toggle **Combine eye pixels and landmarks** to compare both methods on the same cached measurements. The image pass reads local video pixels after landmark reconciliation, including in forward-only mode. It adds processing time. No new model download is needed. Clear the pixel, 3D and re-engagement checkboxes for the pre-fusion classification rules.
 
 The app estimates a dark iris/pupil center inside each eye using contrast, eye corners and lids. At least 30 usable open-eye samples spanning one second establish typical differences between the pixel and mesh estimates. This calibration assumes one subject. It cannot establish where the lens is from unlabeled footage. Agreement, contrast, eye size and head angle control correction strength, capped at 5° per axis. A persistent saturated region below the eyes can strengthen a downward cue only when both eyes shift down, lids lower and the landmark cue already indicates a conflict. The region can be clothing or background.
 
@@ -40,7 +54,7 @@ The blue arrow projects estimated head direction from the nose or recovered head
 
 Open **Frame evidence and performance** for both vectors and motion estimates. The frame CSV also includes speeds, dispersion and movement flags. The detector measures 21 points per eye. Two corners set scale and rotation. Seven points per lid define quadratic curves evaluated at the iris. The reported center and two opposite rim midpoints give a median iris position. Poorly fitting contours receive lower weight or are rejected. The nose, forehead and chin support tracking and the face transform supplies head rotation. The overlay still draws a subset to keep the eyes visible.
 
-The first run after upgrading recomputes measurements using track format 10. CPU, WebGL and crop retries use the same landmark set. The frame CSV reports iris diameter, center disagreement and lid fit error as fractions of eye width. The player converts errors to pixels. These measure geometric consistency and cannot establish true gaze accuracy. The original mesh coordinates come from the same model, so even perfect agreement can coexist with an incorrect gaze estimate. Pose recovery uses the nose, ears, shoulders and hips when available.
+The first run after upgrading recomputes measurements using track format 11. CPU, WebGL and crop retries use the same landmark set. The frame CSV reports iris diameter, center disagreement and lid fit error as fractions of eye width. The player converts errors to pixels. These measure geometric consistency and cannot establish true gaze accuracy. The original mesh coordinates come from the same model, so even perfect agreement can coexist with an incorrect gaze estimate. Pose recovery uses the nose, ears, shoulders and hips when available.
 
 The three trackers in `web/motion.mjs` use video timestamps. Head speed uses yaw and pitch, and iris speed uses offsets relative to eye width. Speeds use a 60–120 ms baseline and reset on missing inputs, source changes or steps over 100 ms. A stable direction spans at least 200 ms with at most 6° dispersion. A stable toward interval establishes a temporary fixation reference.
 
@@ -123,5 +137,5 @@ After setup, run these checks from the repository root. The JavaScript tests req
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
-node --test tests/gaze.test.mjs tests/validation.test.mjs tests/engagement.test.mjs tests/motion.test.mjs
+node --test tests/gaze.test.mjs tests/validation.test.mjs tests/engagement.test.mjs tests/motion.test.mjs tests/fusion.test.mjs tests/mesh.test.mjs tests/returns.test.mjs
 ```

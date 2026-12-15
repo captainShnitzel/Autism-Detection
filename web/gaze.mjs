@@ -1,6 +1,6 @@
 import {calibrate, resolve} from "./fusion.mjs";
-import {trackMotion, markDepartures, motionSettings} from "./motion.mjs";
-import {markBlinks, trackEngagement} from "./engagement.mjs";
+import {trackMotion, labelMotion, markDepartures, motionSettings} from "./motion.mjs";
+import {markBlinks, trackEngagement, confirmReturns} from "./engagement.mjs";
 export const references = {
   camera: {yaw: 0, pitch: 0, label: "Near camera"},
   left: {yaw: -25, pitch: 0, label: "Left of camera"},
@@ -126,6 +126,51 @@ function recoverDownward(frames, baseline) {
   }
 }
 
+// A measured iris ellipse can remain visible even during partial lid closure.
+function visiblePair(o, baseline) {
+  return o?.eyes?.eyes_used===2 && ["left","right"].every(s=>{
+    if (o[s]?.status!=="ok") return false;
+    const v=o.fitActive ? o.mesh.lids?.[s]?.visible : undefined;
+    return Number.isFinite(v) ? v>=.50 : o[s].opening >= (baseline?.[s].opening ?? .35)*.65;
+  });
+}
+
+// A stable pair can confirm a weak return within the existing angular
+// thresholds. No missing or outward sample can start a return.
+function confirmStablePair(frames, samples) {
+  let start=0;
+  for (const [i,f] of frames.entries()) {
+    const o=f.obs;
+    if (!o?.fitActive || !o.mesh.gaze || !["left","right"].every(k=>o.mesh.lids?.[k]?.visible>=.35) || o.passes!=="both" ||
+        !["toward","uncertain"].includes(f.raw) ||
+        (f.raw==="uncertain" && f.reason!=="angle_boundary")) {
+      start=i+1;
+      continue;
+    }
+    if (i>start && f.time-frames[i-1].time>motionSettings.maxStepMs) start=i;
+    while (start<i && f.end-frames[start].time>settings.borderlineMs) start++;
+    const duration=f.end-frames[start].time;
+    if (duration<settings.transitionMs || i-start<2) continue;
+    const run=frames.slice(start,i+1);
+    const supported=run.filter(item=>item.raw==="toward");
+    const supportMs=supported.reduce((n,q)=>n+Math.min(100,q.end-q.time),0);
+    if (run.filter(item=>visiblePair(item.obs)).length < run.length*.75) continue;
+    if (supportMs<settings.transitionMs || supportMs<duration*.70) continue;
+    const spread=[1,2].map(k=>{
+      const values=samples.slice(start,i+1).map(row=>row[k]);
+      return Math.max(...values)-Math.min(...values);
+    });
+    if (Math.hypot(...spread)>motionSettings.dispersionDeg) continue;
+    for (const q of supported) {
+      if (q.reason==="binocular_margin") {
+        q.support="two_eyes";
+        q.reason="visible_fixation";
+      }
+      q.steadyPair=true;
+    }
+  }
+}
+
 // Mark stable binocular windows separately from the broader toward state.
 function focusIntervals(frames, samples, baseline) {
   const spans = [];
@@ -133,8 +178,7 @@ function focusIntervals(frames, samples, baseline) {
   for (const [i,f] of frames.entries()) {
     const o = f.obs;
     if (f.kind !== "toward" || f.raw !== "toward" || !f.motion.gazeVector ||
-        o?.eyes?.eyes_used !== 2 || !["left","right"].every(s =>
-          o[s]?.status === "ok" && o[s].opening >= (baseline?.[s].opening ?? 0.35)*0.65)) {
+        !visiblePair(o,baseline)) {
       window = [];
       continue;
     }
@@ -411,16 +455,18 @@ function confirmProfiles(frames, reference) {
   }
 }
 
-export function detectGaze(samples, durationMs, referenceId = "camera", observations = [], useDownward = true, allowRecovery = true, usePitchTie = true, useFusion = true, useMesh = true) {
+export function detectGaze(samples, durationMs, referenceId = "camera", observations = [], useDownward = true, allowRecovery = true, usePitchTie = true, useFusion = true, useMesh = true, options = {}) {
   // Preserve the original track for instant A/B review. Never restore rejected eyes.
-  let meshHeads=0, meshPairs=0;
+  let meshHeads=0, meshPairs=0, fittedHeads=0;
   if (useMesh) {
     observations = observations.map((o,i)=>{
-      const model=o?.mesh;
+      const fitActive=Boolean(options.fit!==false && o?.fitted);
+      const model=fitActive ? o.fitted : o?.mesh;
       if (!model || !o.head || o.timestamp_ms!==samples[i]?.[0] ||
           !model.head?.every(Number.isFinite) || model.head.length!==2) return o;
       meshHeads++;
-      return {...o,meshActive:true,head:{...o.head,yaw_deg:model.head[0],pitch_deg:model.head[1]}};
+      if (fitActive) fittedHeads++;
+      return {...o,mesh:model,meshActive:true,fitActive,head:{...o.head,yaw_deg:model.head[0],pitch_deg:model.head[1]}};
     });
     samples = samples.map((row,i)=>{
       const o=observations[i], pair=o?.mesh?.gaze;
@@ -428,7 +474,8 @@ export function detectGaze(samples, durationMs, referenceId = "camera", observat
       // Keep the 3D solution continuous as disagreement increases. Use half
       // the 12-degree cross-pass limit as a robust residual scale.
       const delta=Math.hypot(pair[0]-row[1],pair[1]-row[2]);
-      const weight=1/(1+(delta/6)**2+(o.mesh.error/.045)**2);
+      const uncertainty=o.fitActive ? (o.mesh.sigma ?? 0)/6 : 0;
+      const weight=1/(1+(delta/6)**2+(o.mesh.error/.045)**2+uncertainty**2);
       o.meshWeight=weight;
       o.meshAngles=[row[0],...pair.map((x,k)=>row[k+1]+weight*(x-row[k+1]))];
       meshPairs++;
@@ -439,6 +486,7 @@ export function detectGaze(samples, durationMs, referenceId = "camera", observat
   if (data) samples = data.samples;
   const {frames, baseline, calibration} = evidence(samples, observations, durationMs, references[referenceId], useDownward, usePitchTie);
   const fusion = data ? resolve(frames, data, useDownward, (settings.binocularCamera + settings.away)/2) : null;
+  if (fittedHeads && referenceId==="camera") confirmStablePair(frames,samples);
   const spans = [];
   let kind = "uncertain";
   let spanStart = 0;
@@ -505,10 +553,14 @@ export function detectGaze(samples, durationMs, referenceId = "camera", observat
 
   trackMotion(frames, samples);
   const focus = focusIntervals(frames, samples, calibration);
-  const result = trackEngagement(spans, bySpan, settings.maxTransitionGapMs, allowRecovery);
+  labelMotion(frames,samples);
+  const returnCheck=options.confirmReturns ?? (fittedHeads>0);
+  const reviewed=returnCheck ? confirmReturns(spans,bySpan) : {spans,bySpan,rejected:[]};
+  const result = trackEngagement(reviewed.spans, reviewed.bySpan, settings.maxTransitionGapMs, allowRecovery);
   markDepartures(result.events, frames);
-  const observableMs = spans.reduce((ms, s) => ms + (s.kind === "uncertain" ? 0 : s.endMs - s.startMs), 0);
-  return {durationMs, meshHeads, meshPairs, fusion, pitchTieActive: Boolean(calibration && usePitchTie), spans, focus, ...result, frames, inferredMs, baseline,
+  const observableMs = reviewed.spans.reduce((ms, s) => ms + (s.kind === "uncertain" ? 0 : s.endMs - s.startMs), 0);
+  return {durationMs, meshHeads, meshPairs, fittedHeads, returnCheck, rejected:reviewed.rejected,
+    fusion, pitchTieActive: Boolean(calibration && usePitchTie), spans:reviewed.spans, focus, ...result, frames, inferredMs, baseline,
     observableMs: observableMs - inferredMs};
 }
 

@@ -143,3 +143,41 @@ export function markDepartures(events, frames) {
     }
   }
 }
+
+
+// Descriptive movement labels, never independent evidence for an event.
+export function labelMotion(frames, samples) {
+  let window=[];
+  for (const [i,f] of frames.entries()) {
+    const m=f.motion;
+    if (!m.gazeVector || f.inferred) {
+      window=[];
+      m.pattern=f.reason==="blink" ? "blink" : "unavailable";
+      continue;
+    }
+    const sample=samples[i];
+    if (window.length && (sample[0]-window.at(-1)[0]>cfg.maxStepMs ||
+        sample[0]<=window.at(-1)[0])) window=[];
+    m.pattern="unclassified";
+    const previous=window.at(-1);
+    if (previous) {
+      const speed=1000*norm(sample[1]-previous[1],sample[2]-previous[2])/(sample[0]-previous[0]);
+      m.angularSpeed=speed;
+      if (speed>=120) {
+        m.pattern="rapid shift";
+        window=[sample];
+        continue;
+      }
+    }
+    window.push(sample);
+    while (window.length>1 && sample[0]-window[0][0]>cfg.fixationMs) window.shift();
+    if (m.fixation?.stable) m.pattern="fixation candidate";
+    if (window.length<4 || sample[0]-window[0][0]<120) continue;
+    const net=norm(sample[1]-window[0][1],sample[2]-window[0][2]);
+    let path=0;
+    for (let j=1;j<window.length;j++) {
+      path+=norm(window[j][1]-window[j-1][1],window[j][2]-window[j-1][2]);
+    }
+    if (net>=3 && net>=.8*path) m.pattern="smooth pursuit candidate";
+  }
+}

@@ -282,7 +282,7 @@ export function drawEyeOverlay(
 
 
 // Orthographic inspection of the same head-relative model used for fitting.
-export function drawModel(canvas, template, model, degrees) {
+export function drawModel(canvas, template, model, degrees, eyes=null) {
   const ctx=canvas.getContext("2d");
   ctx.fillStyle="#102233";
   ctx.fillRect(0,0,520,330);
@@ -316,9 +316,20 @@ export function drawModel(canvas, template, model, degrees) {
   }
   line(points[1],[0,0,1],"#fbfcff");
   line(points[1],pose([0,0,1]),"#31acff");
-  if (model.gaze) {
-    line(points[468],model.right,"#ff8bbe");
-    line(points[473],model.left,"#ff8bbe");
+  // Eye fit coordinates use local widths. Transform each socket with the head.
+  for (const [key,a,b,i] of [["right",33,133,468],["left",362,263,473]]) {
+    const eye=eyes?.[key];
+    let origin=points[i];
+    if (eye) {
+      const width=Math.hypot(...template[a].map((v,k)=>v-template[b][k]));
+      origin=pose(eye.center.map((v,k)=>(template[a][k]+template[b][k])/2+v*width));
+      ctx.beginPath();
+      ctx.arc(...project(origin),138*width*eye.radius,0,2*Math.PI);
+      ctx.strokeStyle="#78ebc9";
+      ctx.lineWidth=1.3;
+      ctx.stroke();
+    }
+    if (model.gaze) line(origin,model[key],"#ff8bbe");
   }
   ctx.fillStyle="white";
   ctx.fillText("View "+degrees+"°",12,22);

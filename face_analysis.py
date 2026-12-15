@@ -31,7 +31,7 @@ POSE_SHA256 = (
     "59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a"
 )
 
-GAZE_TRACK_VERSION = 10
+GAZE_TRACK_VERSION = 11
 
 # Corners, eyelids and iris points, plus the nose tip for visual orientation.
 LANDMARKS = (33, 133, 159, 145, 263, 362, 386, 374, 468, 469, 470, 471, 472,
@@ -275,9 +275,26 @@ def analyze_face(video_path, model_path, update_progress, use_gpu=False):
     counts.update(augment(video_path, samples, observations, LANDMARKS, update_progress))
     timings["imageEvidence"] = perf_counter() - tick
     tick = perf_counter()
+    from calibrated import run_model
     scene = {}
+    clouds = [o.get("_cloud") for o in observations]
     counts.update(reconstruct(observations, gaze, scene))
     timings["geometry3d"] = perf_counter() - tick
+    tick = perf_counter()
+    try:
+        counts.update(run_model(observations, gaze, scene, clouds, (width, height)))
+    except (np.linalg.LinAlgError, FloatingPointError):
+        # Do not discard the original measurements for a degenerate fit.
+        for observation in observations:
+            observation.pop("fitted", None)
+        scene = {"template": scene.get("template"), "fitStatus": "Unstable numerical fit"}
+    camera = scene.get("camera") or {}
+    counts["cameraMethod"] = camera.get("method", "unavailable")
+    counts["cameraFocalPx"] = camera.get("f")
+    counts["cameraCenterX"] = camera.get("cx")
+    counts["cameraCenterY"] = camera.get("cy")
+    del clouds
+    timings["eyeFit"] = perf_counter() - tick
     summary = {**counts, "passes": passes, "reverseRenderer": reverse_renderer, "processed": len(samples), "detected": detected, "gazeTrackVersion": GAZE_TRACK_VERSION,
                "backend": "WebGL GPU" if use_gpu else "CPU", "renderer": renderer,
                "mediaPipeVersion": mp.__version__, "modelSha256": model_hash}

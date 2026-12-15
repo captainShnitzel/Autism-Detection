@@ -11,7 +11,13 @@ export function markBlinks(frames, baseline) {
       const v = o[side].opening;
       return Number.isFinite(v) ? v / (baseline?.[side]?.opening ?? 0.35) : NaN;
     });
-    return ratios.every(Number.isFinite) ? Math.max(...ratios) : null;
+    if (!ratios.every(Number.isFinite)) return null;
+    // Allow the ellipse intersection to corroborate partial closure only
+    // when both lids have also narrowed, and require reopening below.
+    const ratio=Math.max(...ratios);
+    if (o.fitActive && ratio<.5 && ["left","right"].every(s=>
+        o.mesh.lids?.[s]?.visible<.20)) return Math.min(ratio,.35);
+    return ratio;
   };
   for (let i = 1; i < frames.length; i++) {
     const opening = aperture(frames[i]);
@@ -122,4 +128,47 @@ export function trackEngagement(spans, bySpan, shortGapMs, allowRecovery) {
   }
   if (spans.at(-1)?.kind === "toward") intervals.at(-1).endReason = "cutoff";
   return {intervals, events, candidates, recovered, episodes: episode};
+}
+
+
+// Require corroboration before a new toward interval can arm another
+// disengagement. Preserve every raw measurement for review.
+export function confirmReturns(spans, bySpan) {
+  let needsReturn=false;
+  const rejected=[], output=[], groups=new Map();
+  for (const span of spans) {
+    const frames=bySpan.get(span) ?? [];
+    let kind=span.kind;
+    if (kind==="away") needsReturn=true;
+    if (kind==="toward" && needsReturn) {
+      let firmMs=0;
+      const length=span.endMs-span.startMs;
+      for (const f of frames) {
+        if (f.raw!=="toward" || f.inferred || f.support!=="two_eyes") continue;
+        if (f.obs?.fitActive && ["left","right"].some(s=>f.obs.mesh.lids?.[s]?.visible < .35)) continue;
+        firmMs+=Math.max(0,Math.min(f.end-f.time,100,span.endMs-f.time));
+      }
+      // A stable binocular window is sufficient even for brief looks.
+      // Longer looks can be confirmed despite some eye motion.
+      const confirmed=frames.some(f=>f.focused || f.steadyPair) || (length>=500 && firmMs>=length*.5);
+      if (confirmed) needsReturn=false;
+      else {
+        kind="uncertain";
+        rejected.push({startMs:span.startMs,endMs:span.endMs,firmMs});
+        for (const f of frames) {
+          f.kind=kind;
+          f.decision="unconfirmed_return";
+        }
+      }
+    }
+    let target=output.at(-1);
+    if (target?.kind===kind && target.endMs===span.startMs) target.endMs=span.endMs;
+    else {
+      target={...span,kind};
+      output.push(target);
+      groups.set(target,[]);
+    }
+    for (const f of frames) groups.get(target).push(f);
+  }
+  return {spans:output,bySpan:groups,rejected};
 }
