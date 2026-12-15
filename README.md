@@ -1,4 +1,4 @@
-# Gaze Review v0.2.0
+# Gaze Review v0.1.5
 
 Gaze Review estimates when a person looks toward or away from a chosen reference. It reads the full recording in presentation order and overlays results on the original video. This is an experimental research aid. The output cannot establish eye contact with a specific person or provide a diagnosis.
 
