@@ -334,7 +334,7 @@ def run_face_worker(video_path, model_path, update_progress):
         print(f"GPU analysis unavailable, restarting on CPU: {error}", file=sys.stderr)
         update_progress(0, 0)
         summary, data = run_attempt(video_path, model_path, update_progress, "--track")
-        summary["gpuFallback"] = str(error)[:300]
+        summary["gpuFallback"] = str(error)[:1200]
         return summary, data
 
 

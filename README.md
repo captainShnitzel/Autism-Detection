@@ -1,4 +1,4 @@
-# Gaze Review v0.1.19
+# Gaze Review v0.1.20
 
 Gaze Review estimates when a person looks toward or away from a chosen reference. It reads the full recording in presentation order and overlays results on the original video. This is an experimental research aid. The output cannot establish eye contact with a specific person or provide a diagnosis.
 
@@ -220,6 +220,10 @@ Get-ChildItem -LiteralPath $variants -Filter *.json.gz | ForEach-Object {
 The tool checks the presentation timestamps and reproduces the original pixel measurements before writing variants. Only the grayscale eye patches change. The bilateral filter uses a five-pixel diameter and sigmas of 25 for intensity and 2 for position. CLAHE uses a 2 × 2 grid and a clip limit of 2. The combined variant applies the bilateral filter first. Face landmarks, 3D measurements and tracked color regions stay fixed.
 
 ## GPU and timing
+
+If a headless browser exits or never connects to the worker on Windows, the launcher now tries a separate application window using a temporary browser profile. Leave it open during analysis. All worker assets and video frames stay on loopback. The final browser error line and the last startup stage are reported if connection fails. Hardware WebGL is still required.
+
+To test startup independently, run `.\.venv\Scripts\python.exe .\gpu_backend.py`. It initializes the models without opening a recording. Set `$env:GAZE_GPU_MODE = "window"` to test the visible worker directly, or `"headless"` to test headless alone. Auto mode tries headless first. The interface browser and inference worker are independent. Set `$env:GAZE_GPU_BROWSER` to the full path of an installed Chromium-based browser to select it explicitly, including a portable Chromium executable. Windows also checks Chromium’s standard installation folders. Remove these environment variables to restore automatic selection. After a successful startup test, use **Reanalyze clip** to replace any cached CPU analysis.
 
 The reverse pass adds processing time. For a faster forward-only run set `$env:GAZE_PASSES = "1"` in VS Code PowerShell before starting the server. Restore both passes with `Remove-Item Env:GAZE_PASSES -ErrorAction SilentlyContinue` and restart. Changing the number of passes invalidates the cached measurements. Check **Frame evidence and performance** for the reverse frame count, crop fits and disagreements.
 

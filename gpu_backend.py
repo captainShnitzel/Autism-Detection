@@ -5,6 +5,7 @@ import os
 import secrets
 import shutil
 import struct
+import sys
 import subprocess
 import tarfile
 import threading
@@ -20,16 +21,28 @@ URL = "https://registry.npmjs.org/@mediapipe/tasks-vision/-/" + BUNDLE
 SHA256 = "90c7f13f997d961821da79409f9bfa4c943641e5786d2142da26970a74adfae1"
 
 
+class BrowserStartupError(RuntimeError):
+    """The browser never connected to the private worker page."""
+
+
 def browser_paths():
+    override = os.environ.get("GAZE_GPU_BROWSER")
+    if override:
+        path = Path(override)
+        resolved = str(path.resolve()) if path.is_file() else shutil.which(override)
+        if not resolved:
+            raise RuntimeError("GAZE_GPU_BROWSER does not identify an installed browser.")
+        return [resolved]
     found = []
     for variable in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"):
         if variable not in os.environ:
             continue
-        for name in ("Microsoft/Edge/Application/msedge.exe", "Google/Chrome/Application/chrome.exe"):
+        for name in ("Microsoft/Edge/Application/msedge.exe", "Google/Chrome/Application/chrome.exe",
+                     "Chromium/Application/chrome.exe", "Chromium/Application/chromium.exe"):
             path = Path(os.environ[variable]) / name
             if path.is_file():
                 found.append(str(path))
-    found.extend(shutil.which(name) for name in ("chromium", "google-chrome"))
+    found.extend(shutil.which(name) for name in ("chromium", "google-chrome", "msedge", "chrome"))
     return list(dict.fromkeys(p for p in found if p))
 
 
@@ -38,7 +51,9 @@ def assets(model_path):
     if hashlib.sha256(archive.read_bytes()).hexdigest() != SHA256:
         raise ValueError("Invalid GPU runtime. Run Setup-Face-Analysis.cmd again.")
     files = {
-        "": b'<!doctype html><script type="module" src="worker.mjs"></script>',
+        "": b'<!doctype html><meta charset="utf-8"><title>Gaze Review GPU worker</title>'
+            b'<p>Local Gaze Review GPU worker. Keep this window open during analysis.</p>'
+            b'<script type="module" src="worker.mjs"></script>',
         "worker.mjs": Path(__file__).with_name("gpu_worker.mjs").read_bytes(),
         "face.task": model_path.read_bytes(),
         "pose.task": model_path.with_name("pose_landmarker_lite.task").read_bytes(),
@@ -113,27 +128,66 @@ def web_models(model_path):
     if not browsers:
         raise RuntimeError("Edge or Chrome unavailable")
     files = assets(model_path)
+    mode = os.environ.get("GAZE_GPU_MODE", "auto").lower()
+    if mode not in ("auto", "headless", "window"):
+        raise RuntimeError("GAZE_GPU_MODE must be auto, headless or window.")
     failures = []
+    candidates = [(b, mode == "window") for b in browsers]
     with ExitStack() as stack:
-        for browser in browsers:
+        for browser, window in candidates:
+            label = f"{Path(browser).name} ({'window' if window else 'headless'})"
             try:
-                models = stack.enter_context(browser_session(files, browser))
+                models = stack.enter_context(browser_session(files, browser, window=window))
             except (OSError, RuntimeError, TimeoutError, EOFError) as exc:
-                failures.append(f"{Path(browser).name}: {str(exc) or type(exc).__name__}")
+                message = f"{label}: {str(exc) or type(exc).__name__}"
+                failures.append(message)
+                print(message, file=sys.stderr)
+                # Only retry a startup failure. Changing window mode cannot
+                # establish hardware support if WebGL already rejected it.
+                if isinstance(exc, BrowserStartupError) and mode == "auto" and not window and sys.platform == "win32":
+                    candidates.append((browser, True))
                 continue
             yield models
             return
     raise RuntimeError(" | ".join(failures))
 
 
+def browser_command(browser, profile, address, window, log):
+    mode = ["--app=" + address] if window else ["--headless"]
+    return [browser, *mode, "--enable-gpu", "--force_high_performance_gpu",
+            "--no-first-run", "--no-default-browser-check", "--disable-background-networking",
+            "--disable-extensions", "--enable-logging", "--log-file=" + str(log),
+            "--user-data-dir=" + str(profile), *([] if window else [address])]
+
+
+def startup_details(process, seen, logs, profile, prefix):
+    # Keep the diagnostic short and omit the temporary profile and worker URL.
+    entries = []
+    for log in logs:
+        try:
+            with log.open("rb") as stream:
+                stream.seek(0, 2)
+                stream.seek(max(0, stream.tell() - 8192))
+                lines = stream.read().decode("utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        entries.extend(line.strip() for line in lines if "ERROR" in line or "FATAL" in line)
+    last = entries[-1] if entries else ""
+    last = last.replace(str(profile), "<profile>").replace(prefix, "/<worker>/")
+    stage = "WebSocket requested" if "frames" in seen else (
+        "worker script served" if "worker.mjs" in seen else "page served" if "" in seen else "no page request")
+    return f"No local worker connection in 25 s (exit {process.poll()}, {stage})" + (
+        f"; browser log: {last[-220:]}" if last else "")
+
 @contextmanager
-def browser_session(files, browser):
+def browser_session(files, browser, window=False):
     from websockets.sync.server import serve
     from websockets.exceptions import WebSocketException
 
     prefix = "/" + secrets.token_urlsafe(32) + "/"
     connected = Queue()
     done = threading.Event()
+    seen = set()
 
     def handle(connection):
         connected.put(connection)
@@ -144,9 +198,11 @@ def browser_session(files, browser):
             return connection.respond(404, "Unknown asset")
         name = request.path[len(prefix):]
         if name == "frames" and request.headers.get("Origin") == origin:
+            seen.add(name)
             return None
         if name not in files:
             return connection.respond(404, "Unknown asset")
+        seen.add(name)
         body = files[name]
         mime = {".wasm": "application/wasm", ".js": "text/javascript", ".mjs": "text/javascript",
                 ".task": "application/octet-stream"}.get(Path(name).suffix, "text/html")
@@ -169,23 +225,42 @@ def browser_session(files, browser):
         origin = "http://" + host
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
-        command = [browser, "--headless=new", "--enable-gpu", "--force_high_performance_gpu", "--no-first-run",
-                   "--disable-background-networking", "--disable-extensions",
-                   "--user-data-dir=" + profile, origin + prefix]
-        with subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as process:
-            try:
+        profile = Path(profile)
+        browser_log = profile / "browser.log"
+        stderr_log = profile / "stderr.log"
+        command = browser_command(browser, profile, origin + prefix, window, browser_log)
+        try:
+            with stderr_log.open("wb") as diagnostics, subprocess.Popen(
+                command, stdout=subprocess.DEVNULL, stderr=diagnostics
+            ) as process:
                 try:
-                    connection = connected.get(timeout=25)
-                    renderer = receive(connection, 60)["renderer"]
-                except Empty as exc:
-                    raise RuntimeError(f"No local worker connection in 25 s (exit {process.poll()})") from exc
-                except WebSocketException as exc:
-                    raise RuntimeError(f"Worker disconnected during initialization ({exc})") from exc
-                yield (WebTask(connection, 0), WebTask(connection, 1), WebTask(connection, 2), renderer)
-            finally:
-                done.set()
-                process.terminate()
-                try:
-                    process.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    process.kill()
+                    try:
+                        connection = connected.get(timeout=25)
+                        renderer = receive(connection, 60)["renderer"]
+                    except Empty as exc:
+                        raise BrowserStartupError(startup_details(
+                            process, seen, (browser_log, stderr_log), profile, prefix
+                        )) from exc
+                    except WebSocketException as exc:
+                        raise RuntimeError(f"Worker disconnected during initialization ({exc})") from exc
+                    yield (WebTask(connection, 0), WebTask(connection, 1), WebTask(connection, 2), renderer)
+                finally:
+                    done.set()
+                    if process.poll() is None:
+                        process.terminate()
+                        try:
+                            process.wait(timeout=5)
+                        except subprocess.TimeoutExpired:
+                            process.kill()
+                            process.wait()
+        finally:
+            done.set()
+            server.shutdown()
+            thread.join(timeout=5)
+
+
+if __name__ == "__main__":
+    # A model initialization probe without a recording or MediaPipe Python.
+    model = Path(__file__).resolve().parent / "models" / "face_landmarker.task"
+    with web_models(model) as tasks:
+        print("GPU initialized:", tasks[-1])
