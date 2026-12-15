@@ -71,6 +71,10 @@ export function drawTimeline(canvas, result, points, playheadMs, durationMs) {
     context.fillStyle = spanColors[span.kind];
     context.fillRect(xAt(span.startMs), stripY, xAt(span.endMs) - xAt(span.startMs), 9);
   }
+  context.fillStyle = "#1547ac";
+  for (const s of result?.focus ?? []) {
+    context.fillRect(xAt(s.startMs), stripY + 6, xAt(s.endMs)-xAt(s.startMs), 3);
+  }
   context.fillStyle = "#9e4c14";
   for (const event of result?.events || []) {
     const x = xAt(event.startMs);
@@ -267,5 +271,29 @@ export function drawEyeOverlay(
   if (showHead) arrow(point(1) ?? center, frame.motion.headVector, "#48caff", true);
   const a = point(468), b = point(473);
   if (showGaze && a && b) arrow([(a[0]+b[0])/2, (a[1]+b[1])/2], frame.motion.gazeVector, "#ff74bc", false);
+  // A chevron conveys a qualitative cue without inventing an angle or endpoint.
+  if (showGaze && a && b && frame.kind === "away" &&
+      ["downward_sequence","downward_proxy"].includes(frame.reason)) {
+    const x = offsetX + (a[0]+b[0])*contentWidth/2;
+    const y = offsetY + (a[1]+b[1])*contentHeight/2;
+    const roll = (frame.obs?.head?.roll_deg ?? 0)*Math.PI/180;
+    context.save();
+    context.translate(x,y);
+    context.rotate(-roll);
+    context.translate(0,Math.min(contentWidth,contentHeight)*0.075*vectorScale);
+    context.beginPath();
+    for (const dy of [0,5]) {
+      context.moveTo(-6,dy);
+      context.lineTo(0,dy+4);
+      context.lineTo(6,dy);
+    }
+    context.strokeStyle = "#122034";
+    context.lineWidth = 4;
+    context.stroke();
+    context.strokeStyle = "#ff74bc";
+    context.lineWidth = 2;
+    context.stroke();
+    context.restore();
+  }
   return pose;
 }

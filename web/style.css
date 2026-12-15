@@ -97,6 +97,7 @@ input:not([type="checkbox"], [type="range"]), select {
 .legend { display: flex; flex-wrap: wrap; gap: .35rem .8rem; padding: .2rem .45rem; }
 .legend span::before { content: ""; display: inline-block; width: .65rem; height: .65rem; margin-right: .3rem; border-radius: .14rem; }
 .legend-toward::before { background: #338b80; }
+.legend-focus::before { background: #1547ac; }
 .legend-away::before { background: #d18438; }
 .legend-uncertain::before { background: #c2cad4; }
 .clip-rate { text-align: right; font-weight: 630; font-size: .85rem; color: var(--accent-dark); }

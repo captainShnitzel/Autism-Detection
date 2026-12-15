@@ -133,3 +133,49 @@ test("CSV columns line up and comparison leaves detector output unchanged", () =
   }
   assert.equal(JSON.stringify(result), saved);
 });
+
+function dip(n=14) {
+  const f = fixture([...repeat(0,40), ...repeat(null,n), ...repeat(0)]);
+  for (const [i,o] of f.obs.entries()) {
+    const down = i>=40 && i<40+n;
+    o.head = {source:"face_mesh", yaw_deg:0, pitch_deg:down ? -8 : 0};
+    for (const eye of [o.left,o.right]) {
+      eye.width_px=24;
+      if (down) Object.assign(eye,{opening:0.08,iris_y:0.06,status:"narrow"});
+    }
+  }
+  return f;
+}
+
+test("sustained bilateral descent with head dip survives missing angle without a fake vector", () => {
+  const f = dip(), r=f.detect();
+  assert.equal(r.events.length,1);
+  assert.equal(r.events[0].startMs,2000);
+  assert.equal(r.frames[45].reason,"downward_sequence");
+  assert.equal(r.frames[45].kind,"away");
+  assert.equal(r.frames[45].motion.gazeVector,null);
+  assert.ok(!r.frames[45].focused);
+  assert.equal(f.detect(false).events.length,0);
+  assert.equal(detectGaze(f.samples,3200,"left",f.obs).frames[45].reason==="downward_sequence",false);
+});
+
+test("blinks, closed lids, missing eye, mismatched tracking and lid motion alone are insufficient", () => {
+  assert.equal(dip(7).detect().events.length,0);
+  for (const invalidate of [o=>o.head.pitch_deg=0,o=>o.left.iris_y=0,o=>o.left.opening=0,
+    o=>o.right=null,o=>o.passes="head_conflict",o=>o.reason="subject_rejected"]) {
+    const f=dip();
+    f.obs.slice(40,54).forEach(invalidate);
+    assert.equal(f.detect().events.length,0);
+  }
+});
+
+test("stable binocular windows stop at missing data and exclude rapid scanning within the cone", () => {
+  const f=fixture([...repeat(0,10),null,...repeat(0,10)]);
+  const r=f.detect();
+  assert.deepEqual(r.focus,[{startMs:0,endMs:500},{startMs:550,endMs:1050}]);
+  const moving=fixture(Array.from({length:20},(_,i)=>i%2?9:-9)).detect();
+  assert.equal(moving.focus.length,0);
+  assert.equal(moving.intervals.length,1);
+  f.obs.forEach(o=>o.eyes={eyes_used:1});
+  assert.equal(f.detect().focus.length,0);
+});

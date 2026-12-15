@@ -1,4 +1,4 @@
-# Gaze Review v0.1.6
+# Gaze Review v0.1.7
 
 Gaze Review estimates when a person looks toward or away from a chosen reference. It reads the full recording in presentation order and overlays results on the original video. This is an experimental research aid. The output cannot establish eye contact with a specific person or provide a diagnosis.
 
@@ -47,7 +47,9 @@ When both tracking passes disagree on the precise angle but each estimates at le
 - `gaze_features.py` checks the eyes separately. It rejects implausible iris positions, tiny or closed eyes and strong disagreement. Width and lid opening weight the remaining measurements. The face transform combines head direction with iris movement.
 - If the face disappears, `head_recovery.py` uses pose to locate the head and scales the crop by torso length when the shoulders overlap. In a side roll, strong 3D ear depth and nose direction can agree on a turned head. Otherwise the crop is retried across scales and mirrored views. Body position alone cannot establish direction.
 - `web/gaze.mjs` contains experimental angular and timing settings. A three-sample median limits spikes. A strong shift needs 200 ms of support. Borderline evidence can establish a state over 300 ms. Sustained large head turns can establish away when the eyes are unavailable. Matching profiles can span up to 100 ms of missing data.
-- With **Near camera**, the optional downward estimate uses an open-eye baseline computed from the clip. Both irises must shift relative to the eye corners while the lids lower and the estimated direction lies outside the toward threshold. This can confuse squinting or blinks with a downward look. Turn it off to compare immediately. This switch defaults to on when opening a clip.
+- With **Near camera**, the optional downward estimate compares the irises to the eye corners as the lids lower. It also checks for sustained downward movement when the regular vector becomes unreliable. This second rule requires a recent open-eye baseline, a head dip of at least 5° within 500 ms, a shift in both eyes and at least 450 ms of support. Blinks, tracking conflicts and missing measurements interrupt recovery. A prolonged squint or closure can still be misclassified. The checkbox defaults to on and can be cleared for comparison.
+- Pink double chevrons indicate an estimated downward category. The exact angle and object of attention remain unknown. The frame export distinguishes `downward_sequence` from `downward_proxy` and retains raw measurements.
+- A blue line along the green timeline marks stable binocular direction toward the reference. It requires both usable eyes with sufficient opening and at most 6° combined yaw and pitch dispersion over a 200 ms window. See **Frame evidence and performance** for the total and the frame CSV for `stable_binocular_toward`. These windows leave the broader toward state and disengagement counting rules unchanged. They cannot establish the actual focus of attention.
 - Parallax, occlusion, low resolution, moving targets and changes of subject can cause errors. The subject continuity check is based on face position and scale. It cannot identify a person across a long loss of tracking.
 
 ## Compare external annotations

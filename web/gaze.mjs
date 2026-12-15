@@ -1,4 +1,4 @@
-import {trackMotion, markDepartures} from "./motion.mjs";
+import {trackMotion, markDepartures, motionSettings} from "./motion.mjs";
 import {markBlinks, trackEngagement} from "./engagement.mjs";
 export const references = {
   camera: {yaw: 0, pitch: 0, label: "Near camera"},
@@ -52,6 +52,107 @@ function downwardCue(obs, baseline) {
     return eye?.status === "ok" && eye.opening <= open.opening * settings.maxOpenRatio
       && eye.iris_y - open.y >= settings.minShift;
   });
+}
+
+// The eyelid-relative gaze vector can disappear when looking down. Use a
+// recent open-eye reference in eye-corner coordinates for a category only.
+function recoverDownward(frames, baseline) {
+  if (!baseline) return;
+  const sides = ["right", "left"];
+  let open = [], anchor = null, run = [], supported = 0, dipped = false;
+  function reset() {
+    run = [];
+    supported = 0;
+    dipped = false;
+    anchor = null;
+    open = [];
+  }
+  let previous = null;
+  for (const f of frames) {
+    const o = f.obs, h = o?.head;
+    if (previous != null && (f.time - previous > 100 || f.time <= previous)) reset();
+    previous = f.time;
+    if (h?.source !== "face_mesh" || !Number.isFinite(h.pitch_deg) || !Number.isFinite(h.yaw_deg)
+        || Math.abs(h.pitch_deg) >= 35 || Math.abs(h.yaw_deg) >= 30 ||
+        ["head_conflict","conflict"].includes(o.passes) || o.reason === "subject_rejected" ||
+        f.reason === "blink" || !sides.every(s => {
+          const e = o[s];
+          return ["ok","narrow"].includes(e?.status) && e.width_px >= 12 &&
+            Number.isFinite(e.opening) && e.opening >= 0.015 &&
+            Number.isFinite(e.iris_y) && Math.abs(e.iris_y) < 0.25;
+        })) {
+      reset();
+      continue;
+    }
+    if (o.eyes?.eyes_used === 2 && sides.every(s => o[s].status === "ok" &&
+        o[s].opening >= baseline[s].opening * 0.75)) {
+      if (run.length) reset();
+      open.push(f);
+      while (open.length && f.time - open[0].time > 300) open.shift();
+      if (open.length >= 3 && f.end - open[0].time >= 150) {
+        anchor = {time:f.time, pitch:median(open.map(x=>x.obs.head.pitch_deg)),
+          yaw:median(open.map(x=>x.obs.head.yaw_deg)),
+          y:sides.map(s=>median(open.map(x=>x.obs[s].iris_y)))};
+      }
+      continue;
+    }
+    open = [];
+    if (!anchor) continue;
+    if ((!run.length && f.time-anchor.time > 300) || Math.abs(h.yaw_deg-anchor.yaw)>20) {
+      reset();
+      continue;
+    }
+    const shifted = sides.every((s,i) => o[s].opening <= baseline[s].opening * 0.7 &&
+      o[s].iris_y - anchor.y[i] >= 0.02 && o[s].iris_y - baseline[s].y >= 0.03);
+    if (!shifted) {
+      if (run.length && f.time - run.at(-1).end > 100) reset();
+      continue;
+    }
+    if (run.length && f.time - run.at(-1).end > 100) {
+      reset();
+      continue;
+    }
+    run.push(f);
+    supported += Math.min(100, f.end - f.time);
+    if (f.time-anchor.time <= 500 && anchor.pitch - h.pitch_deg >= 5) dipped = true;
+    if (!dipped || supported < 450 || supported < (f.end-run[0].time)*0.8) continue;
+    // Do not fill gaps or claim a measured pitch for a partially hidden iris.
+    for (let j = run.length-1; j >= 0; j--) {
+      const item = run[j];
+      if (item.reason === "downward_sequence") break;
+      Object.assign(item,{raw:"away", support:"borderline", reason:"downward_sequence"});
+    }
+  }
+}
+
+// Mark stable binocular windows separately from the broader toward state.
+function focusIntervals(frames, samples, baseline) {
+  const spans = [];
+  let window = [];
+  for (const [i,f] of frames.entries()) {
+    const o = f.obs;
+    if (f.kind !== "toward" || f.raw !== "toward" || !f.motion.gazeVector ||
+        o?.eyes?.eyes_used !== 2 || !["left","right"].every(s =>
+          o[s]?.status === "ok" && o[s].opening >= (baseline?.[s].opening ?? 0.35)*0.65)) {
+      window = [];
+      continue;
+    }
+    if (window.length && f.time - frames[window.at(-1)].time > motionSettings.maxStepMs) window = [];
+    window.push(i);
+    while (window.length > 1 && f.time - frames[window[1]].time >= motionSettings.fixationMs) window.shift();
+    const startMs = frames[window[0]].time;
+    if (window.length < 3 || f.time-startMs < motionSettings.fixationMs) continue;
+    const spread = [1,2].map(k => {
+      const values = window.map(idx => samples[idx][k]);
+      return Math.max(...values)-Math.min(...values);
+    });
+    if (Math.hypot(...spread) > motionSettings.dispersionDeg) continue;
+    const endMs = Math.min(f.end, f.time + motionSettings.maxStepMs);
+    if (spans.length && spans.at(-1).endMs >= startMs) spans.at(-1).endMs = endMs;
+    else spans.push({startMs, endMs});
+    for (const idx of window) frames[idx].focused = true;
+  }
+  return spans;
 }
 
 function evidence(samples, observations, durationMs, reference, useDownward) {
@@ -159,7 +260,8 @@ function evidence(samples, observations, durationMs, reference, useDownward) {
     if (agree) Object.assign(f, {raw:"away", support:"head", reason:"turn_agreement"});
   }
   markBlinks(frames, calibration);
-  return {frames, baseline};
+  recoverDownward(frames, baseline);
+  return {frames, baseline, calibration};
 }
 
 // Require same-side support over time even if the face fit comes and goes.
@@ -208,7 +310,7 @@ function confirmProfiles(frames, reference) {
 }
 
 export function detectGaze(samples, durationMs, referenceId = "camera", observations = [], useDownward = true, allowRecovery = true) {
-  const {frames, baseline} = evidence(samples, observations, durationMs, references[referenceId], useDownward);
+  const {frames, baseline, calibration} = evidence(samples, observations, durationMs, references[referenceId], useDownward);
   const spans = [];
   let kind = "uncertain";
   let spanStart = 0;
@@ -274,10 +376,11 @@ export function detectGaze(samples, durationMs, referenceId = "camera", observat
   }
 
   trackMotion(frames, samples);
+  const focus = focusIntervals(frames, samples, calibration);
   const result = trackEngagement(spans, bySpan, settings.maxTransitionGapMs, allowRecovery);
   markDepartures(result.events, frames);
   const observableMs = spans.reduce((ms, s) => ms + (s.kind === "uncertain" ? 0 : s.endMs - s.startMs), 0);
-  return {durationMs, spans, ...result, frames, inferredMs, baseline,
+  return {durationMs, spans, focus, ...result, frames, inferredMs, baseline,
     observableMs: observableMs - inferredMs};
 }
 

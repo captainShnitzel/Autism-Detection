@@ -122,7 +122,9 @@ function drawOverlay(time = video.currentTime) {
       pose = "head unavailable";
     }
 
-    const basis = frame?.reason === "downward_proxy" ? "downward cue" :
+    const basis = frame?.focused ? "stable binocular direction" :
+      frame?.reason === "downward_sequence" ? "estimated down" :
+      frame?.reason === "downward_proxy" ? "downward cue" :
       frame?.reason === "turn_agreement" ? "side turn" : frame?.inferred ? "inferred" : frame?.support === "borderline" ? "borderline" : "";
     const angles = state.track?.gaze?.[tracking?.index];
     const gaze = frame?.motion.gazeVector && angles
@@ -190,6 +192,7 @@ function renderResults() {
       run.passes === 1 ? "Forward only" : "Reverse pass " + (run.reverseFrames ?? 0) + "/" + run.processed +
         " frames · " + (run.reverseRecovered ?? 0) + " directions recovered · " +
         (run.conflicts ?? 0) + " conflicts · " + (run.cropFits ?? 0) + " binocular crop fits",
+      "Stable binocular time toward reference " + seconds(result.focus.reduce((n,s)=>n+s.endMs-s.startMs,0)) + " s",
       "Head measurements " + percentage(headed, run.processed),
       "Two usable eyes " + percentage(twoEyes, run.processed),
       "Inferred profile gaps " + seconds(result.inferredMs) + " s (excluded from coverage)",

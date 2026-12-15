@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Gaze Review v0.1.6</title>
+  <title>Gaze Review v0.1.7</title>
   <link rel="stylesheet" href="/style.css">
   <script type="module" src="/app.mjs"></script>
 </head>
 <body>
   <header class="page-header">
-    <h1>Gaze Review <small>v0.1.6</small></h1>
+    <h1>Gaze Review <small>v0.1.7</small></h1>
     <div class="open-actions">
       <form id="path-form" class="path-form">
         <input id="source-path" aria-label="Local video path" placeholder="Paste a local video path" autocomplete="off" spellcheck="false" required>
@@ -85,6 +85,7 @@
             <canvas id="timeline" aria-label="Rolling rate and automatically marked disengagements. Click to seek."></canvas>
             <div class="legend muted">
               <span class="legend-toward">Toward reference</span>
+              <span class="legend-focus">Stable binocular direction</span>
               <span class="legend-away">Away</span>
               <span class="legend-uncertain">Uncertain</span>
               <span class="legend-recovered">◇ Gap over 150 ms</span>
@@ -102,7 +103,8 @@
             <label>Rolling rate window (s)<input id="rolling" type="number" min="1" max="600" step="0.001" value="15" required disabled></label>
           </form>
           <div class="cue-control">
-            <label class="check"><input id="downward" type="checkbox" checked disabled> Estimate downward looks from both irises</label>
+            <label class="check"><input id="downward" type="checkbox" checked disabled> Estimate downward looks from both eyes and head motion</label>
+            <span class="muted">Pink double chevrons indicate an estimated downward look without a precise gaze angle.</span>
             <span id="cue-note" class="muted"></span>
             <label class="check"><input id="recover" type="checkbox" checked disabled> Count Toward → Uncertain → Away across gaps of any length</label>
             <span class="muted">The first observed away frame is marked. Uncertain time stays excluded from gaze time. Clear to exclude gaps over 150 ms.</span>
