@@ -3,13 +3,14 @@ import {readFileSync} from "node:fs";
 import {gunzipSync} from "node:zlib";
 import {pathToFileURL} from "node:url";
 import {parseArgs} from "node:util";
+import {parseFrameLabels,scoreFrames} from "../web/framescore.mjs";
 import {detectGaze} from "../web/gaze.mjs";
 import {compareEvents, lastTowardBoundaries, exclusionMask, parseCameraIntervals, parseTimes} from "../web/validation.mjs";
 
 const usage = 'node tools/compare.mjs track.json.gz duration-ms "departure times" ' +
-  '[--camera "start-end,start-end"] [--starts "onset times"] [--tolerance-ms 1000]';
+  '[--camera "start-end,start-end"] [--starts "onset times"] [--tolerance-ms 1000] [--frames labels.csv]';
 
-export function benchmark(track, {durationMs, departures, starts, cameraIntervals = [], toleranceMs = 1000}) {
+export function benchmark(track, {durationMs, departures, starts, frameLabels, cameraIntervals = [], toleranceMs = 1000}) {
   const {gaze, observations} = track;
   if (!Number.isSafeInteger(durationMs) || durationMs <= 0) throw new Error("Use a positive duration in ms.");
   if (!Number.isSafeInteger(toleranceMs) || toleranceMs < 0) throw new Error("Invalid tolerance in ms.");
@@ -36,10 +37,12 @@ export function benchmark(track, {durationMs, departures, starts, cameraInterval
   const geometryDown = {...geometry, socketDown: true};
   const partial = {...geometryDown, partialDown: true};
   const review = {...partial, supportedGapsOnly: true, enhancedMotion: true};
+  const lids = {...review, reviewLids:true};
   const arms = {control, independent: {...control, estimator: "independent"},
-    adaptive, socketDown: {...control, socketDown: true}, combined, full, geometry, geometryDown, partial, review};
+    adaptive, socketDown: {...control, socketDown: true}, combined, full, geometry, geometryDown, partial, review, lids};
   if (cameraIntervals.length) {
     arms.calibrated = {...full, cameraIntervals};
+    arms.lidsCalibrated = {...lids, cameraIntervals};
     arms.reviewCalibrated = {...review, cameraIntervals};
     arms.controlCalibrated = {...control, cameraIntervals};
   }
@@ -59,13 +62,16 @@ export function benchmark(track, {durationMs, departures, starts, cameraInterval
       const label = f.motion.refined;
       if (label) motionFrames[label] = (motionFrames[label] ?? 0) + 1;
     }
+    const disengagements=score(r.events,departures);
     variants[name] = {
       options, elapsedMs, gapPolicy:r.gapPolicy, endpointOnlyGaps:r.candidates.length,
       supportedGaps:r.recovered.length, cameraBias: r.cameraBias ?? null, observableMs, coverage: observableMs / scoredMs,
       fullClipCoverage: r.observableMs / durationMs,
       fullClipDiagnostics: {estimator: r.estimator, candidatesUsed: r.candidatesUsed, conflicts: r.conflicts,
-        recoveredDirections: r.recoveredDirections, socket: r.socket, motionFrames},
-      disengagements: score(r.events, departures),
+        recoveredDirections: r.recoveredDirections, socket: r.socket, lids: r.lids, motionFrames},
+      disengagements,
+      unmatchedPerScorableMinute: observableMs>0 ? disengagements.fp*60000/observableMs : null,
+      ...(frameLabels ? {frameScores: scoreFrames(r,frameLabels,keep)} : {}),
       lastTowardBoundaries: score(lastTowardBoundaries(r.events),departures),
       towardStarts: score(toward, starts ?? departures),
       observedStarts: score(toward.filter(s => s.startObserved), starts ?? departures),
@@ -89,7 +95,7 @@ export function benchmark(track, {durationMs, departures, starts, cameraInterval
 
 function main() {
   const {values, positionals} = parseArgs({allowPositionals: true, options: {
-    starts: {type: "string"}, camera: {type: "string", default: ""},
+    frames: {type:"string"}, starts: {type: "string"}, camera: {type: "string", default: ""},
     "tolerance-ms": {type: "string", default: "1000"}, help: {type: "boolean"},
   }});
   if (values.help) return console.log(usage + "\nEnter reference and camera times in seconds or mm:ss.sss.");
@@ -99,6 +105,7 @@ function main() {
   const track = JSON.parse(gunzipSync(readFileSync(path)));
   const output = benchmark(track, {
     durationMs, departures: parseTimes(times, durationMs), toleranceMs: Number(values["tolerance-ms"]),
+    frameLabels: values.frames == null ? undefined : parseFrameLabels(readFileSync(values.frames,"utf8"),durationMs),
     starts: values.starts == null ? undefined : parseTimes(values.starts, durationMs),
     cameraIntervals: parseCameraIntervals(values.camera, durationMs),
   });

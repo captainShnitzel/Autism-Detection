@@ -1,3 +1,4 @@
+import {reviewLids} from "./eyelids.mjs";
 import {chooseDirection, cameraBias, removeBias, socketDescent} from "./directions.mjs";
 import {calibrate, resolve} from "./fusion.mjs";
 import {enhanceMotion, trackMotion, labelMotion, markDepartures, motionSettings} from "./motion.mjs";
@@ -534,6 +535,7 @@ export function detectGaze(samples, durationMs, referenceId = "camera", observat
   const fusion = data ? resolve(frames, data, useDownward, (settings.binocularCamera + settings.away)/2) : null;
   if (fittedHeads && referenceId==="camera") confirmStablePair(frames,samples);
   const socket = options.socketDown && fittedHeads && baseline ? socketDescent(frames, useFusion, options.partialDown ? baseline : null) : null;
+  const lids=options.reviewLids && socket ? reviewLids(frames) : null;
   for (const [i,f] of frames.entries()) {
     if (f.obs?.directionSource==="model_conflict" && f.raw==="uncertain") f.reason="model_conflict";
     if (bias?.active && samples[i].length===3) f.fusedAngles=samples[i];
@@ -555,11 +557,18 @@ export function detectGaze(samples, durationMs, referenceId = "camera", observat
   }
 
   for (const frame of frames) {
-    const {time, end, raw, reason} = frame;
+    const {time, end} = frame;
     if (time >= durationMs) break;
     if (end <= time) continue;
     if (time > observedThrough) change(observedThrough, "uncertain");
     observedThrough = end;
+    // Never split an established look because of a brief raw fluctuation.
+    if (lids && frame.restrictedStart && kind!=="toward") {
+      frame.priorLidReason=frame.reason;
+      Object.assign(frame,{reason:"lid_obscured",raw:"uncertain",support:"none"});
+      lids.withheld++;
+    }
+    const {raw,reason}=frame;
     if (raw === "uncertain") {
       pending = null;
       if (reason === "angle_boundary" && kind !== "uncertain") {
@@ -602,6 +611,12 @@ export function detectGaze(samples, durationMs, referenceId = "camera", observat
       : frame.kind === "uncertain" ? "too_brief" : "temporal_hold";
   }
 
+  if (lids) {
+    for (const f of frames) {
+      if (f.lidDown && f.kind!=="away") f.lidDown=false;
+      if (f.lidDown) lids.down++;
+    }
+  }
   trackMotion(frames, samples);
   let focus = focusIntervals(frames, samples, calibration);
   labelMotion(frames,samples);
@@ -619,7 +634,7 @@ export function detectGaze(samples, durationMs, referenceId = "camera", observat
   const observableMs = reviewed.spans.reduce((ms, s) => ms + (s.kind === "uncertain" ? 0 : s.endMs - s.startMs), 0);
   return {durationMs, gapPolicy, meshHeads, meshPairs, fittedHeads, returnCheck, rejected:reviewed.rejected,
     estimator:fittedHeads ? requested : "legacy", candidatesUsed:candidates, conflicts, recoveredDirections,
-    cameraBias:bias, socket, enhancedMotion:Boolean(options.enhancedMotion),
+    cameraBias:bias, socket, lids, enhancedMotion:Boolean(options.enhancedMotion),
     fusion, pitchTieActive: Boolean(calibration && usePitchTie), spans:reviewed.spans, focus, ...result, frames, inferredMs, baseline,
     observableMs: observableMs - inferredMs};
 }

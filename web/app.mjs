@@ -1,5 +1,6 @@
 import {endReasons, rollingRate, summarize, timecode} from "./metrics.mjs";
 import {drawEyeOverlay, drawTimeline, timeAtPointer} from "./charts.mjs";
+import {parseFrameLabels, scoreFrames, prediction} from "./framescore.mjs";
 import {frameText, frameCsv, runCsv, comparisonCsv, methodColumns, methodValues} from "./diagnostics.mjs";
 import {parseCameraIntervals, lastTowardBoundaries, exclusionMask, parseTimes, tolerances, compareEvents} from "./validation.mjs";
 import {drawModel} from "./charts.mjs";
@@ -60,11 +61,13 @@ function syncControls() {
   const cameraOff=fitOff || reference.value!=="camera";
   field("estimator").disabled=fitOff;
   field("restore-control").disabled = !state.result || state.busy;
-  field("try-review").disabled = !state.result || state.busy || !state.track?.scene?.eyes || reference.value!=="camera";
-  field("preset-note").textContent = reference.value!=="camera" ? "Select Near camera to try v0.1.18." :
-    state.result && !state.track?.scene?.eyes ? "This clip has no fitted eye model for the v0.1.18 preset." :
-    "Both presets keep your calibration windows. Try v0.1.18 to review unsupported gaps separately.";
+  field("score-labels").disabled = !state.result || state.busy;
+  field("try-lids").disabled = field("try-review").disabled = !state.result || state.busy || !state.track?.scene?.eyes || reference.value!=="camera";
+  field("preset-note").textContent = reference.value!=="camera" ? "Select Near camera to try the review presets." :
+    state.result && !state.track?.scene?.eyes ? "Review presets require a fitted eye model." :
+    "v0.1.19 adds an experimental eyelid check to v0.1.18. All presets keep your calibration windows.";
   field("socket-down").disabled=cameraOff || !field("downward").checked;
+  field("review-lids").disabled=field("socket-down").disabled || !field("socket-down").checked;
   field("partial-down").disabled=field("socket-down").disabled || !field("socket-down").checked || !field("fusion").checked;
   field("camera-apply").disabled=field("camera-intervals").disabled=cameraOff;
   field("camera-clear").disabled=state.busy || !state.result;
@@ -170,6 +173,7 @@ function drawOverlay(time = video.currentTime) {
     }
 
     const basis = frame?.decision === "unconfirmed_return" ? "unconfirmed return" :
+      frame?.reason==="lid_obscured" ? "upper lids still low" :
       frame?.motion.simulatedVector ? "estimated down · simulated vector" :
       frame?.reason === "pitch_tie" ? "estimated from both eyes" : frame?.focused ? "stable binocular direction" :
       frame?.reason === "downward_sequence" ? "estimated down" :
@@ -219,7 +223,7 @@ function renderResults() {
           field("downward").checked, field("recover").value!=="none", field("pitch-tie").checked, field("fusion").checked, field("mesh").checked,
           {fit:field("fit-eyes").checked, confirmReturns:field("confirm-returns").checked,
            estimator:field("estimator").value, socketDown:field("socket-down").checked,
-           partialDown:field("partial-down").checked, supportedGapsOnly:field("recover").value==="supported",
+           reviewLids:field("review-lids").checked, partialDown:field("partial-down").checked, supportedGapsOnly:field("recover").value==="supported",
            enhancedMotion:true, cameraIntervals:state.cameraIntervals}) : null;
   state.result = result;
   const eventRows = field("event-rows");
@@ -254,6 +258,9 @@ function renderResults() {
         field("socket-down").checked ? "Head-relative cue unavailable" : "Head-relative cue off",
       result.socket?.extended!=null ? result.socket.extended + " frames continuing a downward look" :
         field("partial-down").checked ? "Continuation requires pixels and head-relative tracking with usable baselines" : "",
+      result.lids ? result.lids.withheld + " possible return frames held as uncertain, " +
+        result.lids.down + " away frames with sustained eyelid and iris support" :
+        field("review-lids").checked ? "Eyelid check needs head-relative tracking with enough open-eye samples" : "",
       result.gapPolicy==="supported" ? result.candidates.length + " gaps set aside for review" : "",
     ].filter(Boolean).join(" · ");
     field("camera-note").textContent = !state.cameraIntervals.length ? "" :
@@ -378,6 +385,7 @@ function renderResults() {
   field("event-empty").textContent = !result ? "Events appear after gaze analysis."
     : result.observableMs ? "No scorable disengagements detected." : "Gaze was uncertain throughout the clip.";
   if (state.scores) compare();
+  if (state.frameLabels) showFrameScores();
   field("chart-detail").textContent = "";
   drawOverlay();
   drawChart();
@@ -451,7 +459,8 @@ async function updateAnalysis(start = false, force = false) {
   }
 }
 
-function applyPreset(review) {
+function applyPreset(review, lids=false) {
+  field("review-lids").checked=lids;
   field("estimator").value=review ? "geometry" : "legacy";
   field("socket-down").checked=field("partial-down").checked=review;
   field("recover").value=review ? "supported" : "all";
@@ -468,6 +477,7 @@ function showProject(project) {
   field("camera-settings").open=false;
   state.cameraIntervals=[];
   state.references={};
+  clearFrameScores(true);
   field("score-target").value="away";
   field("reference-label").textContent="Reference disengagements";
   clearComparison(true);
@@ -561,6 +571,53 @@ function exportCsv(filename, headings, rows) {
 function referenceKind() {
   return ["away","boundary"].includes(field("score-target").value) ? "away" : "toward";
 }
+
+function clearFrameScores(reset=false) {
+  if (reset) field("label-data").value="";
+  state.frameLabels=null;
+  field("label-results").hidden=true;
+  field("label-counts").replaceChildren();
+  field("label-review").replaceChildren();
+  field("label-status").textContent="";
+}
+
+function showFrameScores() {
+  const result=state.result;
+  field("label-results").hidden=!result;
+  field("label-status").textContent="";
+  if (!result) return;
+  const {keep}=exclusionMask(state.cameraIntervals,state.durationMs,1000);
+  const {confusion,binary,excluded}=scoreFrames(result,state.frameLabels,keep);
+  field("label-status").textContent="Toward vs away, including down · " + binary.correct +
+    " agree · " + binary.wrong + " disagree · " + binary.unscored + " unscored. Closed and uncertain labels are separate. " +
+    excluded + " excluded around calibration windows (±1 s).";
+  const counts=field("label-counts");
+  counts.replaceChildren();
+  for (const [name,c] of Object.entries(confusion)) {
+    const row=counts.insertRow();
+    for (const v of [name,c.down,c.toward,c.away,c.uncertain]) row.insertCell().textContent=v;
+  }
+  const misses=state.frameLabels.filter(({timeMs,label})=>label==="down" && keep(timeMs) &&
+    prediction(result.frames,timeMs)==="toward");
+  const panel=field("label-review");
+  panel.replaceChildren();
+  if (misses.length) {
+    panel.append("Down labeled toward" + (misses.length>10 ? " (first 10)" : "") + " ");
+    for (const m of misses.slice(0,10)) panel.append(seekButton(m.timeMs));
+  }
+}
+field("label-form").onsubmit=event=>{
+  event.preventDefault();
+  clearFrameScores();
+  try {
+    state.frameLabels=parseFrameLabels(field("label-data").value,state.durationMs);
+    showFrameScores();
+  } catch (error) {
+    field("label-status").textContent=error.message;
+  }
+};
+field("label-data").oninput=()=>clearFrameScores();
+field("clear-labels").onclick=()=>clearFrameScores(true);
 
 function clearComparison(resetInput = false) {
   if (resetInput) {
@@ -676,9 +733,10 @@ field("camera-clear").onclick = () => {
   field("camera-error").textContent="";
   renderResults();
 };
+field("try-lids").onclick=()=>{applyPreset(true,true); renderResults();};
 field("try-review").onclick=()=>{applyPreset(true); renderResults();};
 field("restore-control").onclick=()=>{applyPreset(false); renderResults();};
-field("estimator").onchange=field("socket-down").onchange=field("partial-down").onchange=renderResults;
+field("review-lids").onchange=field("estimator").onchange=field("socket-down").onchange=field("partial-down").onchange=renderResults;
 field("orbit").oninput = field("scene-panel").ontoggle = () => drawOverlay();
 field("fit-eyes").onchange = field("confirm-returns").onchange = field("mesh").onchange = field("fusion").onchange = field("pitch-tie").onchange = field("downward").onchange = field("recover").onchange = renderResults;
 field("diagnostics").ontoggle = () => drawOverlay();
@@ -687,9 +745,9 @@ field("export-comparison").onclick = () => exportCsv("gaze-comparison.csv",
     state.result.pitchTieActive, Boolean(state.result.fusion), Boolean(state.result.meshHeads),
     Boolean(state.result.fittedHeads), state.result.returnCheck, state.result, state.cameraIntervals));
 field("export-gaps").onclick = () => exportCsv("gaze-transitions.csv",
-  ["gap_start_ms", "gap_end_ms", "status", "counted", "reference", "gap_policy"],
-  [...state.result.recovered.map(g => [g.startMs, g.endMs, "supported", state.result.gapPolicy!=="none", reference.value, state.result.gapPolicy]),
-   ...state.result.candidates.map(g => [g.startMs, g.endMs, "endpoints_only", state.result.gapPolicy==="all", reference.value, state.result.gapPolicy])]
+  ["gap_start_ms", "gap_end_ms", "status", "counted", "reference", "gap_policy", "lid_review_active"],
+  [...state.result.recovered.map(g => [g.startMs, g.endMs, "supported", state.result.gapPolicy!=="none", reference.value, state.result.gapPolicy, Boolean(state.result.lids)]),
+   ...state.result.candidates.map(g => [g.startMs, g.endMs, "endpoints_only", state.result.gapPolicy==="all", reference.value, state.result.gapPolicy, Boolean(state.result.lids)])]
     .sort((a,b) => a[0] - b[0]));
 field("export-frames").onclick = () => exportCsv("gaze-frames.csv",
   ...frameCsv(state.track, state.result, reference.value));

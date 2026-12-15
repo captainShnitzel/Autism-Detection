@@ -1,6 +1,7 @@
 import {timecode} from "./metrics.mjs";
 
 export const explanations = {
+  lid_obscured: "Both upper lids are still close to the iris centers. Return uncertain",
   partial_down: "Sustained downward shift with partial iris visibility and pixel support",
   socket_down: "Both irises shifted down in head coordinates with sustained lid or pixel evidence",
   model_conflict: "The original and independent eye directions conflict",
@@ -54,6 +55,7 @@ export function frameText(frame) {
   if (!frame) return ["No time-aligned frame", ""];
   const head = frame.obs?.head;
   const first = [timecode(frame.time), explain(frame.decision),
+    frame.lidDown ? "Iris descent and reduced upper margins support down" : "",
     frame.reason === frame.decision ? "" : explain(frame.reason),
     "offset " + angle(frame.offset), "filtered " + angle(frame.filtered)].filter(Boolean);
   const second = [frame.obs?.passes && "Tracking " + frame.obs.passes,
@@ -68,11 +70,11 @@ const bodyKeys = ["center_x", "center_y", "shoulder_span_px", "min_visibility",
   "nose_shift", "torso_px", "torso_roll_deg", "crop_basis"];
 
 export const methodColumns=["eye_estimator","socket_down_active","camera_calibrated",
-  "bias_yaw_deg","bias_pitch_deg","refined_motion_active","partial_down_active","gap_policy"];
+  "bias_yaw_deg","bias_pitch_deg","refined_motion_active","partial_down_active","gap_policy","lid_review_active"];
 
 export function methodValues(r) {
   return [r.estimator ?? "legacy", Boolean(r.socket), Boolean(r.cameraBias?.active),
-    ...(r.cameraBias?.offset ?? [null,null]), Boolean(r.enhancedMotion), r.socket?.extended!=null, r.gapPolicy];
+    ...(r.cameraBias?.offset ?? [null,null]), Boolean(r.enhancedMotion), r.socket?.extended!=null, r.gapPolicy, Boolean(r.lids)];
 }
 
 export function frameCsv(track, result, reference) {
@@ -94,7 +96,9 @@ export function frameCsv(track, result, reference) {
     "fusion_active","pixel_weight","corrected_yaw","corrected_pitch","target_x","target_y","target_below",
     ...["left","right"].flatMap(s=>["x","y","quality"].map(k=>"pixel_"+s+"_"+k)),
     ...methodColumns,"direction_source","candidate_yaw","candidate_pitch","candidate_spread_deg",
-    "candidate_used","model_delta_deg","socket_downshift_l","socket_downshift_r","refined_motion","prior_partial_evidence"];
+    "candidate_used","model_delta_deg","socket_downshift_l","socket_downshift_r","refined_motion","prior_partial_evidence",
+    "prior_lid_evidence","lid_down","left_upper_margin_ratio","left_lower_margin_ratio",
+    "right_upper_margin_ratio","right_lower_margin_ratio"];
   const rows = result.frames.map((f, index) => {
     const o = f.obs;
     const head = o?.head;
@@ -126,7 +130,8 @@ export function frameCsv(track, result, reference) {
       ...["left","right"].flatMap(s=>["x","y","quality"].map(k=>o?.pixels?.[s]?.[k])),
       ...methodValues(result),o?.directionSource ?? (o?.meshWeight!=null ? "control" : yaw!=null ? "original" : "missing"),
       ...(o?.fitted?.candidate?.gaze ?? [null,null]),o?.fitted?.candidate?.spread,Boolean(o?.candidateUsed),
-      o?.modelDelta,...(f.socket?.shift ?? [null,null]),f.motion.refined,f.partialReason];
+      o?.modelDelta,...(f.socket?.shift ?? [null,null]),f.motion.refined,f.partialReason,
+      f.priorLidReason,Boolean(f.lidDown),...(f.lidRatios ?? [null,null,null,null])];
   });
   return [headings, rows];
 }

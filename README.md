@@ -1,4 +1,4 @@
-# Gaze Review v0.1.18
+# Gaze Review v0.1.19
 
 Gaze Review estimates when a person looks toward or away from a chosen reference. It reads the full recording in presentation order and overlays results on the original video. This is an experimental research aid. The output cannot establish eye contact with a specific person or provide a diagnosis.
 
@@ -12,9 +12,38 @@ Gaze Review estimates when a person looks toward or away from a chosen reference
 
 The 15-second window affects the rolling chart only. Click a marker or a timestamp to inspect the recording. Dot size, opacity and the overlay switch affect only the player.
 
-## Test v0.1.18 on a saved clip
+## Compare v0.1.19 with v0.1.18
 
-Select **Near camera** and **Try v0.1.18** in the Full clip panel. Compare with **v0.1.17 defaults**, or change one control at a time. The new preset is optional. It needs a fitted eye model and reuses the v0.1.17 track (format 12). Both buttons keep the chosen target, camera calibration intervals, reference labels and rolling window. Opening a different recording or reloading restores the original detector settings.
+Choose **Near camera** and select **Try v0.1.19**. Switch to **v0.1.18** for the same settings with the eyelid check off. Both use the existing fitted track (format 12) and keep manual calibration. The opening defaults stay unchanged. Selecting a preset replays the full track without running the detector again.
+
+The optional check uses each iris center’s distances to the upper and lower lids, measured at the same horizontal position. A per-eye median from at least 30 clear open-eye samples spanning at least one second supplies the baseline. The feature is inactive without enough qualifying samples, the fitted head model and head-relative tracking.
+
+- **Direction during an away look.** Both irises must be lower by at least 0.025 eye widths relative to both their corners and fitted sockets. For at least four consecutive samples spanning 200 ms, the upper margins must be under 70% of baseline and lower margins under 105%, with head yaw below 25° in magnitude. A dashed down arrow replaces the angular arrow on supported away frames. The unmodified measurement and reason remain available in the frame export. This check alone cannot create a departure.
+- **Return toward the camera.** Both upper margins must be below half their usual values, with the normalized lower margins exceeding the upper ones by more than 0.20. At a possible new look, at least two such samples lasting 100 ms without a stable binocular pair stay uncertain. A confirmed ongoing look is protected. This may delay a true return or hide a brief one.
+- **Limits.** Both passes must agree and both eyes must pass the socket and lid checks. A gap over 100 ms breaks the run. Squinting and sideways looks can still mimic a downward look. The head model, iris centers and lid margins share landmarks. A simulated direction cannot give a physical gaze angle or identify the target.
+
+Inspect `lid_review_active`, `lid_down`, `prior_lid_evidence` and the four margin ratios in the frame CSV. A frame withheld at a return has evidence `lid_obscured` and no displayed gaze vector. The eye and head measurements remain available for additional analyses.
+
+### Compare frame labels
+
+Open **Compare with reference times → Compare individual frames**. Paste a two-column CSV with one timestamp per line, then select **Compare frames**. For example, a synthetic label set looks like this.
+
+```csv
+time_ms,label
+250,toward
+800,down
+1200,away
+1700,closed
+2000,uncertain
+```
+
+Use unique integer milliseconds from the start of the same clip. `away` means another clear direction. Rows are the reference labels and columns are the displayed categories. `down` in the prediction column means a simulated down arrow. For the binary score, down counts as away. Closed and uncertain labels are separate. Inferred and missing measurements count as unknown. Select a timestamp under the table to inspect a down label classified as toward. The panel excludes calibration windows plus one second on either side. Changing presets recalculates the scores. The labels never enter the tracker and clear on reload or clip change.
+
+For evaluation, define the target in advance. Keep labels for departures and returns separate. Have reviewers label frames without seeing the overlay, including turns and occlusions. Use different infants for tuning and evaluation. Report disagreement and unscored time alongside coverage.
+
+## Reproduce v0.1.18 on a saved clip
+
+Select **Near camera** and **v0.1.18** in the Full clip panel. Compare with **v0.1.17 defaults**, or change one control at a time. The preset is optional. It needs a fitted eye model and reuses the v0.1.17 track (format 12). All preset buttons keep the chosen target, camera calibration intervals, reference labels and rolling window. Opening a different recording or reloading restores the original detector settings.
 
 | Change in the new preset | Effect |
 | --- | --- |
@@ -172,7 +201,7 @@ try {
 
 Use `--starts "…"` for a separate onset list, `--camera "…"` for manual calibration intervals, or `--tolerance-ms 500` to change the default ±1 s. Without separate start labels, onset matching is a diagnostic check against departure times. The JSON reports matched, extra and missed events, signed errors, F1, coverage and replay time for each variant. Compare calibrated runs with the control in the same output because both exclude the calibration windows. The elapsed times exclude video processing.
 
-The `control` and `socketDown` results reproduce the earlier settings. Compare `geometryDown`, `partial` and `review` to isolate the effect of continuing a downward look and filtering gaps. The `review` result matches **Try v0.1.18** without manual calibration. With `--camera`, compare `reviewCalibrated` with `controlCalibrated` to reproduce both buttons with the same windows. All variants use the same exclusion mask.
+The `control` and `socketDown` results reproduce the earlier settings. Compare `geometryDown`, `partial` and `review` to isolate the effect of continuing a downward look and filtering gaps. The `review` and `lids` results reproduce the v0.1.18 and v0.1.19 presets without manual calibration. Add `--frames labels.csv` to include the frame counts and confusion table for each variant. The command-line comparison uses the selected tolerance for calibration margins. `unmatchedPerScorableMinute` divides unmatched departures by minutes with scorable gaze in either direction. Incomplete reference annotations can raise this rate. With `--camera`, compare `reviewCalibrated`, `lidsCalibrated` and `controlCalibrated` on the same windows. All variants use the same exclusion mask.
 
 ### Test image preprocessing separately
 

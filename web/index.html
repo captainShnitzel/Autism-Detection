@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Gaze Review v0.1.18</title>
+  <title>Gaze Review v0.1.19</title>
   <link rel="stylesheet" href="/style.css">
   <script type="module" src="/app.mjs"></script>
 </head>
 <body>
   <header class="page-header">
-    <h1>Gaze Review <small>v0.1.18</small></h1>
+    <h1>Gaze Review <small>v0.1.19</small></h1>
     <div class="open-actions">
       <form id="path-form" class="path-form">
         <input id="source-path" aria-label="Local video path" placeholder="Paste a local video path" autocomplete="off" spellcheck="false" required>
@@ -115,10 +115,11 @@
           </form>
           <div class="compare-form estimates">
             <div class="button-row">
-              <button type="button" class="primary" id="try-review" disabled>Try v0.1.18</button>
+              <button type="button" class="primary" id="try-lids" disabled>Try v0.1.19</button>
+              <button type="button" class="secondary" id="try-review" disabled>v0.1.18</button>
               <button type="button" class="secondary" id="restore-control" disabled>v0.1.17 defaults</button>
             </div>
-            <span class="muted" id="preset-note">Compare near-camera estimates on the same measurements. Both presets keep your calibration windows.</span>
+            <span class="muted" id="preset-note">Compare near-camera estimates on the same measurements. Presets keep your calibration windows.</span>
             <label>Eye direction
               <select id="estimator" disabled>
                 <option value="legacy">v0.1.16 blend</option>
@@ -129,6 +130,7 @@
             </label>
             <label class="check"><input id="socket-down" type="checkbox" disabled> Use head-relative downward tracking</label>
             <label class="check"><input id="partial-down" type="checkbox" disabled> Continue downward looks with partial iris visibility</label>
+            <label class="check"><input id="review-lids" type="checkbox" disabled> Check upper and lower eyelids during downward looks and returns</label>
             <label>Departures after gaps over 150 ms
               <select id="recover" disabled>
                 <option value="all">Count all transitions</option>
@@ -269,6 +271,30 @@
               </table>
             </div>
           </div>
+          <details class="inspection" id="label-check">
+            <summary>Compare individual frames</summary>
+            <p>Paste one label per timestamp in milliseconds. Use down, toward, away for other directions, closed or uncertain. These labels stay in this tab and never change detection.</p>
+            <form id="label-form" class="compare-form" autocomplete="off">
+              <label>Frame labels in CSV format
+                <textarea rows="4" id="label-data" spellcheck="false" placeholder="time_ms,label&#10;250,toward&#10;800,down"></textarea>
+              </label>
+              <div class="button-row">
+                <button type="submit" id="score-labels" disabled class="primary">Compare frames</button>
+                <button type="button" id="clear-labels" class="secondary">Clear</button>
+              </div>
+            </form>
+            <p role="status" id="label-status"></p>
+            <div id="label-results" hidden>
+              <p>Rows show reference labels. Columns show predictions. Down means the simulated arrow. Unknown includes inferred time.</p>
+              <div class="interval-table">
+                <table>
+                  <thead><tr><th>Label</th><th>Down</th><th>Toward</th><th>Away</th><th>Unknown</th></tr></thead>
+                  <tbody id="label-counts"></tbody>
+                </table>
+              </div>
+              <p id="label-review"></p>
+            </div>
+          </details>
         </section>
       </div>
     </div>

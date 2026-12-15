@@ -95,9 +95,9 @@ export function trackMotion(frames, samples) {
   for (const [i, f] of frames.entries()) {
     const obs = f.obs;
     const conflict = obs?.reason === "subject_rejected" || obs?.passes === "head_conflict";
-    const down = ["socket_down","partial_down","pixel_down","downward_proxy","downward_sequence","downward_gradual"].includes(f.reason);
+    const down = f.lidDown || ["socket_down","partial_down","pixel_down","downward_proxy","downward_sequence","downward_gradual"].includes(f.reason);
     const usable = !conflict && !down && f.offset != null &&
-      !["blink","narrow_eyes","elevation_conflict"].includes(f.reason);
+      !["lid_obscured","blink","narrow_eyes","elevation_conflict"].includes(f.reason);
     const direction = usable ? samples[i].slice(1,3) : null;
     const pose = conflict ? null : obs?.head;
     const h = head.observe(f.time, pose);
