@@ -25,6 +25,7 @@ export const explanations = {
   angle_consensus: "Matching directions on both sides of a short angular tie",
   narrow_eyes: "Eyelid opening too small",
   binocular_margin: "Borderline two-eye estimate",
+  downward_gradual: "Estimated onset from gradual lid lowering followed by sustained iris descent in both eyes",
   downward_sequence: "Estimated down from sustained iris shifts in both eyes and a head dip. Exact angle unavailable",
   downward_proxy: "Downward cue from both eyes. Angular vector withheld",
   profile_pending: "Head turn lacked sustained support",
@@ -68,7 +69,7 @@ export function frameCsv(track, result, reference) {
     ...bodyKeys.map(key => "body_" + key),
     "head_x","head_y","head_z","gaze_x","gaze_y","gaze_z",
     "head_speed_deg_s","head_accel_deg_s2","eye_speed_widths_s","outward_deg_s",
-    "dispersion_deg","stable_direction","departing","movement_onset","stable_binocular_toward","pitch_tie_active"];
+    "dispersion_deg","stable_direction","departing","movement_onset","stable_binocular_toward","pitch_tie_active","simulated_down_x","simulated_down_y_up"];
   const rows = result.frames.map((f, index) => {
     const o = f.obs;
     const head = o?.head;
@@ -84,7 +85,8 @@ export function frameCsv(track, result, reference) {
       ...(f.motion.headVector ?? [null,null,null]), ...(f.motion.gazeVector ?? [null,null,null]),
       f.motion.head?.speed, f.motion.head?.acceleration, f.motion.eyes?.speed,
       f.motion.fixation?.outward, f.motion.fixation?.dispersion, f.motion.fixation?.stable,
-      f.motion.fixation?.departing, Boolean(f.motion.onset), Boolean(f.focused),result.pitchTieActive];
+      f.motion.fixation?.departing, Boolean(f.motion.onset), Boolean(f.focused),result.pitchTieActive,
+      ...(f.motion.simulatedVector ?? [null,null])];
   });
   return [headings, rows];
 }

@@ -193,6 +193,67 @@ function resolvePitchTies(frames, samples, calibration) {
   }
 }
 
+// A gradual bilateral descent can precede narrow lids without a head dip.
+// Confirm the later evidence first, then trace back only through a continuous
+// decline from a recent open pair. Times are presentation timestamps.
+function gradualDescent(frames, baseline) {
+  if (!baseline) return;
+  const sides = ["left","right"];
+  const eligible = f => {
+    const o = f.obs;
+    return f.reason !== "blink" && o?.head?.source === "face_mesh" &&
+      Math.abs(o.head.yaw_deg) < 25 && Math.abs(o.head.pitch_deg) < 35 &&
+      !["conflict","head_conflict"].includes(o.passes) && o.reason !== "subject_rejected" &&
+      sides.every(s => {
+        const e = o[s];
+        return ["ok","narrow"].includes(e?.status) && e.width_px >= 12 &&
+          e.lid_error <= 0.03 && e.center_error <= 0.05 && e.opening >= 0.035 &&
+          Number.isFinite(e.iris_y) && Math.abs(e.iris_y) < 0.20;
+      });
+  };
+  const low = f => sides.every(s => f.obs[s].opening <= baseline[s].opening*0.55 &&
+    f.obs[s].iris_y - baseline[s].y >= settings.minShift);
+  const contiguous = i => i > 0 && frames[i].time > frames[i-1].time &&
+    frames[i].time-frames[i-1].time <= 100;
+  for (let i=0; i<frames.length;) {
+    if (!eligible(frames[i]) || !low(frames[i])) { i++; continue; }
+    const start = i++;
+    while (i<frames.length && contiguous(i) && eligible(frames[i]) && low(frames[i])) i++;
+    const at = frames[start].time;
+    const tail = frames.slice(start,i);
+    if (tail.length < 5 || frames[i-1].time-at < 450 ||
+        tail.some(f=>Math.abs(f.obs.head.yaw_deg-frames[start].obs.head.yaw_deg)>12) ||
+        !sides.every(s=>median(tail.map(f=>f.obs[s].iris_y))-baseline[s].y >= 0.05)) continue;
+
+    let first = start;
+    while (contiguous(first) && at-frames[first-1].time <= 900 &&
+           eligible(frames[first-1]) && frames[first-1].obs.passes === "both" &&
+           Math.abs(frames[first-1].obs.head.yaw_deg-frames[start].obs.head.yaw_deg) <= 12) first--;
+    // Require a high-quality open window followed by sustained narrowing.
+    for (let j=first+3; j<start && at-frames[j].time >= 200; j++) {
+      if (at-frames[j].time > 650) continue;
+      const open = frames.slice(first,j).filter(f=>frames[j].time-f.time <= 250);
+      if (open.length < 3 || frames[j].time-open[0].time < 150 ||
+          !open.every(f=>f.raw === "toward" && f.obs.eyes?.eyes_used === 2)) continue;
+      const slope = frames.slice(j,start);
+      if (slope.some(f=>f.raw === "away" || f.obs.eyes?.eyes_used !== 2)) continue;
+      const fits = sides.every(s=>{
+        const aperture = median(open.map(f=>f.obs[s].opening));
+        const y = median(open.map(f=>f.obs[s].iris_y));
+        return aperture >= baseline[s].opening*0.8 &&
+          frames[j].obs[s].opening <= aperture*0.92 && frames[j].obs[s].iris_y-y >= 0.01 &&
+          slope.every(f=>f.obs[s].opening < aperture*0.98) &&
+          median(slope.map(f=>f.obs[s].opening)) <= aperture*0.85 &&
+          median(tail.map(f=>f.obs[s].iris_y))-y >= 0.045;
+      });
+      if (!fits) continue;
+      for (let k=j; k<i; k++) Object.assign(frames[k],
+        {raw:"away",support:"borderline",reason:"downward_gradual"});
+      break;
+    }
+  }
+}
+
 function evidence(samples, observations, durationMs, reference, useDownward, usePitchTie) {
   const frames = samples.map(([time, yaw, pitch], index) => {
     const measurement = observations[index];
@@ -300,6 +361,7 @@ function evidence(samples, observations, durationMs, reference, useDownward, use
   }
   markBlinks(frames, calibration);
   recoverDownward(frames, baseline);
+  gradualDescent(frames, baseline);
   return {frames, baseline, calibration};
 }
 

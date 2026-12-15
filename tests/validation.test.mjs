@@ -205,3 +205,48 @@ test("only stable two-pass centered eyes resolve a borderline upward pitch", () 
   assert.notEqual(trial(undefined,4).reason,"pitch_tie");
   assert.notEqual(trial(undefined,10,"above").reason,"pitch_tie");
 });
+
+function gradualLook(change=()=>{}, enabled=true) {
+  const f=fixture([...repeat(0,40), ...repeat(0,8), ...repeat(null,12)]);
+  for (const [i,o] of f.obs.entries()) {
+    o.head={source:"face_mesh",yaw_deg:4,pitch_deg:18,roll_deg:30};
+    o.passes=i<48 ? "both" : "missing";
+    for (const e of [o.left,o.right]) {
+      Object.assign(e,{width_px:22,lid_error:0.01,center_error:0.01,
+        opening:i<40 ? 0.4 : i<48 ? 0.3 : 0.09,
+        iris_y:i<40 ? -0.04 : i<48 ? -0.02 : 0.04,
+        status:i<48 ? "ok" : "narrow"});
+    }
+    change(o,i);
+  }
+  return f.detect(enabled);
+}
+
+test("a gradual binocular descent with level head overrides toward and simulates down separately",()=>{
+  const r=gradualLook();
+  const frame=r.frames[40];
+  assert.equal(frame.kind,"away");
+  assert.equal(frame.reason,"downward_gradual");
+  assert.equal(frame.motion.gazeVector,null);
+  assert.equal(frame.focused,undefined);
+  assert.ok(Math.abs(frame.motion.simulatedVector[0]-0.5)<1e-6);
+  assert.ok(Math.abs(frame.motion.simulatedVector[1]+Math.sqrt(3)/2)<1e-6);
+  assert.deepEqual(r.events.map(e=>e.startMs),[2000]);
+  const off=gradualLook(undefined,false);
+  assert.equal(off.frames[40].kind,"toward");
+  assert.equal(off.frames[40].motion.simulatedVector,null);
+});
+
+test("no early downward estimate across a blink, unilateral shift, missing tracking or conflict",()=>{
+  for (const change of [
+    (o,i)=>{if(i>=40)o.left.iris_y=-0.04;},
+    (o,i)=>{if(i>=48)o.left.opening=0;},
+    (o,i)=>{if(i===44)o.head=null;},
+    (o,i)=>{if(i===52)o.passes="head_conflict";},
+    (o,i)=>{if(i>=55)for(const e of [o.left,o.right])e.opening=0.4;},
+  ]) {
+    const r=gradualLook(change);
+    assert.ok(!r.frames.some(f=>f.reason==="downward_gradual"));
+    assert.equal(r.frames[40].motion.simulatedVector,null);
+  }
+});

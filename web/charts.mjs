@@ -270,30 +270,12 @@ export function drawEyeOverlay(
   };
   if (showHead) arrow(point(1) ?? center, frame.motion.headVector, "#48caff", true);
   const a = point(468), b = point(473);
-  if (showGaze && a && b) arrow([(a[0]+b[0])/2, (a[1]+b[1])/2], frame.motion.gazeVector, "#ff74bc", false);
-  // A chevron conveys a qualitative cue without inventing an angle or endpoint.
-  if (showGaze && a && b && frame.kind === "away" &&
-      ["downward_sequence","downward_proxy"].includes(frame.reason)) {
-    const x = offsetX + (a[0]+b[0])*contentWidth/2;
-    const y = offsetY + (a[1]+b[1])*contentHeight/2;
-    const roll = (frame.obs?.head?.roll_deg ?? 0)*Math.PI/180;
-    context.save();
-    context.translate(x,y);
-    context.rotate(-roll);
-    context.translate(0,Math.min(contentWidth,contentHeight)*0.075*vectorScale);
-    context.beginPath();
-    for (const dy of [0,5]) {
-      context.moveTo(-6,dy);
-      context.lineTo(0,dy+4);
-      context.lineTo(6,dy);
-    }
-    context.strokeStyle = "#122034";
-    context.lineWidth = 4;
-    context.stroke();
-    context.strokeStyle = "#ff74bc";
-    context.lineWidth = 2;
-    context.stroke();
-    context.restore();
+  if (showGaze && a && b) {
+    const origin = [(a[0]+b[0])/2, (a[1]+b[1])/2];
+    const simulated = frame.motion.simulatedVector;
+    // Fixed display length for a qualitative eye-relative direction.
+    const vector = simulated ? simulated.map(x => x*0.5) : frame.motion.gazeVector;
+    arrow(origin, vector, "#ff74bc", Boolean(simulated));
   }
   return pose;
 }

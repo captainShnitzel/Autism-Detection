@@ -90,7 +90,9 @@ function drawOverlay(time = video.currentTime) {
     const fmt = (v, unit) => Number.isFinite(v) ? v.toFixed(2) + unit : "—";
     const vector = v => v ? "[" + v.map(x => x.toFixed(2)).join(", ") + "]" : "—";
     field("motion-info").textContent = [
-      "Head " + vector(m?.headVector), "Gaze " + vector(m?.gazeVector),
+      "Head " + vector(m?.headVector),
+      m?.simulatedVector ? "Simulated down (2D) " + vector(m.simulatedVector) :
+        "Gaze " + vector(m?.gazeVector),
       "Head speed " + fmt(m?.head?.speed, "°/s"),
       "Head acceleration " + fmt(m?.head?.acceleration, "°/s²"),
       "Iris speed " + fmt(m?.eyes?.speed, " eye widths/s"),
@@ -122,7 +124,8 @@ function drawOverlay(time = video.currentTime) {
       pose = "head unavailable";
     }
 
-    const basis = frame?.reason === "pitch_tie" ? "estimated from both eyes" : frame?.focused ? "stable binocular direction" :
+    const basis = frame?.motion.simulatedVector ? "estimated down · simulated vector" :
+      frame?.reason === "pitch_tie" ? "estimated from both eyes" : frame?.focused ? "stable binocular direction" :
       frame?.reason === "downward_sequence" ? "estimated down" :
       frame?.reason === "downward_proxy" ? "downward cue" :
       frame?.reason === "turn_agreement" ? "side turn" : frame?.inferred ? "inferred" : frame?.support === "borderline" ? "borderline" : "";

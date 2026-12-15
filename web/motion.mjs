@@ -95,12 +95,18 @@ export function trackMotion(frames, samples) {
   for (const [i, f] of frames.entries()) {
     const obs = f.obs;
     const conflict = obs?.reason === "subject_rejected" || obs?.passes === "head_conflict";
-    const usable = !conflict && f.offset != null && !["blink","narrow_eyes","elevation_conflict","downward_proxy","downward_sequence"].includes(f.reason);
+    const down = ["downward_proxy","downward_sequence","downward_gradual"].includes(f.reason);
+    const usable = !conflict && !down && f.offset != null &&
+      !["blink","narrow_eyes","elevation_conflict"].includes(f.reason);
     const direction = usable ? samples[i].slice(1,3) : null;
     const pose = conflict ? null : obs?.head;
     const h = head.observe(f.time, pose);
-    const e = eyes.observe(f.time, usable || (!conflict && f.reason === "downward_proxy") ? obs : null);
-    f.motion = {head:h, eyes:e, fixation:fixation.observe(f, direction, h, e),
+    const e = eyes.observe(f.time, usable || (!conflict && down) ? obs : null);
+    // Unit direction in the image plane (right, up). No invented 3D depth or pitch.
+    const roll = (pose?.roll_deg ?? 0) * Math.PI / 180;
+    const simulatedVector = down && pose && f.kind === "away"
+      ? [Math.sin(roll), -Math.cos(roll)] : null;
+    f.motion = {simulatedVector, head:h, eyes:e, fixation:fixation.observe(f, direction, h, e),
       headVector:unitVector(pose?.yaw_deg, pose?.pitch_deg),
       gazeVector:direction && unitVector(...direction)};
   }
