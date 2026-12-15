@@ -31,7 +31,7 @@ POSE_SHA256 = (
     "59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a"
 )
 
-GAZE_TRACK_VERSION = 6
+GAZE_TRACK_VERSION = 7
 
 # Corners, eyelids and iris points, plus the nose tip for visual orientation.
 LANDMARKS = (33, 133, 159, 145, 263, 362, 386, 374, 468, 469, 470, 471, 472,
@@ -127,8 +127,14 @@ def analysis_models(model_path, use_gpu):
         yield landmarker, pose, retry, "CPU"
 
 
+def requested_passes():
+    return 1 if os.environ.get("GAZE_PASSES") == "1" else 2
+
+
 def analyze_face(video_path, model_path, update_progress, use_gpu=False):
     started = perf_counter()
+    passes = requested_passes()
+    forward_percent = 54 if passes == 2 else 99
     import av
     import cv2
     import mediapipe as mp
@@ -240,7 +246,7 @@ def analyze_face(video_path, model_path, update_progress, use_gpu=False):
                 gaze.append([timestamp_ms, *direction] if direction is not None else [timestamp_ms])
                 observations.append(asdict(observation))
                 if timestamp_ms >= next_progress_ms:
-                    update_progress(timestamp_ms, min(99, round(100 * timestamp_ms / duration_ms))
+                    update_progress(timestamp_ms, min(forward_percent, round(forward_percent * timestamp_ms / duration_ms))
                                     if duration_ms else None)
                     next_progress_ms = timestamp_ms + 500
                 tick = perf_counter()
@@ -248,7 +254,19 @@ def analyze_face(video_path, model_path, update_progress, use_gpu=False):
 
     if not samples:
         raise ValueError("The video contained no decodable frames with timestamps.")
-    summary = {"processed": len(samples), "detected": detected, "gazeTrackVersion": GAZE_TRACK_VERSION,
+    counts = {}
+    reverse_renderer = None
+    tasks = [landmarker, pose, retry]
+    if passes == 2:
+        from second_pass import refine
+        tick = perf_counter()
+        update_progress(samples[-1][0], 55)
+        with analysis_models(model_path, use_gpu) as (backward, _, crop_retry, reverse_renderer):
+            counts = refine(video_path, samples, gaze, observations, LANDMARKS,
+                            backward, crop_retry, use_gpu, update_progress)
+        timings["reverse"] = perf_counter() - tick
+        tasks.extend([backward, crop_retry])
+    summary = {**counts, "passes": passes, "reverseRenderer": reverse_renderer, "processed": len(samples), "detected": detected, "gazeTrackVersion": GAZE_TRACK_VERSION,
                "backend": "WebGL GPU" if use_gpu else "CPU", "renderer": renderer,
                "mediaPipeVersion": mp.__version__, "modelSha256": model_hash}
     payload = {
@@ -270,7 +288,6 @@ def analyze_face(video_path, model_path, update_progress, use_gpu=False):
         "devicePreference": os.environ.get("GAZE_DEVICE", "auto").lower(),
     })
     if use_gpu:
-        tasks = (landmarker, pose, retry)
         summary["gpuRuntime"] = gpu_backend.VERSION
         summary["pixelBytes"] = sum(task.pixel_bytes for task in tasks)
         summary["webTaskMs"] = round(sum(task.web_ms for task in tasks), 2)

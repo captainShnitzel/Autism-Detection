@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Gaze Review v0.3</title>
+  <title>Gaze Review v0.4</title>
   <link rel="stylesheet" href="/style.css">
   <script type="module" src="/app.mjs"></script>
 </head>
 <body>
   <header class="page-header">
-    <h1>Gaze Review <small>v0.3</small></h1>
+    <h1>Gaze Review <small>v0.4</small></h1>
     <div class="open-actions">
       <form id="path-form" class="path-form">
         <input id="source-path" aria-label="Local video path" placeholder="Paste a local video path" autocomplete="off" spellcheck="false" required>
@@ -62,6 +62,7 @@
             <p id="timing-stats" class="muted"></p>
             <p id="device-detail" class="muted"></p>
             <div class="button-row">
+              <button id="export-gaps" type="button" class="secondary" disabled>Transitions CSV</button>
               <button id="export-frames" type="button" class="secondary" disabled>Frame CSV</button>
               <button id="export-run" type="button" class="secondary" disabled>Performance CSV</button>
             </div>
@@ -82,6 +83,7 @@
               <span class="legend-toward">Toward reference</span>
               <span class="legend-away">Away</span>
               <span class="legend-uncertain">Uncertain</span>
+              <span class="legend-recovered">◇ Recovered transition</span>
             </div>
             <p id="chart-detail" class="muted chart-detail" aria-live="off"></p>
           </div>
@@ -98,6 +100,8 @@
           <div class="cue-control">
             <label class="check"><input id="downward" type="checkbox" checked disabled> Estimate downward looks from both irises</label>
             <span id="cue-note" class="muted"></span>
+            <label class="check"><input id="recover" type="checkbox" disabled> Include evidence-supported departures across gaps</label>
+            <span class="muted">Recovered times mark the first observed away frame. The exact turn time is unknown.</span>
           </div>
           <dl class="metrics" id="metrics">
             <div><dt>Gaze time</dt><dd id="gaze-time">—</dd></div>
@@ -125,10 +129,18 @@
             <summary>Gaze intervals</summary>
             <div class="interval-table">
               <table>
-                <thead><tr><th>Start</th><th>End</th><th>Duration</th><th>End reason</th></tr></thead>
+                <thead><tr><th>Look</th><th>Start</th><th>End</th><th>Duration</th><th>End reason</th></tr></thead>
                 <tbody id="interval-rows"></tbody>
               </table>
             </div>
+          </details>
+          <details id="recovered-list" hidden>
+            <summary id="recovered-summary">Recovered transitions</summary>
+            <p id="recovered-note" class="muted panel-note"></p>
+            <div class="interval-table"><table>
+              <thead><tr><th>Look ended</th><th>Away confirmed</th><th>Gap</th></tr></thead>
+              <tbody id="recovered-rows"></tbody>
+            </table></div>
           </details>
           <details id="gap-list" hidden>
             <summary id="gap-summary">Unconfirmed transitions</summary>

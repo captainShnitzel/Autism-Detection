@@ -1,4 +1,4 @@
-# Gaze Review v0.3
+# Gaze Review v0.4
 
 Gaze Review estimates when a person looks toward or away from a chosen reference. It reads the full recording in presentation order and overlays results on the original video. This is an experimental research aid. The output cannot establish eye contact with a specific person or provide a diagnosis.
 
@@ -7,7 +7,7 @@ Gaze Review estimates when a person looks toward or away from a chosen reference
 1. Open the repository folder in VS Code. Choose **Terminal → New Terminal** and use **PowerShell** in that window.
 2. Run `.\Setup-Face-Analysis.cmd` with Internet access. Setup uses 64-bit Python 3.12–3.14, creates or reuses `.venv`, installs the pinned packages and verifies the model files and optional browser runtime. Press any key after the success message.
 3. Run `.\Run-Gaze-Review.cmd` and leave the terminal open. The local interface opens in a browser. If using an existing tab, press **Ctrl+F5**.
-4. Open the original recording. A video saved by v0.2 is automatically analyzed again. Subsequent opens reuse its measurements. **Reanalyze clip** forces a full new run and overwrites the saved track on success.
+4. Open the original recording. A video saved by an earlier version is automatically analyzed again. Subsequent opens reuse its measurements. **Reanalyze clip** forces a full new run and overwrites the saved track on success.
 5. Use **Near camera** when the target is near the lens. Other presets are approximate fixed offsets. The selected target and rolling window are saved with the project. Changing either does not require a new video pass.
 
 The 15-second window affects the rolling chart only. Click a marker or a timestamp to inspect the recording. Dot size, opacity and the overlay switch affect only the player.
@@ -15,15 +15,23 @@ The 15-second window affects the rolling chart only. Click a marker or a timesta
 ## Interpret the output
 
 - **Observed look starts** count transitions from away to toward. The clip can start during a look, or a look can resume after tracking was lost. See **Gaze intervals** for all toward segments.
-- **Disengagements** count a sustained transition from toward to away. The timestamp is the first supporting away frame. A gap of up to 150 ms can separate the states. A longer gap is listed under **Unconfirmed transitions** and contributes no event.
+- **Disengagements** count a sustained transition from toward to away. The timestamp is the first supporting away frame. A gap of up to 150 ms can separate the states. Longer gaps are assessed separately using evidence on both sides and the continuity of the head track.
 - **Scorable footage** excludes uncertain time and short inferred gaps between matching head turns. Those inferred frames are flagged on the overlay and in the frame export. **Gaze share** divides toward time by scorable time.
 - **Interruption rate** divides departures by minutes of toward time. Rates can spike when the denominator is small. The chart leaves a gap when the denominator is zero.
 
 Expand **Frame evidence and performance** to inspect head yaw, pitch, roll, each eye's geometry, instantaneous evidence, temporal decisions, device, throughput and stage timings. The angles and support categories are estimates. No category is a calibrated probability.
 
+## Review recovered transitions
+
+The software automatically flags possible departures across gaps. Purple diamonds mark the first away observation after each supported gap. Open **Recovered transitions** to inspect the last toward and first away times. The actual departure could be anywhere in between. These estimates are excluded by default. Select **Include evidence-supported departures across gaps** to include them in the event count, rates, exports and comparison without running the video again. The selection resets when opening a recording. Other gaps remain unconfirmed.
+
+**Gaze intervals** lists every green segment. Repeated segments separated by a brief blink or short loss with continuous head evidence can share a look number. Time spent in a gap is excluded. An observed start still requires a preceding away state. The number of green segments, look numbers, starts and departures can differ.
+
 ## How detection works
 
 - PyAV decodes the complete video using source timestamps, corrects display rotation and supplies one frame at a time. Untimed or non-increasing timestamps are skipped. A long timing gap becomes uncertain.
+- A second independent video tracker reads the clip in reverse using bounded blocks of decoded frames and aligns observations to original timestamps. A native-resolution crop can recover weak eye fits. Compatible directions are averaged, differences over 12° are flagged and conflicting measurements cannot directly establish a new look. Two passes of the same model can share systematic errors.
+- In `web/engagement.mjs`, gaps up to 2.5 seconds can retain engagement when head tracking is continuous and directional support exists on both sides. Longer gaps within that bound require evidence inside the gap too. Brief bilateral closures with reopening receive a blink flag. A per-clip open-eye baseline helps resolve borderline angles for the camera reference. This is a geometric heuristic, not a personal calibration against a known fixation target.
 - `gaze_features.py` checks the eyes separately. It rejects implausible iris positions, tiny or closed eyes and strong disagreement. Width and lid opening weight the remaining measurements. The face transform combines head direction with iris movement.
 - If the face disappears, `head_recovery.py` uses pose to locate the head and scales the crop by torso length when the shoulders overlap. In a side roll, strong 3D ear depth and nose direction can agree on a turned head. Otherwise the crop is retried across scales and mirrored views. Body position alone cannot establish direction.
 - `web/gaze.mjs` contains experimental angular and timing settings. A three-sample median limits spikes. A strong shift needs 200 ms of support. Borderline evidence can establish a state over 300 ms. Sustained large head turns can establish away when the eyes are unavailable. Matching profiles can span up to 100 ms of missing data.
@@ -43,12 +51,15 @@ Reference times are held in the current tab and cleared when changing recordings
 | Summary | Clip measurements, device and version |
 | Rolling rate | Time windows, supporting counts, gaze seconds and rates |
 | Frame | Per-eye geometry, body and head cues, raw angles, evidence and final state |
+| Transitions | Recovered and unconfirmed gap bounds, inclusion status and selected reference |
 | Performance | Backend, renderer, package version, model hashes, stage times and fallback |
 | Comparison | Matched, missed and extra events, error, precision, recall, F1 and mean absolute error |
 
 ## GPU and timing
 
-Python MediaPipe and the local MediaPipe Tasks Vision bundle are pinned to 1.4.0. In auto mode, a private loopback worker attempts hardware WebGL2 through Edge or Chrome. The worker rejects known software renderers. The driver selects the adapter. Check **Frame evidence and performance** to see what it reported. Video decoding, image conversion and scoring still use CPU resources. Browser task time is part of the measured face, pose and recovery stages.
+The reverse pass adds processing time. For a faster forward-only run set `$env:GAZE_PASSES = "1"` in VS Code PowerShell before starting the server. Restore both passes with `Remove-Item Env:GAZE_PASSES -ErrorAction SilentlyContinue` and restart. Changing the number of passes invalidates the cached measurements. Check **Frame evidence and performance** for the reverse frame count, crop fits and disagreements.
+
+Python MediaPipe and the local MediaPipe Tasks Vision bundle are pinned to 1.4.0. In auto mode, a private loopback worker attempts hardware WebGL2 through Edge or Chrome. The worker rejects known software renderers. If a browser fails to initialize the worker, other installed supported browsers are tried. The driver selects the adapter. Check **Frame evidence and performance** to see what it reported. Video decoding, image conversion and scoring still use CPU resources. Browser task time is part of the measured face, pose and recovery stages.
 
 When the GPU fails, analysis restarts on CPU from the first frame. The interface reports fallback and its reason. To request CPU explicitly, run `$env:GAZE_DEVICE = "cpu"` in the same PowerShell terminal before launching. Use `Remove-Item Env:GAZE_DEVICE -ErrorAction SilentlyContinue` and relaunch for auto mode.
 
@@ -69,5 +80,5 @@ After setup, run these checks from the repository root. The JavaScript tests req
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
-node --test tests/gaze.test.mjs tests/validation.test.mjs
+node --test tests/gaze.test.mjs tests/validation.test.mjs tests/engagement.test.mjs
 ```

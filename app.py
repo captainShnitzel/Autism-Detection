@@ -12,12 +12,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from face_analysis import GAZE_TRACK_VERSION, MODEL_PATH, run_face_worker, setup_available
+from face_analysis import GAZE_TRACK_VERSION, MODEL_PATH, requested_passes, run_face_worker, setup_available
 from projects import ProjectError, Projects, VIDEO_TYPES, file_identity
 
 
 WEB = Path(__file__).resolve().parent / "web"
 ASSETS = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/css"),
+          "/engagement.mjs": ("engagement.mjs", "text/javascript"),
           "/validation.mjs": ("validation.mjs", "text/javascript"),
           "/diagnostics.mjs": ("diagnostics.mjs", "text/javascript"),
           "/app.mjs": ("app.mjs", "text/javascript"), "/metrics.mjs": ("metrics.mjs", "text/javascript"),
@@ -50,6 +51,7 @@ class Analysis:
         preference = os.environ.get("GAZE_DEVICE", "auto").lower()
         if (status["phase"] == "idle"
                 and summary.get("gazeTrackVersion") == GAZE_TRACK_VERSION
+                and summary.get("passes", 2) == requested_passes()
                 and summary.get("devicePreference") == preference):
             status = {"phase": "ready", "summary": summary}
         return status
@@ -69,7 +71,7 @@ class Analysis:
             if self.active is not None:
                 return {"phase": "waiting"}
             self.active = project_id
-            self.states[project_id] = {"phase": "running", "positionMs": 0, "percent": 0}
+            self.states[project_id] = {"phase": "running", "passes": requested_passes(), "positionMs": 0, "percent": 0}
         threading.Thread(target=self.run, args=(project_id, path, identity), daemon=True).start()
         return self.status(project_id)
 

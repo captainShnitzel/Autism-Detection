@@ -10,7 +10,7 @@ const timeline = field("timeline");
 const reference = field("reference");
 const rolling = field("rolling");
 const metrics = ["gaze-time", "looks", "breaks", "range-rate", "coverage", "gaze-share"];
-const exports = ["export-events", "export-intervals", "export-summary", "export-rate", "export-frames", "export-run"];
+const exports = ["export-events", "export-intervals", "export-summary", "export-rate", "export-frames", "export-run", "export-gaps"];
 const gazeLabels = {toward: "Toward reference", away: "Looking away", uncertain: "Gaze uncertain"};
 const state = {
   project: null, busy: false, faceEnabled: false, phase: "idle", timer: null,
@@ -50,6 +50,7 @@ function syncControls() {
   field("rerun").hidden = !state.result || state.phase !== "ready" || !state.faceEnabled;
   field("rerun").disabled = state.busy;
   field("compare").disabled = !state.result || state.busy;
+  field("recover").disabled = !state.result || state.busy;
   field("downward").disabled = !state.result || state.busy || reference.value !== "camera";
   for (const id of exports) field(id).disabled = !state.result || state.busy;
 }
@@ -144,13 +145,15 @@ function seekButton(ms) {
 function renderResults() {
   const result = state.track && state.durationMs
         ? detectGaze(state.track.gaze, state.durationMs, reference.value, state.track.observations,
-          field("downward").checked) : null;
+          field("downward").checked, field("recover").checked) : null;
   state.result = result;
   const eventRows = field("event-rows");
   const intervalRows = field("interval-rows");
   eventRows.replaceChildren();
   intervalRows.replaceChildren();
 
+  field("recovered-rows").replaceChildren();
+  field("recovered-list").hidden = !result?.recovered.length;
   field("gap-rows").replaceChildren();
   field("gap-list").hidden = !result?.candidates.length;
   field("diagnostics").hidden = field("interval-note").hidden = !result;
@@ -164,6 +167,9 @@ function renderResults() {
       : result.baseline ? "Experimental cue active. Clear the box to compare."
       : "Too few open-eye samples for a baseline. Cue inactive.";
     field("tracking-stats").textContent = [
+      run.passes === 1 ? "Forward only" : "Reverse pass " + (run.reverseFrames ?? 0) + "/" + run.processed +
+        " frames · " + (run.reverseRecovered ?? 0) + " directions recovered · " +
+        (run.conflicts ?? 0) + " conflicts · " + (run.cropFits ?? 0) + " binocular crop fits",
       "Head measurements " + percentage(headed, run.processed),
       "Two usable eyes " + percentage(twoEyes, run.processed),
       "Inferred profile gaps " + seconds(result.inferredMs) + " s (excluded from coverage)",
@@ -176,8 +182,21 @@ function renderResults() {
       run.pixelBytes != null && (run.pixelBytes / 1e9).toFixed(2) + " GB local pixel transfer",
       run.elapsedSeconds && (run.processed / run.elapsedSeconds).toFixed(1) + " frames/s",
     ].filter(Boolean).join(" · ");
-    field("interval-note").textContent = result.intervals.length +
-      " gaze intervals. Observed starts require a preceding away state. A look can begin before tracking resumes.";
+    const recovered = result.events.filter(e => e.recovered).length;
+    field("recovered-summary").textContent = "Recovered transitions (" + result.recovered.length + ")";
+    field("recovered-note").textContent = field("recover").checked
+      ? "Included in the totals at the first observed away frame."
+      : "Listed separately. Enable recovery above to include these estimates in totals and comparisons.";
+    for (const gap of result.recovered) {
+      const row = field("recovered-rows").insertRow();
+      row.insertCell().append(seekButton(gap.startMs));
+      row.insertCell().append(seekButton(gap.endMs));
+      row.insertCell().textContent = seconds(gap.endMs - gap.startMs) + " s";
+    }
+    field("interval-note").textContent = result.intervals.length + " green intervals grouped into " +
+      result.episodes + " estimated looks. " + (result.events.length - recovered) +
+      " standard departures. " + recovered + " of " + result.recovered.length +
+      " recovered transitions included. Observed starts require a preceding away state.";
     field("gap-summary").textContent = "Unconfirmed transitions (" + result.candidates.length + ")";
     for (const gap of result.candidates) {
       const row = field("gap-rows").insertRow();
@@ -199,16 +218,18 @@ function renderResults() {
       const row = eventRows.insertRow();
       const onset = row.insertCell();
       onset.append(seekButton(event.startMs));
+      if (event.recovered) onset.append(" · recovered");
       if (event.gapMs) onset.append(` (after ${event.gapMs} ms gap)`);
       row.insertCell().textContent = `${seconds(event.endMs - event.startMs - (event.inferredMs ?? 0))} s`;
       row.insertCell().append(seekButton(event.endMs));
     }
     for (const interval of result.intervals) {
       const row = intervalRows.insertRow();
+      row.insertCell().textContent = interval.episode;
       row.insertCell().append(seekButton(interval.startMs));
       row.insertCell().append(seekButton(interval.endMs));
       row.insertCell().textContent = `${seconds(interval.endMs - interval.startMs)} s`;
-      row.insertCell().textContent = endReasons[interval.endReason];
+      row.insertCell().textContent = interval.recovered ? "Recovered after gap" : endReasons[interval.endReason];
     }
   } else {
     for (const id of metrics) field(id).textContent = "—";
@@ -267,7 +288,9 @@ async function updateAnalysis(start = false, force = false) {
       state.run = status.summary;
       const {processed, backend, renderer, elapsedSeconds, gpuFallback} = status.summary;
       const device = gpuFallback ? "CPU fallback" : backend;
-      description.textContent = `Analysis complete · ${processed.toLocaleString()} frames · ${device} · ${elapsedSeconds} s`;
+      description.textContent = `Analysis complete · ${processed.toLocaleString()} frames · ${device} · ${elapsedSeconds} s`
+        + (status.summary.reverseMissing ? " · " + status.summary.reverseMissing + " reverse frames unavailable" : "")
+        + (gpuFallback ? " · See Frame evidence for GPU details" : "");
       description.title = gpuFallback || renderer || "";
       renderResults();
     } else if (status.phase === "running" || status.phase === "waiting") {
@@ -275,7 +298,8 @@ async function updateAnalysis(start = false, force = false) {
       if (retry) {
         description.textContent = "Waiting for the previous clip to finish.";
       } else {
-        description.textContent = `Analyzing through ${timecode(status.positionMs)}`;
+        const pass = status.passes === 2 && status.percent >= 55 ? "Reverse" : "Forward";
+        description.textContent = pass + " pass · " + timecode(status.positionMs) + (status.percent == null ? "" : " · " + status.percent + "%");
         if (status.percent === null) progress.removeAttribute("value");
         else progress.value = status.percent;
       }
@@ -299,6 +323,7 @@ function showProject(project) {
   clearComparison(true);
   state.run = null;
   field("downward").checked = true;
+  field("recover").checked = false;
   state.durationMs = 0;
   state.track = null;
   state.phase = "idle";
@@ -434,10 +459,15 @@ field("compare-form").onsubmit = event => { event.preventDefault(); compare(); }
 field("clear-comparison").onclick = () => clearComparison(true);
 field("tolerance").onchange = renderMatches;
 field("reference-times").oninput = () => clearComparison();
-field("downward").onchange = renderResults;
+field("downward").onchange = field("recover").onchange = renderResults;
 field("diagnostics").ontoggle = () => drawOverlay();
 field("export-comparison").onclick = () => exportCsv("gaze-comparison.csv",
-  ...comparisonCsv(state.scores, reference.value, Boolean(state.result.baseline)));
+  ...comparisonCsv(state.scores, reference.value, Boolean(state.result.baseline), field("recover").checked));
+field("export-gaps").onclick = () => exportCsv("gaze-transitions.csv",
+  ["gap_start_ms", "gap_end_ms", "status", "counted", "reference"],
+  [...state.result.recovered.map(g => [g.startMs, g.endMs, "recovered", field("recover").checked, reference.value]),
+   ...state.result.candidates.map(g => [g.startMs, g.endMs, "unconfirmed", false, reference.value])]
+    .sort((a,b) => a[0] - b[0]));
 field("export-frames").onclick = () => exportCsv("gaze-frames.csv",
   ...frameCsv(state.track, state.result, reference.value));
 field("export-run").onclick = () => exportCsv("gaze-performance.csv", ...runCsv(state.run));
@@ -518,14 +548,15 @@ field("analyze").onclick = () => {
 };
 
 field("export-events").onclick = () => exportCsv("gaze-disengagements.csv",
-  ["timecode", "start_ms", "away_through_ms", "scorable_away_s", "gaze_reference", "preceding_gap_ms", "inferred_ms", "downward_cue_active"],
+  ["timecode", "start_ms", "away_through_ms", "scorable_away_s", "gaze_reference", "preceding_gap_ms", "inferred_ms", "downward_cue_active", "recovered", "last_toward_ms"],
   state.result.events.map(event => [timecode(event.startMs), event.startMs, event.endMs,
     seconds(event.endMs - event.startMs - (event.inferredMs ?? 0)), reference.value, event.gapMs ?? 0,
-    event.inferredMs ?? 0, Boolean(state.result.baseline)]));
+    event.inferredMs ?? 0, Boolean(state.result.baseline), Boolean(event.recovered),
+    event.startMs - (event.gapMs ?? 0)]));
 field("export-intervals").onclick = () => exportCsv("gaze-intervals.csv",
-  ["start", "end", "start_ms", "end_ms", "duration_s", "onset_observed", "end_reason", "gaze_reference"],
+  ["start", "end", "start_ms", "end_ms", "duration_s", "onset_observed", "end_reason", "gaze_reference", "episode", "recovered"],
   state.result.intervals.map(look => [timecode(look.startMs), timecode(look.endMs), look.startMs, look.endMs,
-    seconds(look.endMs - look.startMs), look.startObserved, look.endReason, reference.value]));
+    seconds(look.endMs - look.startMs), look.startObserved, look.endReason, reference.value, look.episode, Boolean(look.recovered)]));
 field("export-summary").onclick = () => {
   const result = state.result;
   const summary = summarize(result.intervals, 0, result.durationMs);
@@ -533,11 +564,11 @@ field("export-summary").onclick = () => {
     ["clip_duration_s", "scorable_s", "unscored_s", "gaze_s", "longest_observed_look_s",
       "observed_look_starts", "estimated_disengagements", "disengagements_per_minute_of_gaze", "gaze_reference",
       "look_intervals", "inferred_profile_s", "unconfirmed_transitions", "downward_cue_active",
-      "mediapipe", "backend"],
+      "mediapipe", "backend", "episodes", "recovered_events", "recovery_enabled"],
     [[seconds(result.durationMs), seconds(result.observableMs), seconds(result.durationMs - result.observableMs),
       seconds(summary.gazeMs), seconds(summary.longestMs), summary.starts, result.events.length, summary.rate,
       reference.value, result.intervals.length, seconds(result.inferredMs), result.candidates.length,
-      Boolean(result.baseline), state.run.mediaPipeVersion, state.run.backend]]);
+      Boolean(result.baseline), state.run.mediaPipeVersion, state.run.backend, result.episodes, result.events.filter(e => e.recovered).length, field("recover").checked]]);
 };
 field("export-rate").onclick = () => exportCsv("gaze-rolling-rate.csv",
   ["window_start_ms", "window_end_ms", "gaze_s", "estimated_disengagements", "disengagements_per_minute_of_gaze", "gaze_reference"],

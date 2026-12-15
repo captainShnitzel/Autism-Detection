@@ -1,3 +1,4 @@
+import {markBlinks, trackEngagement} from "./engagement.mjs";
 export const references = {
   camera: {yaw: 0, pitch: 0, label: "Near camera"},
   left: {yaw: -25, pitch: 0, label: "Left of camera"},
@@ -63,7 +64,8 @@ function evidence(samples, observations, durationMs, reference, useDownward) {
       reason: obs?.reason ?? "no_direction", support: "none", inferred: false};
   });
 
-  const baseline = reference === references.camera && useDownward ? openBaseline(frames) : null;
+  const calibration = reference === references.camera ? openBaseline(frames) : null;
+  const baseline = useDownward ? calibration : null;
   for (const [i, frame] of frames.entries()) {
     if (frame.offset === null) continue;
     const {time, obs} = frame;
@@ -79,6 +81,13 @@ function evidence(samples, observations, durationMs, reference, useDownward) {
       ![obs.right, obs.left].some(eye => eye.status === "ok" && eye.opening >= settings.minOpen);
     const toward = both && reference === references.camera ? settings.binocularCamera : settings.toward;
     const midpoint = (toward + settings.away) / 2;
+    // Wide, centered eyes can settle a small angular tie. Never infer a
+    // camera look from head pose or lid opening alone.
+    const openPair = calibration && both && obs.passes === "both" &&
+      Math.abs(obs.head?.yaw_deg) <= settings.binocularCamera &&
+      ["left", "right"].every(side => obs[side]?.status === "ok"
+        && obs[side].opening >= calibration[side].opening * 0.75
+        && Math.abs(obs[side].horizontal) <= 0.15);
     if (frame.filtered >= settings.away) {
       frame.raw = "away";
     } else if (frame.filtered > toward && downwardCue(obs, baseline)) {
@@ -88,11 +97,20 @@ function evidence(samples, observations, durationMs, reference, useDownward) {
       frame.reason = "downward_proxy";
       frame.support = "borderline";
       continue;
+    } else if (downwardCue(obs, baseline)) {
+      // Conflicting eye elevation and camera direction cannot establish a new look.
+      frame.reason = "elevation_conflict";
+      continue;
     } else if (narrow) {
       frame.reason = "narrow_eyes";
       continue;
     } else if (frame.filtered <= toward) {
       frame.raw = "toward";
+    } else if (openPair && frame.filtered <= midpoint) {
+      frame.raw = "toward";
+      frame.reason = "open_pair";
+      frame.support = "two_eyes";
+      continue;
     } else if (both && Math.abs(frame.filtered - midpoint) >= settings.margin) {
       // Sustained, two-eye evidence can resolve the old indefinite dead band.
       frame.raw = frame.filtered < midpoint ? "toward" : "away";
@@ -125,6 +143,7 @@ function evidence(samples, observations, durationMs, reference, useDownward) {
     i = j - 1;
   }
   confirmProfiles(frames, reference);
+  markBlinks(frames, calibration);
   return {frames, baseline};
 }
 
@@ -173,7 +192,7 @@ function confirmProfiles(frames, reference) {
   }
 }
 
-export function detectGaze(samples, durationMs, referenceId = "camera", observations = [], useDownward = true) {
+export function detectGaze(samples, durationMs, referenceId = "camera", observations = [], useDownward = true, allowRecovery = false) {
   const {frames, baseline} = evidence(samples, observations, durationMs, references[referenceId], useDownward);
   const spans = [];
   let kind = "uncertain";
@@ -225,54 +244,23 @@ export function detectGaze(samples, durationMs, referenceId = "camera", observat
   if (spanStart < durationMs) spans.push({startMs: spanStart, endMs: durationMs, kind});
 
   let inferredMs = 0;
-  const inferredBySpan = new Map();
+  const bySpan = new Map();
   for (const frame of frames) {
     const span = gazeAt(spans, frame.time);
+    if (!bySpan.has(span)) bySpan.set(span, []);
+    bySpan.get(span).push(frame);
     frame.kind = span?.kind ?? "uncertain";
     if (frame.inferred && frame.kind === "away") {
       const ms = Math.max(0, frame.end - frame.time);
       inferredMs += ms;
-      inferredBySpan.set(span, (inferredBySpan.get(span) ?? 0) + ms);
     }
     frame.decision = frame.kind === frame.raw ? frame.reason
       : frame.kind === "uncertain" ? "too_brief" : "temporal_hold";
   }
 
-  const candidates = [];
-  const intervals = [];
-  const events = [];
-  let observableMs = 0;
-  for (const [index, span] of spans.entries()) {
-    if (span.kind !== "uncertain") observableMs += span.endMs - span.startMs;
-    if (span.kind !== "toward") continue;
-
-    const next = spans[index + 1];
-    const gap = next?.kind === "uncertain" && next.endMs - next.startMs <= settings.maxTransitionGapMs;
-    const departure = gap ? spans[index + 2] : next;
-    const previous = spans[index - 1];
-    const startObserved = previous?.kind === "away" ||
-      (previous?.kind === "uncertain" && previous.endMs - previous.startMs <= settings.maxTransitionGapMs
-       && spans[index - 2]?.kind === "away");
-    const interval = {startMs: span.startMs, endMs: span.endMs, startObserved,
-      endReason: next ? "unobservable" : "cutoff"};
-    if (!gap && next?.kind === "uncertain" && spans[index + 2]?.kind === "away") {
-      candidates.push({startMs: next.startMs, endMs: next.endMs});
-    }
-    if (departure?.kind === "away") {
-      const event = {startMs: departure.startMs, endMs: departure.endMs};
-      if (inferredBySpan.has(departure)) event.inferredMs = inferredBySpan.get(departure);
-      interval.endReason = "look-away";
-      if (gap) {
-        // Count at first observed away frame. The gap remains unscored.
-        event.gapMs = next.endMs - next.startMs;
-        interval.departureMs = departure.startMs;
-        interval.endReason = "look-away-gap";
-      }
-      events.push(event);
-    }
-    intervals.push(interval);
-  }
-  return {durationMs, spans, intervals, events, candidates, frames, inferredMs, baseline,
+  const result = trackEngagement(spans, bySpan, settings.maxTransitionGapMs, allowRecovery);
+  const observableMs = spans.reduce((ms, s) => ms + (s.kind === "uncertain" ? 0 : s.endMs - s.startMs), 0);
+  return {durationMs, spans, ...result, frames, inferredMs, baseline,
     observableMs: observableMs - inferredMs};
 }
 

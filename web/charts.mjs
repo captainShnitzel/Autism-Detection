@@ -80,6 +80,19 @@ export function drawTimeline(canvas, result, points, playheadMs, durationMs) {
     context.lineTo(x, stripY + 3);
     context.fill();
   }
+  context.lineWidth = 1.6;
+  context.strokeStyle = "#6b429c";
+  for (const gap of result?.recovered || []) {
+    const x = xAt(gap.endMs);
+    const y = stripY - 12;
+    context.beginPath();
+    context.moveTo(x, y - 4);
+    context.lineTo(x + 4, y);
+    context.lineTo(x, y + 4);
+    context.lineTo(x - 4, y);
+    context.closePath();
+    context.stroke();
+  }
   context.lineWidth = 1;
   context.strokeStyle = "#233a50";
   const playX = xAt(Math.min(durationMs, playheadMs));

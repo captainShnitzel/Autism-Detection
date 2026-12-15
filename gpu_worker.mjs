@@ -54,7 +54,7 @@ socket.onopen = async () => {
         const result = task === 0 ? primary.detectForVideo(image, time) : retry.detect(image);
         const points = result.faceLandmarks[0];
         const matrix = result.facialTransformationMatrixes[0]?.data;
-        const ids = task === 0 ? required : [1];
+        const ids = required;
         send({
           count: points?.length ?? 0,
           points: points ? ids.map(i => [i, points[i].x, points[i].y]) : [],

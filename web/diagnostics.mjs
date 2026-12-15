@@ -1,6 +1,10 @@
 import {timecode} from "./metrics.mjs";
 
 export const explanations = {
+  pass_conflict: "Forward and reverse directions disagree",
+  open_pair: "Two open eyes near the calibrated boundary",
+  blink: "Probable brief eyelid closure",
+  elevation_conflict: "Lowered irises conflict with the near-camera angle",
   no_direction: "No direction measurement",
   subject_rejected: "Face jumped outside the subject track",
   no_pose: "No usable body pose",
@@ -38,7 +42,8 @@ export function frameText(frame) {
   const first = [timecode(frame.time), explain(frame.decision),
     frame.reason === frame.decision ? "" : explain(frame.reason),
     "offset " + angle(frame.offset), "filtered " + angle(frame.filtered)].filter(Boolean);
-  const second = [explain(frame.obs?.reason), head?.source?.replaceAll("_", " "),
+  const second = [frame.obs?.passes && "Tracking " + frame.obs.passes,
+    frame.obs?.crop_fit && "Crop refit", explain(frame.obs?.reason), head?.source?.replaceAll("_", " "),
     "yaw " + angle(head?.yaw_deg), "pitch " + angle(head?.pitch_deg), "roll " + angle(head?.roll_deg),
     "Right eye " + eyeInfo(frame.obs?.right), "Left eye " + eyeInfo(frame.obs?.left)];
   return [first.join(" · "), second.filter(Boolean).join(" · ")];
@@ -51,6 +56,7 @@ const bodyKeys = ["center_x", "center_y", "shoulder_span_px", "min_visibility",
 export function frameCsv(track, result, reference) {
   const headings = ["timecode", "time_ms", "end_ms", "reference", "downward_cue_active",
     "state", "decision", "instantaneous", "evidence", "support", "inferred", "measurement",
+    "passes", "crop_fit", "forward_yaw", "forward_pitch", "reverse_yaw", "reverse_pitch",
     "yaw_deg", "pitch_deg", "offset_deg", "filtered_deg", "head_source",
     "head_yaw_deg", "head_pitch_deg", "head_roll_deg", "eyes_used",
     ...["right", "left"].flatMap(side => eyeKeys.map(key => side + "_" + key)),
@@ -60,7 +66,9 @@ export function frameCsv(track, result, reference) {
     const head = o?.head;
     const [, yaw, pitch] = track.gaze[index];
     return [timecode(f.time), f.time, f.end, reference, Boolean(result.baseline),
-      f.kind, f.decision, f.raw, f.reason, f.support, f.inferred, o?.reason, yaw, pitch,
+      f.kind, f.decision, f.raw, f.reason, f.support, f.inferred, o?.reason, o?.passes, o?.crop_fit,
+      ...(o?.forward_direction ?? (o?.passes === "forward" ? [yaw, pitch] : [null, null])),
+      ...(o?.backward_direction ?? [null, null]), yaw, pitch,
       f.offset, f.filtered, head?.source, head?.yaw_deg, head?.pitch_deg,
       head?.roll_deg, o?.eyes?.eyes_used ?? 0,
       ...[o?.right, o?.left].flatMap(eye => eyeKeys.map(key => eye?.[key])),
@@ -75,9 +83,9 @@ export function runCsv(summary) {
     ...Object.entries(timingsSeconds ?? {}).map(([name, seconds]) => [name + "_seconds", seconds])]];
 }
 
-export function comparisonCsv(scores, reference, downward) {
-  return [["gaze_reference", "downward_cue_active", "tolerance_ms", "status", "expected_ms",
+export function comparisonCsv(scores, reference, downward, recover = false) {
+  return [["gaze_reference", "downward_cue_active", "include_recovered", "tolerance_ms", "status", "expected_ms",
     "detected_ms", "signed_error_ms", "tp", "fp", "fn", "precision", "recall", "f1", "mae_ms"],
-    scores.flatMap(s => s.rows.map(row => [reference, downward, s.toleranceMs, row.status,
+    scores.flatMap(s => s.rows.map(row => [reference, downward, recover, s.toleranceMs, row.status,
       row.expectedMs, row.detectedMs, row.errorMs, s.tp, s.fp, s.fn, s.precision, s.recall, s.f1, s.maeMs]))];
 }

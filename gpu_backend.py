@@ -8,9 +8,9 @@ import struct
 import subprocess
 import tarfile
 import threading
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
-from queue import Queue
+from queue import Empty, Queue
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
@@ -20,15 +20,17 @@ URL = "https://registry.npmjs.org/@mediapipe/tasks-vision/-/" + BUNDLE
 SHA256 = "90c7f13f997d961821da79409f9bfa4c943641e5786d2142da26970a74adfae1"
 
 
-def browser_path():
+def browser_paths():
+    found = []
     for variable in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"):
         if variable not in os.environ:
             continue
         for name in ("Microsoft/Edge/Application/msedge.exe", "Google/Chrome/Application/chrome.exe"):
             path = Path(os.environ[variable]) / name
             if path.is_file():
-                return str(path)
-    return shutil.which("chromium") or shutil.which("google-chrome")
+                found.append(str(path))
+    found.extend(shutil.which(name) for name in ("chromium", "google-chrome"))
+    return list(dict.fromkeys(p for p in found if p))
 
 
 def assets(model_path):
@@ -79,7 +81,7 @@ class WebTask:
             pixels = memoryview(np.ascontiguousarray(rgba)).cast("B")
             self.connection.send([header, pixels])
             self.pixel_bytes += len(pixels)
-        result = receive(self.connection, 15)
+        result = receive(self.connection, 30)
         self.web_ms += result["ms"]
         if self.task == 1:
             return SimpleNamespace(pose_landmarks=[
@@ -107,12 +109,28 @@ class WebTask:
 
 @contextmanager
 def web_models(model_path):
-    from websockets.sync.server import serve
-
-    browser = browser_path()
-    if not browser:
+    browsers = browser_paths()
+    if not browsers:
         raise RuntimeError("Edge or Chrome unavailable")
     files = assets(model_path)
+    failures = []
+    with ExitStack() as stack:
+        for browser in browsers:
+            try:
+                models = stack.enter_context(browser_session(files, browser))
+            except (OSError, RuntimeError, TimeoutError, EOFError) as exc:
+                failures.append(f"{Path(browser).name}: {str(exc) or type(exc).__name__}")
+                continue
+            yield models
+            return
+    raise RuntimeError(" | ".join(failures))
+
+
+@contextmanager
+def browser_session(files, browser):
+    from websockets.sync.server import serve
+    from websockets.exceptions import WebSocketException
+
     prefix = "/" + secrets.token_urlsafe(32) + "/"
     connected = Queue()
     done = threading.Event()
@@ -151,13 +169,18 @@ def web_models(model_path):
         origin = "http://" + host
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
-        command = [browser, "--headless=new", "--enable-gpu", "--no-first-run",
+        command = [browser, "--headless=new", "--enable-gpu", "--force_high_performance_gpu", "--no-first-run",
                    "--disable-background-networking", "--disable-extensions",
                    "--user-data-dir=" + profile, origin + prefix]
         with subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as process:
             try:
-                connection = connected.get(timeout=12)
-                renderer = receive(connection, 30)["renderer"]
+                try:
+                    connection = connected.get(timeout=25)
+                    renderer = receive(connection, 60)["renderer"]
+                except Empty as exc:
+                    raise RuntimeError(f"No local worker connection in 25 s (exit {process.poll()})") from exc
+                except WebSocketException as exc:
+                    raise RuntimeError(f"Worker disconnected during initialization ({exc})") from exc
                 yield (WebTask(connection, 0), WebTask(connection, 1), WebTask(connection, 2), renderer)
             finally:
                 done.set()

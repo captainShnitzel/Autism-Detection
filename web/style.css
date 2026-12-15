@@ -148,3 +148,6 @@ h1 small { font-size: .72rem; color: var(--muted); letter-spacing: 0; }
 #comparison th, #comparison td { padding: .4rem .32rem; font-size: .75rem; text-align: center; }
 #comparison [data-status="Matched"] { color: var(--accent-dark); }
 #comparison [data-status="Missed"], #comparison [data-status="Extra"] { color: #8b410d; }
+
+.legend-recovered { color: #6b429c; }
+.legend .legend-recovered::before { display: none; }
