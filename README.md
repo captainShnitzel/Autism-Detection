@@ -1,4 +1,4 @@
-# Gaze Review v0.1.21
+# Gaze Review v0.1.22
 
 Gaze Review estimates when a person looks toward or away from a chosen reference. It reads the full recording in presentation order and overlays results on the original video. This is an experimental research aid. The output cannot establish eye contact with a specific person or provide a diagnosis.
 
@@ -12,9 +12,41 @@ Gaze Review estimates when a person looks toward or away from a chosen reference
 
 The 15-second window affects the rolling chart only. Click a marker or a timestamp to inspect the recording. Dot size, opacity and the overlay switch affect only the player.
 
+## Check short side turns in v0.1.22
+
+Select **Near camera → Try v0.1.22**. Switch to **v0.1.19** to compare the same measurements with side-turn recovery off. Both keep your camera intervals. The opening settings and format 12 tracks are unchanged. The new checkbox **Connect brief gaps in eye tracking during side turns** also works independently with a fitted head model.
+
+A quick turn can hide one eye before the usual 200 ms of measured evidence has accumulated. The optional rule in `web/turns.mjs` checks for strong horizontal gaze in the same direction on both sides of an interruption. It uses the fitted 3D head pose to check continuity.
+
+- Gaze yaw must reach 27° on both sides. From the last measurement through the next, head yaw must stay at least 40° to that side and reach 45° at least once.
+- The preceding continuous sequence must include at least two binocular samples with both tracking passes agreeing, totaling at least 100 ms within the 400 ms before tracking resumes.
+- Only missing eye measurements during an uninterrupted face fit qualify. A time step over 100 ms breaks the sequence. An interruption over 100 ms also needs reverse-pass head support within the gap and a second same-side gaze reading after it. The maximum interruption is 200 ms.
+- The sequence must contain at least 200 ms of measured same-side eye direction. An inferred frame has no gaze vector and contributes no time toward confirmation, observable coverage or scorable away duration. The frame CSV marks it with `turn_bridge` and `inferred`. The events CSV reports `inferred_ms`. The method flag is `side_turns_active`.
+
+A person can move their eyes during an occlusion. The continuity estimate can miss that change. Use the timestamps to inspect the original frames before accepting a result.
+
+### Compare complete away intervals
+
+Under **Compare with reference times**, select **Load intervals (.txt)**. The file is read locally and scored immediately. You can also select **Away intervals · start and end**, paste intervals and click **Compare**. Use nonoverlapping start-end pairs in seconds or minutes and seconds. For example, a synthetic file could contain the following two lines.
+
+```text
+2.1-3.4
+0:05.000-0:06.250
+```
+
+Each detected departure can match one reference. A match requires positive overlap and both boundaries within the selected tolerance. The comparison maximizes matches, then minimizes the sum of absolute boundary errors. A detected end is where the away span stops. Tracking loss can end a span without confirming a return. Signed errors equal detected time minus reference time. Overlap is intersection divided by union (IoU) over whole spans, including inferred time. Means describe matched pairs only. The comparison excludes any span that overlaps a camera calibration window padded by the tolerance. The labels stay separate from the detector and clear when a clip changes or the tab reloads.
+
+For the command line, use the saved track and duration from the replay instructions below. Substitute your own paths and duration.
+
+```powershell
+node .\tools\compare.mjs track.json.gz 30000 --intervals reference.txt --tolerance-ms 250
+```
+
+Compare `variants.lids.awayIntervals` and `variants.turns.awayIntervals` for the same interval labels. The separate `disengagements` score uses only interval starts. The original list of departure timestamps is still supported.
+
 ## Compare v0.1.19 with v0.1.18
 
-Choose **Near camera** and select **Try v0.1.19**. Switch to **v0.1.18** for the same settings with the eyelid check off. Both use the existing fitted track (format 12) and keep manual calibration. The opening defaults stay unchanged. Selecting a preset replays the full track without running the detector again.
+Choose **Near camera** and select **v0.1.19**. Switch to **v0.1.18** for the same settings with the eyelid check off. Both use the existing fitted track (format 12) and keep manual calibration. The opening defaults stay unchanged. Selecting a preset replays the full track without running the detector again.
 
 The optional check uses each iris center’s distances to the upper and lower lids, measured at the same horizontal position. A per-eye median from at least 30 clear open-eye samples spanning at least one second supplies the baseline. The feature is inactive without enough qualifying samples, the fitted head model and head-relative tracking.
 
@@ -164,7 +196,7 @@ When both tracking passes disagree on the precise angle but each estimates at le
 
 ## Compare external annotations
 
-Use **Compare with reference times** after detection. The default comparison scores the first observed away frame. **End of last toward interval** uses the other edge of a gap for the same departures. It is a sensitivity check and leaves the recorded events unchanged. **Observed look starts** requires a preceding away state. **All toward starts** also includes resumptions, excluding time zero. The two start modes share their own list of onset labels. The extra column in a departure comparison checks timing against all toward starts and never changes the departure score.
+Use **Compare with reference times** after detection. The default comparison scores the first observed away frame. Use the interval option above to compare both boundaries. **End of last toward interval** uses the other edge of a gap for the same departures. It is a sensitivity check and leaves the recorded events unchanged. **Observed look starts** requires a preceding away state. **All toward starts** also includes resumptions, excluding time zero. The two start modes share their own list of onset labels. The extra column in a departure comparison checks timing against all toward starts and never changes the departure score.
 
 For departures, enter the first instant of each departure as seconds or minutes and seconds, separated by commas or spaces. Each label and detection can be matched once. At each tolerance (±0.5, ±1 and ±2 seconds) the comparison maximizes matches, then minimizes total absolute timing error. Signed errors are detected time minus reference time.
 

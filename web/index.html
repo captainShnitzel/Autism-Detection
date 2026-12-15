@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Gaze Review v0.1.21</title>
+  <title>Gaze Review v0.1.22</title>
   <link rel="stylesheet" href="/style.css">
   <script type="module" src="/app.mjs"></script>
 </head>
 <body>
   <header class="page-header">
-    <h1>Gaze Review <small>v0.1.21</small></h1>
+    <h1>Gaze Review <small>v0.1.22</small></h1>
     <div class="open-actions">
       <form id="path-form" class="path-form">
         <input id="source-path" aria-label="Local video path" placeholder="Paste a local video path" autocomplete="off" spellcheck="false" required>
@@ -116,7 +116,8 @@
           </form>
           <div class="compare-form estimates">
             <div class="button-row">
-              <button type="button" class="primary" id="try-lids" disabled>Try v0.1.19</button>
+              <button type="button" class="primary" id="try-turns" disabled>Try v0.1.22</button>
+              <button type="button" class="secondary" id="try-lids" disabled>v0.1.19</button>
               <button type="button" class="secondary" id="try-review" disabled>v0.1.18</button>
               <button type="button" class="secondary" id="restore-control" disabled>v0.1.17 defaults</button>
             </div>
@@ -132,6 +133,7 @@
             <label class="check"><input id="socket-down" type="checkbox" disabled> Use head-relative downward tracking</label>
             <label class="check"><input id="partial-down" type="checkbox" disabled> Continue downward looks with partial iris visibility</label>
             <label class="check"><input id="review-lids" type="checkbox" disabled> Check upper and lower eyelids during downward looks and returns</label>
+            <label class="check"><input id="side-turns" type="checkbox" disabled> Connect brief gaps in eye tracking during side turns</label>
             <label>Departures after gaps over 150 ms
               <select id="recover" disabled>
                 <option value="all">Count all transitions</option>
@@ -233,11 +235,12 @@
 
         <section class="panel" aria-labelledby="compare-title">
           <div class="panel-head"><h2 id="compare-title">Compare with reference times</h2></div>
-          <p class="muted panel-note">Enter reference times for each transition separately. They stay in this tab until you change clips or reload.</p>
+          <p class="muted panel-note">Enter times or load a text file with one away interval per line. Labels stay in this tab and only affect scoring.</p>
           <form id="compare-form" class="compare-form" autocomplete="off">
             <label>Event to evaluate
               <select id="score-target">
                 <option value="away">Disengagements · first away frame</option>
+                <option value="intervals">Away intervals · start and end</option>
                 <option value="boundary">Disengagements · end of last toward interval</option>
                 <option value="observed">Observed look starts</option>
                 <option value="toward">All toward starts, including resumptions</option>
@@ -247,6 +250,8 @@
               <textarea id="reference-times" rows="2" spellcheck="false" placeholder="Seconds or mm:ss, separated by spaces or commas"></textarea>
             </label>
             <div class="button-row">
+              <input type="file" id="interval-file" accept=".txt,text/plain" hidden>
+              <button id="load-intervals" type="button" class="secondary" disabled>Load intervals (.txt)</button>
               <button id="compare" class="primary" type="submit" disabled>Compare</button>
               <button id="export-comparison" class="secondary" type="button" disabled>Comparison CSV</button>
               <button id="clear-comparison" class="secondary" type="button">Clear</button>
@@ -261,13 +266,18 @@
               </table>
             </div>
             <label class="match-choice">Inspect matches<select id="tolerance">
+              <option value="100" hidden>±0.1 s</option>
+              <option value="250" hidden>±0.25 s</option>
               <option value="500">±0.5 s</option>
               <option value="1000" selected>±1 s</option>
               <option value="2000">±2 s</option>
             </select></label>
             <div class="interval-table">
               <table>
-                <thead><tr><th>Reference</th><th>Detected</th><th>Error (ms)</th><th>Result</th><th id="match-other">Toward start</th></tr></thead>
+                <thead>
+                  <tr id="point-head"><th>Reference</th><th>Detected</th><th>Error (ms)</th><th>Result</th><th id="match-other">Toward start</th></tr>
+                  <tr id="interval-head" hidden><th>Reference</th><th>Detected</th><th>Start / end error (ms)</th><th>Overlap</th><th>Result</th></tr>
+                </thead>
                 <tbody id="match-rows"></tbody>
               </table>
             </div>

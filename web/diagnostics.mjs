@@ -38,6 +38,7 @@ export const explanations = {
   downward_sequence: "Estimated down from sustained iris shifts in both eyes and a head dip. Exact angle unavailable",
   downward_proxy: "Downward cue from both eyes. Angular vector withheld",
   profile_pending: "Head turn lacked sustained support",
+  turn_bridge: "Inferred between same-side eye readings during a sustained head turn",
   profile_bridge: "Inferred between matching head turns",
   sustained_turn: "Sustained head turn",
   too_brief: "Evidence too brief",
@@ -70,11 +71,11 @@ const bodyKeys = ["center_x", "center_y", "shoulder_span_px", "min_visibility",
   "nose_shift", "torso_px", "torso_roll_deg", "crop_basis"];
 
 export const methodColumns=["eye_estimator","socket_down_active","camera_calibrated",
-  "bias_yaw_deg","bias_pitch_deg","refined_motion_active","partial_down_active","gap_policy","lid_review_active"];
+  "bias_yaw_deg","bias_pitch_deg","refined_motion_active","partial_down_active","gap_policy","lid_review_active","side_turns_active"];
 
 export function methodValues(r) {
   return [r.estimator ?? "legacy", Boolean(r.socket), Boolean(r.cameraBias?.active),
-    ...(r.cameraBias?.offset ?? [null,null]), Boolean(r.enhancedMotion), r.socket?.extended!=null, r.gapPolicy, Boolean(r.lids)];
+    ...(r.cameraBias?.offset ?? [null,null]), Boolean(r.enhancedMotion), r.socket?.extended!=null, r.gapPolicy, Boolean(r.lids), Boolean(r.turns)];
 }
 
 export function frameCsv(track, result, reference) {
@@ -144,8 +145,10 @@ export function runCsv(summary) {
 
 export function comparisonCsv(scores, reference, downward, recover = true, pitchTie = false, fusion = false, mesh = false, fit = false, verify = false, result = {}, intervals = []) {
   return [["gaze_reference", "downward_cue_active", "include_recovered", "tolerance_ms", "status", "expected_ms",
-    "detected_ms", "signed_error_ms", "tp", "fp", "fn", "precision", "recall", "f1", "mae_ms", "pitch_tie_active", "fusion_active", "mesh_active", "eye_fit_active", "verify_returns", "event_type", "excluded_camera_windows_ms", ...methodColumns],
+    "detected_ms", "signed_error_ms", "tp", "fp", "fn", "precision", "recall", "f1", "mae_ms", "pitch_tie_active", "fusion_active", "mesh_active", "eye_fit_active", "verify_returns", "event_type", "excluded_camera_windows_ms", ...methodColumns,
+    "expected_end_ms","detected_end_ms","end_error_ms","interval_iou","end_mae_ms","mean_iou","excluded_events","excluded_references"],
     scores.flatMap(s => s.rows.map(row => [reference, downward, recover, s.toleranceMs, row.status,
       row.expectedMs, row.detectedMs, row.errorMs, s.tp, s.fp, s.fn, s.precision, s.recall, s.f1, s.maeMs, pitchTie, fusion, mesh, fit, verify,
-      s.target ?? "away",JSON.stringify(intervals),...methodValues(result)]))];
+      s.target ?? "away",JSON.stringify(intervals),...methodValues(result),
+      row.expectedEndMs,row.detectedEndMs,row.endErrorMs,row.iou,s.endMaeMs,s.meanIou,s.excludedEvents,s.excludedReferences]))];
 }

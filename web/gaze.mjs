@@ -1,3 +1,4 @@
+import {bridgeTurns} from "./turns.mjs";
 import {reviewLids} from "./eyelids.mjs";
 import {chooseDirection, cameraBias, removeBias, socketDescent} from "./directions.mjs";
 import {calibrate, resolve} from "./fusion.mjs";
@@ -540,6 +541,8 @@ export function detectGaze(samples, durationMs, referenceId = "camera", observat
     if (f.obs?.directionSource==="model_conflict" && f.raw==="uncertain") f.reason="model_conflict";
     if (bias?.active && samples[i].length===3) f.fusedAngles=samples[i];
   }
+  const turns = options.sideTurns && fittedHeads && referenceId === "camera"
+    ? bridgeTurns(frames, samples, settings) : null;
   const spans = [];
   let kind = "uncertain";
   let spanStart = 0;
@@ -585,11 +588,15 @@ export function detectGaze(samples, durationMs, referenceId = "camera", observat
       pending = null;
       continue;
     }
-    if (pending?.kind !== raw) pending = {kind: raw, start: time, count: 0, strongMs: 0};
+    if (pending?.kind !== raw) pending = {kind: raw, start: time, count: 0, strongMs: 0, inferredMs: 0};
+    if (reason === "turn_bridge") {
+      pending.inferredMs += end - time;
+      continue;
+    }
     pending.count++;
     if (frame.support !== "borderline") pending.strongMs += Math.min(100, end - time);
     if (pending.count >= 2 && (pending.strongMs >= settings.transitionMs
-        || end - pending.start >= settings.borderlineMs)) {
+        || end - pending.start - pending.inferredMs >= settings.borderlineMs)) {
       change(pending.start, raw);
     }
   }
@@ -634,7 +641,7 @@ export function detectGaze(samples, durationMs, referenceId = "camera", observat
   const observableMs = reviewed.spans.reduce((ms, s) => ms + (s.kind === "uncertain" ? 0 : s.endMs - s.startMs), 0);
   return {durationMs, gapPolicy, meshHeads, meshPairs, fittedHeads, returnCheck, rejected:reviewed.rejected,
     estimator:fittedHeads ? requested : "legacy", candidatesUsed:candidates, conflicts, recoveredDirections,
-    cameraBias:bias, socket, lids, enhancedMotion:Boolean(options.enhancedMotion),
+    cameraBias:bias, socket, lids, turns, enhancedMotion:Boolean(options.enhancedMotion),
     fusion, pitchTieActive: Boolean(calibration && usePitchTie), spans:reviewed.spans, focus, ...result, frames, inferredMs, baseline,
     observableMs: observableMs - inferredMs};
 }

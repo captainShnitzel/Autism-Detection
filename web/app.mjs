@@ -2,6 +2,7 @@ import {endReasons, rollingRate, summarize, timecode} from "./metrics.mjs";
 import {drawEyeOverlay, drawTimeline, timeAtPointer} from "./charts.mjs";
 import {parseFrameLabels, scoreFrames, prediction} from "./framescore.mjs";
 import {frameText, frameCsv, runCsv, comparisonCsv, methodColumns, methodValues} from "./diagnostics.mjs";
+import {parseIntervals, compareIntervals} from "./intervals.mjs";
 import {parseCameraIntervals, lastTowardBoundaries, exclusionMask, parseTimes, tolerances, compareEvents} from "./validation.mjs";
 import {drawModel} from "./charts.mjs";
 import {drawDensity} from "./fusion.mjs";
@@ -53,7 +54,7 @@ function syncControls() {
   field("analyze").hidden = !state.faceEnabled || state.phase !== "error";
   field("rerun").hidden = !state.result || state.phase !== "ready" || !state.faceEnabled;
   field("rerun").disabled = state.busy;
-  field("compare").disabled = !state.result || state.busy;
+  field("load-intervals").disabled = field("compare").disabled = !state.result || state.busy;
   field("recover").disabled = !state.result || state.busy;
   field("mesh").disabled = !state.result || state.busy || !state.track?.scene?.template;
   field("fit-eyes").disabled = field("mesh").disabled || !field("mesh").checked || !state.track?.scene?.eyes;
@@ -62,10 +63,11 @@ function syncControls() {
   field("estimator").disabled=fitOff;
   field("restore-control").disabled = !state.result || state.busy;
   field("score-labels").disabled = !state.result || state.busy;
-  field("try-lids").disabled = field("try-review").disabled = !state.result || state.busy || !state.track?.scene?.eyes || reference.value!=="camera";
+  field("side-turns").disabled = cameraOff;
+  field("try-turns").disabled = field("try-lids").disabled = field("try-review").disabled = !state.result || state.busy || !state.track?.scene?.eyes || reference.value!=="camera";
   field("preset-note").textContent = reference.value!=="camera" ? "Select Near camera to try the review presets." :
     state.result && !state.track?.scene?.eyes ? "Review presets require a fitted eye model." :
-    "v0.1.19 adds an experimental eyelid check to v0.1.18. All presets keep your calibration windows.";
+    "v0.1.22 adds side-turn recovery to v0.1.19. Presets keep your calibration windows.";
   field("socket-down").disabled=cameraOff || !field("downward").checked;
   field("review-lids").disabled=field("socket-down").disabled || !field("socket-down").checked;
   field("partial-down").disabled=field("socket-down").disabled || !field("socket-down").checked || !field("fusion").checked;
@@ -223,7 +225,7 @@ function renderResults() {
           field("downward").checked, field("recover").value!=="none", field("pitch-tie").checked, field("fusion").checked, field("mesh").checked,
           {fit:field("fit-eyes").checked, confirmReturns:field("confirm-returns").checked,
            estimator:field("estimator").value, socketDown:field("socket-down").checked,
-           reviewLids:field("review-lids").checked, partialDown:field("partial-down").checked, supportedGapsOnly:field("recover").value==="supported",
+           sideTurns:field("side-turns").checked, reviewLids:field("review-lids").checked, partialDown:field("partial-down").checked, supportedGapsOnly:field("recover").value==="supported",
            enhancedMotion:true, cameraIntervals:state.cameraIntervals}) : null;
   state.result = result;
   const eventRows = field("event-rows");
@@ -261,6 +263,8 @@ function renderResults() {
       result.lids ? result.lids.withheld + " possible return frames held as uncertain, " +
         result.lids.down + " away frames with sustained eyelid and iris support" :
         field("review-lids").checked ? "Eyelid check needs head-relative tracking with enough open-eye samples" : "",
+      result.turns ? result.turns.count + " frames inferred during side turns (" + result.turns.ms +
+        " ms excluded from measured time)" : "",
       result.gapPolicy==="supported" ? result.candidates.length + " gaps set aside for review" : "",
     ].filter(Boolean).join(" · ");
     field("camera-note").textContent = !state.cameraIntervals.length ? "" :
@@ -479,7 +483,8 @@ async function updateAnalysis(start = false, force = false) {
   }
 }
 
-function applyPreset(review, lids=false) {
+function applyPreset(review, lids=false, turns=false) {
+  field("side-turns").checked=turns;
   field("review-lids").checked=lids;
   field("estimator").value=review ? "geometry" : "legacy";
   field("socket-down").checked=field("partial-down").checked=review;
@@ -500,7 +505,7 @@ function showProject(project) {
   state.references={};
   clearFrameScores(true);
   field("score-target").value="away";
-  field("reference-label").textContent="Reference disengagements";
+  updateReferenceMode();
   clearComparison(true);
   state.run = null;
   state.durationMs = 0;
@@ -590,6 +595,7 @@ function exportCsv(filename, headings, rows) {
 // The same departure labels can be checked at either edge of a tracking gap.
 // Onsets are a separate annotation set, never fed to the detector.
 function referenceKind() {
+  if (field("score-target").value === "intervals") return "intervals";
   return ["away","boundary"].includes(field("score-target").value) ? "away" : "toward";
 }
 
@@ -652,9 +658,35 @@ function clearComparison(resetInput = false) {
   field("compare-status").textContent = "";
 }
 
+function renderIntervalMatches(score) {
+  const rows = field("match-rows");
+  rows.replaceChildren();
+  const percent = x => (100 * x).toFixed(1) + "%";
+  for (const item of score.rows) {
+    const row = rows.insertRow();
+    row.dataset.status = item.status;
+    for (const [start, end] of [[item.expectedMs,item.expectedEndMs], [item.detectedMs,item.detectedEndMs]]) {
+      const cell = row.insertCell();
+      if (start == null) cell.textContent = "—";
+      else cell.append(seekButton(start), document.createElement("br"), seekButton(end));
+    }
+    row.insertCell().textContent = item.errorMs == null ? "—" : item.errorMs + " / " + item.endErrorMs;
+    row.insertCell().textContent = item.iou == null ? "—" : percent(item.iou);
+    row.insertCell().textContent = item.status;
+  }
+  field("compare-status").textContent = "Both ends within ±" + score.toleranceMs +
+    " ms and positive overlap required. " + (score.tp ?
+      "Mean absolute start and end errors " + Math.round(score.maeMs) + " and " +
+      Math.round(score.endMaeMs) + " ms. Mean overlap (IoU) " + percent(score.meanIou) + " across matches. " :
+      "No matches. ") + "The end marks where the away span stops. Overlap includes inferred gaps." +
+    (state.cameraIntervals.length ? " Excluded near calibration windows — " + score.excludedReferences +
+      " labels and " + score.excludedEvents + " detections." : "");
+}
+
 function renderMatches() {
   if (!state.scores) return;
   const score = state.scores.find(s => s.toleranceMs === Number(field("tolerance").value));
+  if (score.target === "intervals") return renderIntervalMatches(score);
   const times = score.rows.map(r=>r.expectedMs).filter(Number.isFinite);
   if (!times.length) {
     field("match-rows").replaceChildren();
@@ -696,13 +728,17 @@ function compare() {
   clearComparison();
   if (!state.result) return;
   try {
-    const times = parseTimes(field("reference-times").value, state.durationMs);
-    state.references[referenceKind()]=field("reference-times").value;
-    const target=field("score-target").value;
+    const text = field("reference-times").value;
+    const target = field("score-target").value;
+    const ranges = target === "intervals";
+    const times = ranges ? parseIntervals(text, state.durationMs) : parseTimes(text, state.durationMs);
+    state.references[referenceKind()] = text;
     const events=target==="away" ? state.result.events :
       target==="boundary" ? lastTowardBoundaries(state.result.events) :
       state.result.intervals.filter(s=>s.startMs>0 && (target==="toward" || s.startObserved));
-    state.scores = tolerances.map(ms=>{
+    const limits = ranges ? [100, 250, ...tolerances] : tolerances;
+    state.scores = limits.map(ms=>{
+      if (ranges) return {...compareIntervals(state.result.events,times,ms,state.cameraIntervals,state.durationMs),target};
       const {keep}=exclusionMask(state.cameraIntervals,state.durationMs,ms);
       return {...compareEvents(events.filter(e=>keep(e.startMs)),times.filter(keep),ms),target};
     });
@@ -728,10 +764,40 @@ field("reference-times").oninput = () => {
   state.references[referenceKind()]=field("reference-times").value;
   clearComparison();
 };
+function updateReferenceMode() {
+  const target = referenceKind(), ranges = target === "intervals";
+  field("reference-label").textContent = ranges ? "Reference away intervals (start-end)" :
+    target === "away" ? "Reference disengagements" : "Reference look starts";
+  field("reference-times").placeholder = ranges ? "One interval per line, e.g. 2.1-3.4" :
+    "Seconds or mm:ss, separated by spaces or commas";
+  field("point-head").hidden = ranges;
+  field("interval-head").hidden = !ranges;
+  const tolerance = field("tolerance");
+  for (const option of tolerance.options) if (Number(option.value) < 500) option.hidden = !ranges;
+  if (ranges) tolerance.value = "250";
+  else if (Number(tolerance.value) < 500) tolerance.value = "1000";
+}
+field("load-intervals").onclick = () => field("interval-file").click();
+field("interval-file").onchange = async event => {
+  const file = event.target.files[0], project = state.project;
+  event.target.value = "";
+  if (!file) return;
+  try {
+    const text = await file.text();
+    if (state.project !== project) return;
+    parseIntervals(text, state.durationMs);
+    state.references.intervals = text;
+    field("score-target").value = "intervals";
+    field("score-target").onchange();
+  } catch (error) {
+    if (state.project !== project) return;
+    clearComparison();
+    field("compare-status").textContent = "Could not load intervals. " + error.message;
+  }
+};
 field("score-target").onchange = () => {
-  const target=referenceKind();
-  field("reference-label").textContent=target==="away" ? "Reference disengagements" : "Reference look starts";
-  field("reference-times").value=state.references[target] ?? "";
+  updateReferenceMode();
+  field("reference-times").value=state.references[referenceKind()] ?? "";
   clearComparison();
   if (field("reference-times").value) compare();
 };
@@ -754,10 +820,11 @@ field("camera-clear").onclick = () => {
   field("camera-error").textContent="";
   renderResults();
 };
+field("try-turns").onclick=()=>{applyPreset(true,true,true); renderResults();};
 field("try-lids").onclick=()=>{applyPreset(true,true); renderResults();};
 field("try-review").onclick=()=>{applyPreset(true); renderResults();};
 field("restore-control").onclick=()=>{applyPreset(false); renderResults();};
-field("review-lids").onchange=field("estimator").onchange=field("socket-down").onchange=field("partial-down").onchange=renderResults;
+field("side-turns").onchange=field("review-lids").onchange=field("estimator").onchange=field("socket-down").onchange=field("partial-down").onchange=renderResults;
 field("orbit").oninput = field("scene-panel").ontoggle = () => drawOverlay();
 field("fit-eyes").onchange = field("confirm-returns").onchange = field("mesh").onchange = field("fusion").onchange = field("pitch-tie").onchange = field("downward").onchange = field("recover").onchange = renderResults;
 field("diagnostics").ontoggle = () => drawOverlay();
@@ -766,9 +833,9 @@ field("export-comparison").onclick = () => exportCsv("gaze-comparison.csv",
     state.result.pitchTieActive, Boolean(state.result.fusion), Boolean(state.result.meshHeads),
     Boolean(state.result.fittedHeads), state.result.returnCheck, state.result, state.cameraIntervals));
 field("export-gaps").onclick = () => exportCsv("gaze-transitions.csv",
-  ["gap_start_ms", "gap_end_ms", "status", "counted", "reference", "gap_policy", "lid_review_active"],
-  [...state.result.recovered.map(g => [g.startMs, g.endMs, "supported", state.result.gapPolicy!=="none", reference.value, state.result.gapPolicy, Boolean(state.result.lids)]),
-   ...state.result.candidates.map(g => [g.startMs, g.endMs, "endpoints_only", state.result.gapPolicy==="all", reference.value, state.result.gapPolicy, Boolean(state.result.lids)])]
+  ["gap_start_ms", "gap_end_ms", "status", "counted", "reference", "gap_policy", "lid_review_active", "side_turns_active"],
+  [...state.result.recovered.map(g => [g.startMs, g.endMs, "supported", state.result.gapPolicy!=="none", reference.value, state.result.gapPolicy, Boolean(state.result.lids), Boolean(state.result.turns)]),
+   ...state.result.candidates.map(g => [g.startMs, g.endMs, "endpoints_only", state.result.gapPolicy==="all", reference.value, state.result.gapPolicy, Boolean(state.result.lids), Boolean(state.result.turns)])]
     .sort((a,b) => a[0] - b[0]));
 field("export-frames").onclick = () => exportCsv("gaze-frames.csv",
   ...frameCsv(state.track, state.result, reference.value));

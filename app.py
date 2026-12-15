@@ -18,6 +18,8 @@ from projects import ProjectError, Projects, VIDEO_TYPES, file_identity
 
 WEB = Path(__file__).resolve().parent / "web"
 ASSETS = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/css"),
+          "/turns.mjs": ("turns.mjs", "text/javascript"),
+          "/intervals.mjs": ("intervals.mjs", "text/javascript"),
           "/framescore.mjs": ("framescore.mjs", "text/javascript"),
           "/eyelids.mjs": ("eyelids.mjs", "text/javascript"),
           "/directions.mjs": ("directions.mjs", "text/javascript"),
