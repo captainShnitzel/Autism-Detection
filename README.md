@@ -1,4 +1,4 @@
-# Gaze Review v0.1.7
+# Gaze Review v0.1.8
 
 Gaze Review estimates when a person looks toward or away from a chosen reference. It reads the full recording in presentation order and overlays results on the original video. This is an experimental research aid. The output cannot establish eye contact with a specific person or provide a diagnosis.
 
@@ -16,11 +16,17 @@ The 15-second window affects the rolling chart only. Click a marker or a timesta
 
 The blue arrow projects estimated head direction from the nose or recovered head center. The pink arrow projects combined gaze from between the irises. Toggle either arrow or change vector scale independently of dot opacity. A ring represents a short screen projection. Missing or conflicting evidence can suppress an arrow. These are orthographic projections of estimated unit vectors in camera-relative coordinates (right, up, toward lens). They do not locate a target in the room.
 
-Open **Frame evidence and performance** for both vectors and motion estimates. The frame CSV also includes speeds, dispersion and movement flags. The detector reads ten facial landmarks for eye geometry, uses the nose, forehead and chin for tracking, and uses the facial transform for head rotation. Eight additional iris points are drawn. Pose recovery uses the nose, ears, shoulders and hips when available.
+Open **Frame evidence and performance** for both vectors and motion estimates. The frame CSV also includes speeds, dispersion and movement flags. The detector measures 21 points per eye. Two corners set scale and rotation. Seven points per lid define quadratic curves evaluated at the iris. The reported center and two opposite rim midpoints give a median iris position. Poorly fitting contours receive lower weight or are rejected. The nose, forehead and chin support tracking and the face transform supplies head rotation. The overlay still draws a subset to keep the eyes visible.
+
+The first run after upgrading recomputes measurements using track format 8. CPU, WebGL and crop retries use the same landmark set. The frame CSV reports iris diameter, center disagreement and lid fit error as fractions of eye width. The player converts errors to pixels. These measure geometric consistency and cannot establish true gaze accuracy. All coordinates come from the same model, so even perfect agreement can coexist with an incorrect gaze estimate. Pose recovery uses the nose, ears, shoulders and hips when available.
 
 The three trackers in `web/motion.mjs` use video timestamps. Head speed uses yaw and pitch, and iris speed uses offsets relative to eye width. Speeds use a 60–120 ms baseline and reset on missing inputs, source changes or steps over 100 ms. A stable direction spans at least 200 ms with at most 6° dispersion. A stable toward interval establishes a temporary fixation reference.
 
 For a confirmed direct departure, **Movement** links to a possible earlier motion onset. Within 500 ms of fixation, the measured offset must increase by at least 8° with outward speed of at least 30°/s and either head speed of at least 20°/s or iris speed of at least 0.18 eye widths/s. The tracker then traces the adjacent outward movement back toward the last stable direction. The Events CSV stores this separately as `movement_ms`. A missing value means evidence was insufficient. The count, rate and reference comparison use the first confirmed away interval's start. Head motion alone cannot create an extra event.
+
+## Borderline upward gaze
+
+For **Near camera**, a stable estimate just above the lens can be marked **estimated from both eyes**. The rule looks for 300 ms of steady direction with at most 3° spread, a near-frontal head, both passes agreeing within 3°, open centered eyes and low contour errors. It applies only to a borderline upward estimate between 20° and 27°. The geometric arrow and measured angles remain unchanged. The frame CSV records `pitch_tie`. Clear **Use stable eyes for borderline upward gaze** to compare without rerunning the video. It defaults to on for each clip. This heuristic can confuse a target above the camera with the camera itself.
 
 ## Interpret the output
 
@@ -94,5 +100,5 @@ After setup, run these checks from the repository root. The JavaScript tests req
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
-node --test tests/gaze.test.mjs tests/validation.test.mjs tests/engagement.test.mjs
+node --test tests/gaze.test.mjs tests/validation.test.mjs tests/engagement.test.mjs tests/motion.test.mjs
 ```

@@ -31,7 +31,7 @@ POSE_SHA256 = (
     "59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a"
 )
 
-GAZE_TRACK_VERSION = 7
+GAZE_TRACK_VERSION = 8
 
 # Corners, eyelids and iris points, plus the nose tip for visual orientation.
 LANDMARKS = (33, 133, 159, 145, 263, 362, 386, 374, 468, 469, 470, 471, 472,

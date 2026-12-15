@@ -155,7 +155,45 @@ function focusIntervals(frames, samples, baseline) {
   return spans;
 }
 
-function evidence(samples, observations, durationMs, reference, useDownward) {
+// A steady upward pitch can be ambiguous with a near-lens reference.
+// Require stable angular evidence and centered irises in both open eyes.
+// Leave the measured vector intact and label the classification as an estimate.
+function resolvePitchTies(frames, samples, calibration) {
+  if (!calibration) return;
+  let window = [];
+  for (const [i, f] of frames.entries()) {
+    const o = f.obs;
+    const [, yaw, pitch] = samples[i];
+    const clean = o?.passes === "both" && o.eyes?.eyes_used === 2 &&
+      o.head?.source === "face_mesh" && Math.abs(o.head.yaw_deg) <= 10 &&
+      Math.hypot(o.forward_direction?.[0] - o.backward_direction?.[0],
+        o.forward_direction?.[1] - o.backward_direction?.[1]) <= 3 &&
+      Math.abs(yaw) <= 8 && pitch > settings.binocularCamera && pitch < settings.away &&
+      f.filtered != null && f.filtered < settings.away &&
+      ["angle_boundary","open_pair","binocular_margin"].includes(f.reason) &&
+      ["left","right"].every(s => {
+        const e = o[s];
+        return e?.status === "ok" && e.opening >= calibration[s].opening * 0.75 &&
+          e.width_px >= 12 && e.lid_error <= 0.025 && e.center_error <= 0.04 &&
+          Math.abs(e.horizontal) <= 0.08 && Math.abs(e.vertical) <= 0.05 &&
+          Math.abs(e.iris_y-calibration[s].y) < settings.minShift;
+      });
+    if (!clean || (window.length && (f.time <= frames[i-1].time || f.time-frames[i-1].time > 100))) window = [];
+    if (!clean) continue;
+    window.push(i);
+    while (window.length > 1 && f.end - frames[window[1]].time >= settings.borderlineMs) window.shift();
+    if (window.length < 4 || f.end - frames[window[0]].time < settings.borderlineMs) continue;
+    const spread = [1,2].map(k => {
+      const values = window.map(j => samples[j][k]);
+      return Math.max(...values)-Math.min(...values);
+    });
+    if (Math.hypot(...spread) > 3) continue;
+    for (const j of window) Object.assign(frames[j],
+      {raw:"toward", reason:"pitch_tie", support:"borderline"});
+  }
+}
+
+function evidence(samples, observations, durationMs, reference, useDownward, usePitchTie) {
   const frames = samples.map(([time, yaw, pitch], index) => {
     const measurement = observations[index];
     const obs = measurement?.timestamp_ms === time ? measurement : null;
@@ -226,6 +264,7 @@ function evidence(samples, observations, durationMs, reference, useDownward) {
     frame.support = both ? "two_eyes" : obs?.eyes ? "one_eye" : "direction";
     frame.reason = "eye_direction";
   }
+  if (usePitchTie) resolvePitchTies(frames, samples, calibration);
   // A very short angular tie between matching readings has direction
   // evidence on both sides. Never cross an eye failure or timestamp gap.
   for (let i = 1; i < frames.length; i++) {
@@ -309,8 +348,8 @@ function confirmProfiles(frames, reference) {
   }
 }
 
-export function detectGaze(samples, durationMs, referenceId = "camera", observations = [], useDownward = true, allowRecovery = true) {
-  const {frames, baseline, calibration} = evidence(samples, observations, durationMs, references[referenceId], useDownward);
+export function detectGaze(samples, durationMs, referenceId = "camera", observations = [], useDownward = true, allowRecovery = true, usePitchTie = true) {
+  const {frames, baseline, calibration} = evidence(samples, observations, durationMs, references[referenceId], useDownward, usePitchTie);
   const spans = [];
   let kind = "uncertain";
   let spanStart = 0;
@@ -380,7 +419,7 @@ export function detectGaze(samples, durationMs, referenceId = "camera", observat
   const result = trackEngagement(spans, bySpan, settings.maxTransitionGapMs, allowRecovery);
   markDepartures(result.events, frames);
   const observableMs = spans.reduce((ms, s) => ms + (s.kind === "uncertain" ? 0 : s.endMs - s.startMs), 0);
-  return {durationMs, spans, focus, ...result, frames, inferredMs, baseline,
+  return {durationMs, pitchTieActive: Boolean(calibration && usePitchTie), spans, focus, ...result, frames, inferredMs, baseline,
     observableMs: observableMs - inferredMs};
 }
 

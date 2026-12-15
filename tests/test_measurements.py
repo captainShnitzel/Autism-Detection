@@ -11,7 +11,7 @@ import numpy as np
 import face_analysis
 from app import Analysis
 from benchmark import agreement
-from gaze_features import EYES, follow_subject, fuse_eyes, measure_frame, measure_head
+from gaze_features import EYES, EYE_INDICES, CONTOURS, follow_subject, fuse_eyes, measure_frame, measure_head
 from gpu_backend import VERSION, WebTask
 from head_recovery import consensus, head_crop, locate_body, pose_profile
 from observations import BodyObservation, EyeSample, HeadObservation
@@ -22,6 +22,12 @@ def frontal():
     for x, group in zip((0.3, 0.7), EYES):
         for index, (dx, dy) in zip(group, ((-0.1, 0), (0.1, 0), (0, -0.03), (0, 0.03), (0, 0))):
             points[index] = Point(x=x + dx, y=0.5 + dy)
+        center = group[-1]
+        for sign, lid in zip((-1, 1), CONTOURS[center]):
+            for i, u in zip(lid, np.linspace(-0.75, 0.75, 7)):
+                points[i] = Point(x=x + 0.1*u, y=0.5 + sign*0.03*(1-u*u))
+        for i, (dx, dy) in enumerate(((1,0), (0,-1), (-1,0), (0,1)), center+1):
+            points[i] = Point(x=x+0.04*dx, y=0.5+0.04*dy)
     matrix = np.eye(4)
     matrix[2, 3] = -40
     return points, matrix
@@ -47,12 +53,51 @@ class Measurements(unittest.TestCase):
         b = EyeSample("ok", 20, 0.3, -0.2, 0)
         self.assertEqual(fuse_eyes(a, b), (None, "eyes_disagree"))
         points, matrix = frontal()
-        points[159] = points[145]
-        points[386] = points[374]
+        for upper, lower in CONTOURS.values():
+            for a, b in zip(upper, lower):
+                points[a] = points[b]
         frame, direction = measure_frame(10, points, matrix, 100, 100)
         self.assertIsNotNone(frame.head)
         self.assertIsNone(direction)
         self.assertEqual(frame.reason, "eyes_unusable")
+
+    def test_all_42_eye_points_are_sent_by_web_worker(self):
+        worker = (Path(__file__).resolve().parents[1] / "gpu_worker.mjs").read_text()
+        ids = json.loads(worker.split("const required = ")[1].split(";")[0])
+        self.assertEqual(len(EYE_INDICES), 42)
+        self.assertEqual(set(ids), EYE_INDICES | {1, 10, 152})
+        self.assertEqual(len(ids), len(set(ids)))
+
+    def test_iris_consensus_and_single_lid_outlier(self):
+        points, matrix = frontal()
+        points[468].x += 0.01
+        points[159].y += 0.025
+        frame, direction = measure_frame(0, points, matrix, 100, 100)
+        self.assertEqual(frame.right.status, "ok")
+        self.assertAlmostEqual(frame.right.center_error, 0.05)
+        self.assertAlmostEqual(frame.right.iris_diameter, 0.4)
+        self.assertAlmostEqual(frame.right.opening, 0.3)
+        self.assertEqual(direction, (0, 0))
+
+    def test_missing_or_collapsed_rim_produces_no_eye_estimate(self):
+        points, matrix = frontal()
+        points[469] = None
+        points[474] = points[476]
+        frame, direction = measure_frame(0, points, matrix, 100, 100)
+        self.assertEqual(frame.right.status, "missing")
+        self.assertEqual(frame.left.status, "geometry")
+        self.assertIsNone(direction)
+
+    def test_roll_invariance_and_iris_shift(self):
+        points, matrix = frontal()
+        for i in range(468,478):
+            points[i].x += 0.02
+        a, _ = measure_frame(0, points, matrix, 100, 100)
+        for point in points:
+            point.x, point.y = 1-point.y, point.x
+        b, _ = measure_frame(0, points, matrix, 100, 100)
+        self.assertEqual(a.eyes,b.eyes)
+        self.assertAlmostEqual(b.eyes.horizontal_offset,0.1)
 
     def test_missing_or_invalid_transform_does_not_create_direction(self):
         points, matrix = frontal()

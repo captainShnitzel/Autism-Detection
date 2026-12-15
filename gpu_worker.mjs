@@ -28,7 +28,9 @@ socket.onopen = async () => {
     });
     const retry = await face("IMAGE");
     // Match Python's overlay points, eye measurements and subject checks.
-    const required = [1, 10, 152, 33, 133, 159, 145, 263, 362, 386, 374,
+    const required = [1, 10, 152, 33, 133, 246, 161, 160, 159, 158, 157, 173,
+      7, 163, 144, 145, 153, 154, 155, 362, 263, 398, 384, 385, 386, 387, 388, 466,
+      382, 381, 380, 374, 373, 390, 249,
       468, 469, 470, 471, 472, 473, 474, 475, 476, 477];
     let primaryFrame = null;
     let primaryTime = -1;

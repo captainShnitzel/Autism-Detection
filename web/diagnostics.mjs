@@ -3,6 +3,7 @@ import {timecode} from "./metrics.mjs";
 export const explanations = {
   turn_agreement: "Both passes and head agree on a side turn despite different angles",
   pass_conflict: "Forward and reverse directions disagree",
+  pitch_tie: "Estimated toward from stable centered irises despite borderline upward pitch",
   open_pair: "Two open eyes near the calibrated boundary",
   blink: "Probable brief eyelid closure",
   elevation_conflict: "Lowered irises conflict with the near-camera angle",
@@ -36,7 +37,9 @@ export const explanations = {
 const angle = v => Number.isFinite(v) ? v.toFixed(1) + "°" : "—";
 const explain = key => explanations[key] || key;
 const eyeInfo = eye => !eye ? "unavailable" : eye.status
-  + (eye.opening == null ? "" : " (" + Math.round(eye.opening * 100) + "% open relative to width)");
+  + (eye.opening == null ? "" : " (" + Math.round(eye.opening * 100) + "% open relative to width)")
+  + (eye.lid_error == null ? "" : " · lid fit error " + (eye.lid_error*eye.width_px).toFixed(2)
+    + " px · iris center disagreement " + (eye.center_error*eye.width_px).toFixed(2) + " px");
 
 export function frameText(frame) {
   if (!frame) return ["No time-aligned frame", ""];
@@ -51,7 +54,7 @@ export function frameText(frame) {
   return [first.join(" · "), second.filter(Boolean).join(" · ")];
 }
 
-const eyeKeys = ["status", "width_px", "opening", "horizontal", "vertical", "iris_y"];
+const eyeKeys = ["status", "width_px", "opening", "horizontal", "vertical", "iris_y", "iris_diameter", "center_error", "lid_error"];
 const bodyKeys = ["center_x", "center_y", "shoulder_span_px", "min_visibility",
   "nose_shift", "torso_px", "torso_roll_deg", "crop_basis"];
 
@@ -65,7 +68,7 @@ export function frameCsv(track, result, reference) {
     ...bodyKeys.map(key => "body_" + key),
     "head_x","head_y","head_z","gaze_x","gaze_y","gaze_z",
     "head_speed_deg_s","head_accel_deg_s2","eye_speed_widths_s","outward_deg_s",
-    "dispersion_deg","stable_direction","departing","movement_onset","stable_binocular_toward"];
+    "dispersion_deg","stable_direction","departing","movement_onset","stable_binocular_toward","pitch_tie_active"];
   const rows = result.frames.map((f, index) => {
     const o = f.obs;
     const head = o?.head;
@@ -81,7 +84,7 @@ export function frameCsv(track, result, reference) {
       ...(f.motion.headVector ?? [null,null,null]), ...(f.motion.gazeVector ?? [null,null,null]),
       f.motion.head?.speed, f.motion.head?.acceleration, f.motion.eyes?.speed,
       f.motion.fixation?.outward, f.motion.fixation?.dispersion, f.motion.fixation?.stable,
-      f.motion.fixation?.departing, Boolean(f.motion.onset), Boolean(f.focused)];
+      f.motion.fixation?.departing, Boolean(f.motion.onset), Boolean(f.focused),result.pitchTieActive];
   });
   return [headings, rows];
 }
@@ -92,9 +95,9 @@ export function runCsv(summary) {
     ...Object.entries(timingsSeconds ?? {}).map(([name, seconds]) => [name + "_seconds", seconds])]];
 }
 
-export function comparisonCsv(scores, reference, downward, recover = true) {
+export function comparisonCsv(scores, reference, downward, recover = true, pitchTie = false) {
   return [["gaze_reference", "downward_cue_active", "include_recovered", "tolerance_ms", "status", "expected_ms",
-    "detected_ms", "signed_error_ms", "tp", "fp", "fn", "precision", "recall", "f1", "mae_ms"],
+    "detected_ms", "signed_error_ms", "tp", "fp", "fn", "precision", "recall", "f1", "mae_ms", "pitch_tie_active"],
     scores.flatMap(s => s.rows.map(row => [reference, downward, recover, s.toleranceMs, row.status,
-      row.expectedMs, row.detectedMs, row.errorMs, s.tp, s.fp, s.fn, s.precision, s.recall, s.f1, s.maeMs]))];
+      row.expectedMs, row.detectedMs, row.errorMs, s.tp, s.fp, s.fn, s.precision, s.recall, s.f1, s.maeMs, pitchTie]))];
 }

@@ -10,6 +10,9 @@ class EyeSample:
     horizontal: float | None = None
     vertical: float | None = None
     iris_y: float | None = None
+    iris_diameter: float | None = None
+    center_error: float | None = None
+    lid_error: float | None = None
 
 
 @dataclass(frozen=True)

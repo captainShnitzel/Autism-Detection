@@ -8,7 +8,7 @@ import cv2
 import mediapipe as mp
 import numpy as np
 
-from gaze_features import EYES, follow_subject, measure_frame
+from gaze_features import EYE_INDICES, follow_subject, measure_frame
 
 
 def reverse_frames(path, samples, gpu):
@@ -66,7 +66,9 @@ def crop_eyes(pixels, region, retry, landmarks, matrix, time):
     if hypot(points[1].x * cw + x0 - x, points[1].y * ch + y0 - y) > 0.15 * size:
         return None
     mapped = list(landmarks)
-    for i in {i for group in EYES for i in group} | set(range(468, 478)):
+    if len(points) <= max(EYE_INDICES) or any(points[i] is None for i in EYE_INDICES):
+        return None
+    for i in EYE_INDICES:
         mapped[i] = SimpleNamespace(x=(points[i].x * cw + x0) / w, y=(points[i].y * ch + y0) / h)
     obs, direction = measure_frame(time, mapped, matrix, w, h)
     if direction and obs.eyes and obs.eyes.eyes_used == 2:

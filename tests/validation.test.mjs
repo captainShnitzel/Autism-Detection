@@ -179,3 +179,29 @@ test("stable binocular windows stop at missing data and exclude rapid scanning w
   f.obs.forEach(o=>o.eyes={eyes_used:1});
   assert.equal(f.detect().focus.length,0);
 });
+
+test("only stable two-pass centered eyes resolve a borderline upward pitch", () => {
+  function trial(change=()=>{}, n=10, reference="camera") {
+    const f=fixture([...repeat(0,40), ...repeat(0,n)]);
+    for (const [i,o] of f.obs.entries()) {
+      if (i<40) continue;
+      Object.assign(o,{passes:"both",forward_direction:[0,24],backward_direction:[0,24]});
+      o.head.pitch_deg=25;
+      for (const eye of [o.left,o.right]) Object.assign(eye,{
+        horizontal:0.02,vertical:0.01,width_px:22,lid_error:0.01,center_error:0.005});
+      f.samples[i][2]=24;
+      change(o,f.samples[i],i);
+    }
+    return detectGaze(f.samples,f.samples.length*50,reference,f.obs).frames.at(-1);
+  }
+  assert.equal(trial().reason,"pitch_tie");
+  assert.equal(trial().kind,"toward");
+  for (const change of [o=>o.passes="forward",o=>o.left.lid_error=0.08,
+      o=>o.right.center_error=0.1,o=>o.left.horizontal=0.2,
+      o=>o.backward_direction=[5,24],(o,s)=>s[2]=30,
+      (o,s,i)=>s[1]=i%2 ? 4 : -4]) {
+    assert.notEqual(trial(change).reason,"pitch_tie");
+  }
+  assert.notEqual(trial(undefined,4).reason,"pitch_tie");
+  assert.notEqual(trial(undefined,10,"above").reason,"pitch_tie");
+});
