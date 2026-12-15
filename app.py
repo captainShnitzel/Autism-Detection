@@ -18,6 +18,7 @@ from projects import ProjectError, Projects, VIDEO_TYPES, file_identity
 
 WEB = Path(__file__).resolve().parent / "web"
 ASSETS = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/css"),
+          "/fusion.mjs": ("fusion.mjs", "text/javascript"),
           "/motion.mjs": ("motion.mjs", "text/javascript"),
           "/engagement.mjs": ("engagement.mjs", "text/javascript"),
           "/validation.mjs": ("validation.mjs", "text/javascript"),
@@ -79,7 +80,7 @@ class Analysis:
     def run(self, project_id, path, identity):
         def progress(position, percent):
             with self.lock:
-                self.states[project_id] = {"phase": "running", "positionMs": position, "percent": percent}
+                self.states[project_id] = {"phase": "running", "passes": requested_passes(), "positionMs": position, "percent": percent}
 
         try:
             started = time.monotonic()

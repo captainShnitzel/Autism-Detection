@@ -1,6 +1,8 @@
 import {timecode} from "./metrics.mjs";
 
 export const explanations = {
+  pixel_down: "Lowered lids and dark centers in both eyes support a downward shift",
+  pixel_temporal: "Neighboring measurements and the temporal model agree through a brief angle tie",
   turn_agreement: "Both passes and head agree on a side turn despite different angles",
   pass_conflict: "Forward and reverse directions disagree",
   pitch_tie: "Estimated toward from stable centered irises despite borderline upward pitch",
@@ -69,7 +71,9 @@ export function frameCsv(track, result, reference) {
     ...bodyKeys.map(key => "body_" + key),
     "head_x","head_y","head_z","gaze_x","gaze_y","gaze_z",
     "head_speed_deg_s","head_accel_deg_s2","eye_speed_widths_s","outward_deg_s",
-    "dispersion_deg","stable_direction","departing","movement_onset","stable_binocular_toward","pitch_tie_active","simulated_down_x","simulated_down_y_up"];
+    "dispersion_deg","stable_direction","departing","movement_onset","stable_binocular_toward","pitch_tie_active","simulated_down_x","simulated_down_y_up",
+    "fusion_active","pixel_weight","corrected_yaw","corrected_pitch","target_x","target_y","target_below",
+    ...["left","right"].flatMap(s=>["x","y","quality"].map(k=>"pixel_"+s+"_"+k))];
   const rows = result.frames.map((f, index) => {
     const o = f.obs;
     const head = o?.head;
@@ -86,7 +90,9 @@ export function frameCsv(track, result, reference) {
       f.motion.head?.speed, f.motion.head?.acceleration, f.motion.eyes?.speed,
       f.motion.fixation?.outward, f.motion.fixation?.dispersion, f.motion.fixation?.stable,
       f.motion.fixation?.departing, Boolean(f.motion.onset), Boolean(f.focused),result.pitchTieActive,
-      ...(f.motion.simulatedVector ?? [null,null])];
+      ...(f.motion.simulatedVector ?? [null,null]),Boolean(result.fusion),f.pixelWeight,
+      f.fusedAngles?.[1],f.fusedAngles?.[2],...(o?.pixels?.target ?? [null,null]),f.targetAligned,
+      ...["left","right"].flatMap(s=>["x","y","quality"].map(k=>o?.pixels?.[s]?.[k]))];
   });
   return [headings, rows];
 }
@@ -97,9 +103,9 @@ export function runCsv(summary) {
     ...Object.entries(timingsSeconds ?? {}).map(([name, seconds]) => [name + "_seconds", seconds])]];
 }
 
-export function comparisonCsv(scores, reference, downward, recover = true, pitchTie = false) {
+export function comparisonCsv(scores, reference, downward, recover = true, pitchTie = false, fusion = false) {
   return [["gaze_reference", "downward_cue_active", "include_recovered", "tolerance_ms", "status", "expected_ms",
-    "detected_ms", "signed_error_ms", "tp", "fp", "fn", "precision", "recall", "f1", "mae_ms", "pitch_tie_active"],
+    "detected_ms", "signed_error_ms", "tp", "fp", "fn", "precision", "recall", "f1", "mae_ms", "pitch_tie_active", "fusion_active"],
     scores.flatMap(s => s.rows.map(row => [reference, downward, recover, s.toleranceMs, row.status,
-      row.expectedMs, row.detectedMs, row.errorMs, s.tp, s.fp, s.fn, s.precision, s.recall, s.f1, s.maeMs, pitchTie]))];
+      row.expectedMs, row.detectedMs, row.errorMs, s.tp, s.fp, s.fn, s.precision, s.recall, s.f1, s.maeMs, pitchTie, fusion]))];
 }

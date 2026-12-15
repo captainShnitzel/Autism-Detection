@@ -2,6 +2,7 @@ import {endReasons, rollingRate, summarize, timecode} from "./metrics.mjs";
 import {drawEyeOverlay, drawTimeline, timeAtPointer} from "./charts.mjs";
 import {frameText, frameCsv, runCsv, comparisonCsv} from "./diagnostics.mjs";
 import {parseTimes, tolerances, compareEvents} from "./validation.mjs";
+import {drawDensity} from "./fusion.mjs";
 import {detectGaze, gazeAt, references} from "./gaze.mjs";
 
 const field = id => document.getElementById(id);
@@ -51,7 +52,7 @@ function syncControls() {
   field("rerun").disabled = state.busy;
   field("compare").disabled = !state.result || state.busy;
   field("recover").disabled = !state.result || state.busy;
-  field("pitch-tie").disabled = field("downward").disabled = !state.result || state.busy || reference.value !== "camera";
+  field("fusion").disabled = field("pitch-tie").disabled = field("downward").disabled = !state.result || state.busy || reference.value !== "camera";
   for (const id of exports) field(id).disabled = !state.result || state.busy;
 }
 
@@ -93,6 +94,7 @@ function drawOverlay(time = video.currentTime) {
       "Head " + vector(m?.headVector),
       m?.simulatedVector ? "Simulated down (2D) " + vector(m.simulatedVector) :
         "Gaze " + vector(m?.gazeVector),
+      "Pixel weight " + fmt(frame?.pixelWeight, "") + (frame?.targetAligned ? " · color region below eyes" : ""),
       "Head speed " + fmt(m?.head?.speed, "°/s"),
       "Head acceleration " + fmt(m?.head?.acceleration, "°/s²"),
       "Iris speed " + fmt(m?.eyes?.speed, " eye widths/s"),
@@ -129,7 +131,7 @@ function drawOverlay(time = video.currentTime) {
       frame?.reason === "downward_sequence" ? "estimated down" :
       frame?.reason === "downward_proxy" ? "downward cue" :
       frame?.reason === "turn_agreement" ? "side turn" : frame?.inferred ? "inferred" : frame?.support === "borderline" ? "borderline" : "";
-    const angles = state.track?.gaze?.[tracking?.index];
+    const angles = frame?.fusedAngles ?? state.track?.gaze?.[tracking?.index];
     const gaze = frame?.motion.gazeVector && angles
       ? "Gaze yaw " + Math.round(angles[1]) + "° pitch " + Math.round(angles[2]) + "°" : "";
     const text = [gazeLabels[span.kind], basis, pose, gaze].filter(Boolean).join(" · ");
@@ -170,7 +172,7 @@ function seekButton(ms) {
 function renderResults() {
   const result = state.track && state.durationMs
         ? detectGaze(state.track.gaze, state.durationMs, reference.value, state.track.observations,
-          field("downward").checked, field("recover").checked, field("pitch-tie").checked) : null;
+          field("downward").checked, field("recover").checked, field("pitch-tie").checked, field("fusion").checked) : null;
   state.result = result;
   const eventRows = field("event-rows");
   const intervalRows = field("interval-rows");
@@ -191,7 +193,12 @@ function renderResults() {
       : !field("downward").checked ? "Experimental cue disabled for this review."
       : result.baseline ? "Experimental cue active. Clear the box to compare."
       : "Too few open-eye samples for a baseline. Cue inactive.";
+    drawDensity(field("density"), result.frames);
     field("tracking-stats").textContent = [
+      result.fusion ? "Pixel correction on " + result.fusion.adjusted + " frames · " + result.fusion.anchors +
+        " calibration samples · " + result.fusion.resolved + " temporal ties resolved · " +
+        result.fusion.downwardFrames + " downward cues reinforced" : "Pixel correction inactive",
+      (run.pixelPairs ?? 0) + " paired pixel measurements · " + (run.targetFrames ?? 0) + " color region frames",
       run.passes === 1 ? "Forward only" : "Reverse pass " + (run.reverseFrames ?? 0) + "/" + run.processed +
         " frames · " + (run.reverseRecovered ?? 0) + " directions recovered · " +
         (run.conflicts ?? 0) + " conflicts · " + (run.cropFits ?? 0) + " binocular crop fits",
@@ -326,7 +333,7 @@ async function updateAnalysis(start = false, force = false) {
       if (retry) {
         description.textContent = "Waiting for the previous clip to finish.";
       } else {
-        const pass = status.passes === 2 && status.percent >= 55 ? "Reverse" : "Forward";
+        const pass = status.percent >= 90 ? "Image evidence" : status.passes === 2 && status.percent >= 49 ? "Reverse" : "Forward";
         description.textContent = pass + " pass · " + timecode(status.positionMs) + (status.percent == null ? "" : " · " + status.percent + "%");
         if (status.percent === null) progress.removeAttribute("value");
         else progress.value = status.percent;
@@ -350,7 +357,7 @@ function showProject(project) {
   state.project = project;
   clearComparison(true);
   state.run = null;
-  field("pitch-tie").checked = field("downward").checked = true;
+  field("fusion").checked = field("pitch-tie").checked = field("downward").checked = true;
   field("recover").checked = true;
   state.durationMs = 0;
   state.track = null;
@@ -448,6 +455,10 @@ function clearComparison(resetInput = false) {
 function renderMatches() {
   if (!state.scores) return;
   const score = state.scores.find(s => s.toleranceMs === Number(field("tolerance").value));
+  const times = score.rows.map(r=>r.expectedMs).filter(Number.isFinite);
+  const starts = state.result.spans.filter(s=>s.kind==="toward" && s.startMs>0);
+  const check = compareEvents(starts,times,score.toleranceMs);
+  const byReference = new Map(check.rows.filter(r=>r.status==="Matched").map(r=>[r.expectedMs,r.detectedMs]));
   const rows = field("match-rows");
   rows.replaceChildren();
   for (const item of score.rows) {
@@ -458,9 +469,12 @@ function renderMatches() {
     }
     row.insertCell().textContent = item.errorMs ?? "—";
     row.insertCell().textContent = item.status;
+    const start = byReference.get(item.expectedMs);
+    row.insertCell().append(start == null ? "—" : seekButton(start));
   }
   field("compare-status").textContent = "One-to-one matching at ±" + score.toleranceMs / 1000 +
-    " s. " + (score.tp ? "Mean absolute timing error " + Math.round(score.maeMs) + " ms." : "No matches.");
+    " s. " + (score.tp ? "Mean absolute timing error " + Math.round(score.maeMs) + " ms." : "No matches.") +
+    " Timing check only — " + check.tp + " of " + times.length + " marks also fall near the start of a toward interval, including after gaps. These starts do not change the disengagement score.";
 }
 
 function compare() {
@@ -487,10 +501,10 @@ field("compare-form").onsubmit = event => { event.preventDefault(); compare(); }
 field("clear-comparison").onclick = () => clearComparison(true);
 field("tolerance").onchange = renderMatches;
 field("reference-times").oninput = () => clearComparison();
-field("pitch-tie").onchange = field("downward").onchange = field("recover").onchange = renderResults;
+field("fusion").onchange = field("pitch-tie").onchange = field("downward").onchange = field("recover").onchange = renderResults;
 field("diagnostics").ontoggle = () => drawOverlay();
 field("export-comparison").onclick = () => exportCsv("gaze-comparison.csv",
-  ...comparisonCsv(state.scores, reference.value, Boolean(state.result.baseline), field("recover").checked, state.result.pitchTieActive));
+  ...comparisonCsv(state.scores, reference.value, Boolean(state.result.baseline), field("recover").checked, state.result.pitchTieActive, Boolean(state.result.fusion)));
 field("export-gaps").onclick = () => exportCsv("gaze-transitions.csv",
   ["gap_start_ms", "gap_end_ms", "status", "counted", "reference"],
   [...state.result.recovered.map(g => [g.startMs, g.endMs, "supported", field("recover").checked, reference.value]),
@@ -579,11 +593,11 @@ field("analyze").onclick = () => {
 };
 
 field("export-events").onclick = () => exportCsv("gaze-disengagements.csv",
-  ["timecode", "start_ms", "away_through_ms", "scorable_away_s", "gaze_reference", "preceding_gap_ms", "inferred_ms", "downward_cue_active", "recovered", "last_toward_ms", "movement_ms", "gap_evidence", "pitch_tie_active"],
+  ["timecode", "start_ms", "away_through_ms", "scorable_away_s", "gaze_reference", "preceding_gap_ms", "inferred_ms", "downward_cue_active", "recovered", "last_toward_ms", "movement_ms", "gap_evidence", "pitch_tie_active","fusion_active"],
   state.result.events.map(event => [timecode(event.startMs), event.startMs, event.endMs,
     seconds(event.endMs - event.startMs - (event.inferredMs ?? 0)), reference.value, event.gapMs ?? 0,
     event.inferredMs ?? 0, Boolean(state.result.baseline), Boolean(event.recovered),
-    event.startMs - (event.gapMs ?? 0), event.motionMs, event.gapEvidence, state.result.pitchTieActive]));
+    event.startMs - (event.gapMs ?? 0), event.motionMs, event.gapEvidence, state.result.pitchTieActive, Boolean(state.result.fusion)]));
 field("export-intervals").onclick = () => exportCsv("gaze-intervals.csv",
   ["start", "end", "start_ms", "end_ms", "duration_s", "onset_observed", "end_reason", "gaze_reference", "episode", "recovered"],
   state.result.intervals.map(look => [timecode(look.startMs), timecode(look.endMs), look.startMs, look.endMs,
@@ -595,11 +609,11 @@ field("export-summary").onclick = () => {
     ["clip_duration_s", "scorable_s", "unscored_s", "gaze_s", "longest_observed_look_s",
       "observed_look_starts", "estimated_disengagements", "disengagements_per_minute_of_gaze", "gaze_reference",
       "look_intervals", "inferred_profile_s", "endpoint_only_gaps", "downward_cue_active",
-      "mediapipe", "backend", "episodes", "recovered_events", "recovery_enabled", "pitch_tie_active"],
+      "mediapipe", "backend", "episodes", "recovered_events", "recovery_enabled", "pitch_tie_active","fusion_active"],
     [[seconds(result.durationMs), seconds(result.observableMs), seconds(result.durationMs - result.observableMs),
       seconds(summary.gazeMs), seconds(summary.longestMs), summary.starts, result.events.length, summary.rate,
       reference.value, result.intervals.length, seconds(result.inferredMs), result.candidates.length,
-      Boolean(result.baseline), state.run.mediaPipeVersion, state.run.backend, result.episodes, result.events.filter(e => e.recovered).length, field("recover").checked, result.pitchTieActive]]);
+      Boolean(result.baseline), state.run.mediaPipeVersion, state.run.backend, result.episodes, result.events.filter(e => e.recovered).length, field("recover").checked, result.pitchTieActive, Boolean(result.fusion)]]);
 };
 field("export-rate").onclick = () => exportCsv("gaze-rolling-rate.csv",
   ["window_start_ms", "window_end_ms", "gaze_s", "estimated_disengagements", "disengagements_per_minute_of_gaze", "gaze_reference"],

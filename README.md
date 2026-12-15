@@ -1,4 +1,4 @@
-# Gaze Review v0.1.9
+# Gaze Review v0.1.10
 
 Gaze Review estimates when a person looks toward or away from a chosen reference. It reads the full recording in presentation order and overlays results on the original video. This is an experimental research aid. The output cannot establish eye contact with a specific person or provide a diagnosis.
 
@@ -12,13 +12,23 @@ Gaze Review estimates when a person looks toward or away from a chosen reference
 
 The 15-second window affects the rolling chart only. Click a marker or a timestamp to inspect the recording. Dot size, opacity and the overlay switch affect only the player.
 
+## Comparing pixel and landmark tracking
+
+With **Near camera**, toggle **Combine eye pixels and landmarks** to compare both methods on the same cached measurements. The image pass reads local video pixels after landmark reconciliation, including in forward-only mode. It adds processing time. No new model download is needed. Clear the checkbox for the previous classification rules.
+
+The app estimates a dark iris/pupil center inside each eye using contrast, eye corners and lids. At least 30 usable open-eye samples spanning one second establish typical differences between the pixel and mesh estimates. This calibration assumes one subject. It cannot establish where the lens is from unlabeled footage. Agreement, contrast, eye size and head angle control correction strength, capped at 5° per axis. A persistent saturated region below the eyes can strengthen a downward cue only when both eyes shift down, lids lower and the landmark cue already indicates a conflict. The region can be clothing or background.
+
+A two-state temporal model estimates switching frequency from strong adjacent readings. It can revise weak angular runs up to 250 ms bracketed by agreeing evidence. Missing eyes and blinks interrupt this step. The event counter still counts toward → uncertain → away once and records the gap separately. Reference timestamps are used only for comparison. The Toward start column checks the same timestamps against toward intervals beginning after time zero, including those following tracking gaps. It is independent of the disengagement score.
+
+Expand **Frame evidence and performance** to see calibration counts and a time-weighted angular heatmap. Its center is the camera axis. Colors scale to the busiest bin in each run. The frame CSV keeps original yaw and pitch alongside corrected angles, pixel coordinates in eye widths, normalized region coordinates and fusion weight. Simulated arrows are excluded from the map.
+
 ## Direction and movement
 
 The blue arrow projects estimated head direction from the nose or recovered head center. The pink arrow projects combined gaze from between the irises. Toggle either arrow or change vector scale independently of dot opacity. A ring represents a short screen projection. Missing or conflicting evidence can suppress an arrow. These are orthographic projections of estimated unit vectors in camera-relative coordinates (right, up, toward lens). They do not locate a target in the room.
 
 Open **Frame evidence and performance** for both vectors and motion estimates. The frame CSV also includes speeds, dispersion and movement flags. The detector measures 21 points per eye. Two corners set scale and rotation. Seven points per lid define quadratic curves evaluated at the iris. The reported center and two opposite rim midpoints give a median iris position. Poorly fitting contours receive lower weight or are rejected. The nose, forehead and chin support tracking and the face transform supplies head rotation. The overlay still draws a subset to keep the eyes visible.
 
-The first run after upgrading recomputes measurements using track format 8. CPU, WebGL and crop retries use the same landmark set. The frame CSV reports iris diameter, center disagreement and lid fit error as fractions of eye width. The player converts errors to pixels. These measure geometric consistency and cannot establish true gaze accuracy. All coordinates come from the same model, so even perfect agreement can coexist with an incorrect gaze estimate. Pose recovery uses the nose, ears, shoulders and hips when available.
+The first run after upgrading recomputes measurements using track format 9. CPU, WebGL and crop retries use the same landmark set. The frame CSV reports iris diameter, center disagreement and lid fit error as fractions of eye width. The player converts errors to pixels. These measure geometric consistency and cannot establish true gaze accuracy. The original mesh coordinates come from the same model, so even perfect agreement can coexist with an incorrect gaze estimate. Pose recovery uses the nose, ears, shoulders and hips when available.
 
 The three trackers in `web/motion.mjs` use video timestamps. Head speed uses yaw and pitch, and iris speed uses offsets relative to eye width. Speeds use a 60–120 ms baseline and reset on missing inputs, source changes or steps over 100 ms. A stable direction spans at least 200 ms with at most 6° dispersion. A stable toward interval establishes a temporary fixation reference.
 

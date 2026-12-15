@@ -31,7 +31,7 @@ POSE_SHA256 = (
     "59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a"
 )
 
-GAZE_TRACK_VERSION = 8
+GAZE_TRACK_VERSION = 9
 
 # Corners, eyelids and iris points, plus the nose tip for visual orientation.
 LANDMARKS = (33, 133, 159, 145, 263, 362, 386, 374, 468, 469, 470, 471, 472,
@@ -134,7 +134,7 @@ def requested_passes():
 def analyze_face(video_path, model_path, update_progress, use_gpu=False):
     started = perf_counter()
     passes = requested_passes()
-    forward_percent = 54 if passes == 2 else 99
+    forward_percent = 48 if passes == 2 else 89
     import av
     import cv2
     import mediapipe as mp
@@ -260,12 +260,17 @@ def analyze_face(video_path, model_path, update_progress, use_gpu=False):
     if passes == 2:
         from second_pass import refine
         tick = perf_counter()
-        update_progress(samples[-1][0], 55)
+        update_progress(samples[-1][0], 49)
         with analysis_models(model_path, use_gpu) as (backward, _, crop_retry, reverse_renderer):
             counts = refine(video_path, samples, gaze, observations, LANDMARKS,
-                            backward, crop_retry, use_gpu, update_progress)
+                            backward, crop_retry, use_gpu,
+                            lambda t, pct: update_progress(t, 49 + round((pct-55)*40/44)))
         timings["reverse"] = perf_counter() - tick
         tasks.extend([backward, crop_retry])
+    from pixel_tracking import augment
+    tick = perf_counter()
+    counts.update(augment(video_path, samples, observations, LANDMARKS, update_progress))
+    timings["imageEvidence"] = perf_counter() - tick
     summary = {**counts, "passes": passes, "reverseRenderer": reverse_renderer, "processed": len(samples), "detected": detected, "gazeTrackVersion": GAZE_TRACK_VERSION,
                "backend": "WebGL GPU" if use_gpu else "CPU", "renderer": renderer,
                "mediaPipeVersion": mp.__version__, "modelSha256": model_hash}

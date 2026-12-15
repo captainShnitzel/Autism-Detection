@@ -1,3 +1,4 @@
+import {calibrate, resolve} from "./fusion.mjs";
 import {trackMotion, markDepartures, motionSettings} from "./motion.mjs";
 import {markBlinks, trackEngagement} from "./engagement.mjs";
 export const references = {
@@ -410,8 +411,11 @@ function confirmProfiles(frames, reference) {
   }
 }
 
-export function detectGaze(samples, durationMs, referenceId = "camera", observations = [], useDownward = true, allowRecovery = true, usePitchTie = true) {
+export function detectGaze(samples, durationMs, referenceId = "camera", observations = [], useDownward = true, allowRecovery = true, usePitchTie = true, useFusion = true) {
+  const data = useFusion && referenceId === "camera" ? calibrate(samples, observations) : null;
+  if (data) samples = data.samples;
   const {frames, baseline, calibration} = evidence(samples, observations, durationMs, references[referenceId], useDownward, usePitchTie);
+  const fusion = data ? resolve(frames, data, useDownward, (settings.binocularCamera + settings.away)/2) : null;
   const spans = [];
   let kind = "uncertain";
   let spanStart = 0;
@@ -481,7 +485,7 @@ export function detectGaze(samples, durationMs, referenceId = "camera", observat
   const result = trackEngagement(spans, bySpan, settings.maxTransitionGapMs, allowRecovery);
   markDepartures(result.events, frames);
   const observableMs = spans.reduce((ms, s) => ms + (s.kind === "uncertain" ? 0 : s.endMs - s.startMs), 0);
-  return {durationMs, pitchTieActive: Boolean(calibration && usePitchTie), spans, focus, ...result, frames, inferredMs, baseline,
+  return {durationMs, fusion, pitchTieActive: Boolean(calibration && usePitchTie), spans, focus, ...result, frames, inferredMs, baseline,
     observableMs: observableMs - inferredMs};
 }
 
