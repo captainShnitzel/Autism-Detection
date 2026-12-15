@@ -160,3 +160,5 @@ h1 small { font-size: .72rem; color: var(--muted); letter-spacing: 0; }
 .estimates .button-row { margin-top: .6rem; }
 .estimates .muted:empty { display: none; }
 #camera-error { color: #8b410d; font-size: .8rem; }
+
+.gpu-worker-panel iframe { width: 100%; height: 76px; border: 1px solid var(--line); border-radius: .4rem; background: white; }

@@ -2,6 +2,8 @@
 import hashlib
 import json
 import os
+import re
+import webbrowser
 import secrets
 import shutil
 import struct
@@ -38,11 +40,12 @@ def browser_paths():
         if variable not in os.environ:
             continue
         for name in ("Microsoft/Edge/Application/msedge.exe", "Google/Chrome/Application/chrome.exe",
-                     "Chromium/Application/chrome.exe", "Chromium/Application/chromium.exe"):
+                     "Chromium/Application/chrome.exe", "Chromium/Application/chromium.exe",
+                     "BraveSoftware/Brave-Browser/Application/brave.exe"):
             path = Path(os.environ[variable]) / name
             if path.is_file():
                 found.append(str(path))
-    found.extend(shutil.which(name) for name in ("chromium", "google-chrome", "msedge", "chrome"))
+    found.extend(shutil.which(name) for name in ("chromium", "google-chrome", "msedge", "chrome", "brave"))
     return list(dict.fromkeys(p for p in found if p))
 
 
@@ -52,7 +55,7 @@ def assets(model_path):
         raise ValueError("Invalid GPU runtime. Run Setup-Face-Analysis.cmd again.")
     files = {
         "": b'<!doctype html><meta charset="utf-8"><title>Gaze Review GPU worker</title>'
-            b'<p>Local Gaze Review GPU worker. Keep this window open during analysis.</p>'
+            b'<p id="status">Initializing local GPU worker. Keep this page open during analysis.</p>'
             b'<script type="module" src="worker.mjs"></script>',
         "worker.mjs": Path(__file__).with_name("gpu_worker.mjs").read_bytes(),
         "face.task": model_path.read_bytes(),
@@ -124,13 +127,29 @@ class WebTask:
 
 @contextmanager
 def web_models(model_path):
+    mode = os.environ.get("GAZE_GPU_MODE", "auto").lower()
+    if mode not in ("auto", "headless", "window", "embedded", "tab"):
+        raise RuntimeError("GAZE_GPU_MODE must be auto, headless, window, embedded or tab.")
+    files = assets(model_path)
+    if mode in ("embedded", "tab"):
+        review_origin = os.environ.get("GAZE_REVIEW_ORIGIN") if mode == "embedded" else None
+        if mode == "embedded" and not re.fullmatch(r"http://127\.0\.0\.1:[0-9]{1,5}", review_origin or ""):
+            raise RuntimeError("Embedded GPU mode requires the local review server. Use tab mode from the terminal.")
+        def notify(url):
+            if mode == "embedded":
+                print(json.dumps({"gpuWorker": url}), flush=True)
+            elif url:
+                print("Open this local GPU worker in your browser if it does not open automatically:", url, flush=True)
+                try:
+                    webbrowser.open(url, new=2)
+                except (OSError, webbrowser.Error):
+                    print("Automatic browser opening failed. Open the local URL manually.", flush=True)
+        with browser_session(files, None, notify=notify, review_origin=review_origin) as models:
+            yield models
+        return
     browsers = browser_paths()
     if not browsers:
         raise RuntimeError("Edge or Chrome unavailable")
-    files = assets(model_path)
-    mode = os.environ.get("GAZE_GPU_MODE", "auto").lower()
-    if mode not in ("auto", "headless", "window"):
-        raise RuntimeError("GAZE_GPU_MODE must be auto, headless or window.")
     failures = []
     candidates = [(b, mode == "window") for b in browsers]
     with ExitStack() as stack:
@@ -180,10 +199,11 @@ def startup_details(process, seen, logs, profile, prefix):
         f"; browser log: {last[-220:]}" if last else "")
 
 @contextmanager
-def browser_session(files, browser, window=False):
+def browser_session(files, browser, window=False, notify=None, review_origin=None):
     from websockets.sync.server import serve
     from websockets.exceptions import WebSocketException
 
+    ancestors = review_origin or "'none'"
     prefix = "/" + secrets.token_urlsafe(32) + "/"
     connected = Queue()
     done = threading.Event()
@@ -214,7 +234,8 @@ def browser_session(files, browser, window=False):
         response.headers["Cache-Control"] = "no-store"
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; "
-            f"connect-src 'self' ws://{host}; worker-src 'self' blob:"
+            f"connect-src 'self' ws://{host}; worker-src 'self' blob:; "
+            f"frame-ancestors {ancestors}"
         )
         return response
 
@@ -228,8 +249,25 @@ def browser_session(files, browser, window=False):
         profile = Path(profile)
         browser_log = profile / "browser.log"
         stderr_log = profile / "stderr.log"
-        command = browser_command(browser, profile, origin + prefix, window, browser_log)
+        url = origin + prefix
         try:
+            if notify is not None:
+                try:
+                    notify(url)
+                    try:
+                        connection = connected.get(timeout=60)
+                        renderer = receive(connection, 60)["renderer"]
+                    except Empty as exc:
+                        stage = "page requested" if "" in seen else "no page request"
+                        raise BrowserStartupError(f"Local browser worker did not connect in 60 s ({stage}).") from exc
+                    except WebSocketException as exc:
+                        raise RuntimeError(f"Worker disconnected during initialization ({exc})") from exc
+                    yield (WebTask(connection, 0), WebTask(connection, 1), WebTask(connection, 2), renderer)
+                finally:
+                    done.set()
+                    notify(None)
+                return
+            command = browser_command(browser, profile, url, window, browser_log)
             with stderr_log.open("wb") as diagnostics, subprocess.Popen(
                 command, stdout=subprocess.DEVNULL, stderr=diagnostics
             ) as process:
@@ -262,5 +300,7 @@ def browser_session(files, browser, window=False):
 if __name__ == "__main__":
     # A model initialization probe without a recording or MediaPipe Python.
     model = Path(__file__).resolve().parent / "models" / "face_landmarker.task"
+    if os.environ.get("GAZE_GPU_MODE", "auto").lower() in ("auto", "embedded"):
+        os.environ["GAZE_GPU_MODE"] = "tab"
     with web_models(model) as tasks:
         print("GPU initialized:", tasks[-1])

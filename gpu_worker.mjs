@@ -2,7 +2,21 @@
 const socket = new WebSocket(location.href.replace("http:", "ws:") + "frames");
 socket.binaryType = "arraybuffer";
 const send = result => socket.send(JSON.stringify(result));
-const fail = error => send({error: String(error)});
+const status = text => { document.getElementById("status").textContent = text; };
+const fail = error => { if (socket.readyState === WebSocket.OPEN) { status(String(error)); send({error: String(error)}); } };
+const tasks = [];
+const retain = task => {
+  if (socket.readyState !== WebSocket.OPEN) {
+    task.close();
+    throw Error("Worker session ended during initialization");
+  }
+  tasks.push(task);
+  return task;
+};
+socket.onclose = () => {
+  for (const task of tasks.splice(0)) task.close();
+  status("Local GPU worker session ended. You can close this page if it is a separate tab.");
+};
 
 socket.onopen = async () => {
   try {
@@ -21,12 +35,12 @@ socket.onopen = async () => {
       runningMode, outputFacialTransformationMatrixes: true,
       minFaceDetectionConfidence: runningMode === "IMAGE" ? 0.25 : 0.5,
     });
-    const primary = await face("VIDEO");
-    const pose = await PoseLandmarker.createFromOptions(files, {
+    const primary = retain(await face("VIDEO"));
+    const pose = retain(await PoseLandmarker.createFromOptions(files, {
       baseOptions: {modelAssetPath: "pose.task", delegate: "GPU"},
       runningMode: "VIDEO",
-    });
-    const retry = await face("IMAGE");
+    }));
+    const retry = retain(await face("IMAGE"));
     let primaryFrame = null;
     let primaryTime = -1;
     socket.onmessage = ({data}) => {
@@ -62,6 +76,7 @@ socket.onopen = async () => {
         fail(error);
       }
     };
+    status("Hardware GPU active: " + renderer);
     send({renderer});
   } catch (error) {
     fail(error);

@@ -41,9 +41,10 @@ root.destroy()
 
 
 class Analysis:
-    def __init__(self, projects, model):
+    def __init__(self, projects, model, origin=None):
         self.projects = projects
         self.model = model
+        self.origin = origin
         self.lock = threading.Lock()
         self.active = None
         self.states = {}
@@ -83,11 +84,16 @@ class Analysis:
     def run(self, project_id, path, identity):
         def progress(position, percent):
             with self.lock:
-                self.states[project_id] = {"phase": "running", "passes": requested_passes(), "positionMs": position, "percent": percent}
+                self.states[project_id].update(positionMs=position, percent=percent)
+
+        def gpu_worker(url):
+            with self.lock:
+                self.states[project_id]["gpuWorker"] = url
 
         try:
             started = time.monotonic()
-            summary, track = run_face_worker(path, self.model, progress)
+            summary, track = run_face_worker(path, self.model, progress,
+                                             gpu_worker=gpu_worker, review_origin=self.origin)
             summary["elapsedSeconds"] = round(time.monotonic() - started, 2)
             if file_identity(path) != identity:
                 raise ValueError("The video changed during analysis. Open the source video again.")
@@ -113,8 +119,8 @@ class ReviewServer(ThreadingHTTPServer):
     def __init__(self, projects, model, port):
         super().__init__(("127.0.0.1", port), Handler)
         self.projects = projects
-        self.analysis = Analysis(projects, model)
         self.origin = f"http://127.0.0.1:{self.server_port}"
+        self.analysis = Analysis(projects, model, self.origin)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -136,7 +142,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
-        self.send_header("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; object-src 'none'")
+        self.send_header("Content-Security-Policy", "default-src 'self'; frame-src http://127.0.0.1:*; frame-ancestors 'none'; object-src 'none'")
         for name, value in (extra or {}).items():
             self.send_header(name, value)
         self.end_headers()

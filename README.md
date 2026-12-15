@@ -1,4 +1,4 @@
-# Gaze Review v0.1.20
+# Gaze Review v0.1.21
 
 Gaze Review estimates when a person looks toward or away from a chosen reference. It reads the full recording in presentation order and overlays results on the original video. This is an experimental research aid. The output cannot establish eye contact with a specific person or provide a diagnosis.
 
@@ -221,13 +221,16 @@ The tool checks the presentation timestamps and reproduces the original pixel me
 
 ## GPU and timing
 
-If a headless browser exits or never connects to the worker on Windows, the launcher now tries a separate application window using a temporary browser profile. Leave it open during analysis. All worker assets and video frames stay on loopback. The final browser error line and the last startup stage are reported if connection fails. Hardware WebGL is still required.
+The app now initializes GPU inference inside the browser displaying Gaze Review. This uses an embedded loopback worker with its own WebGL context, so no separately launched Edge or Chromium process is necessary. Keep the review page open during both passes. After updating, choose **Reanalyze clip** to replace a cached CPU result.
 
-To test startup independently, run `.\.venv\Scripts\python.exe .\gpu_backend.py`. It initializes the models without opening a recording. Set `$env:GAZE_GPU_MODE = "window"` to test the visible worker directly, or `"headless"` to test headless alone. Auto mode tries headless first. The interface browser and inference worker are independent. Set `$env:GAZE_GPU_BROWSER` to the full path of an installed Chromium-based browser to select it explicitly, including a portable Chromium executable. Windows also checks Chromium’s standard installation folders. Remove these environment variables to restore automatic selection. After a successful startup test, use **Reanalyze clip** to replace any cached CPU analysis.
+For a standalone startup probe, run `.\.venv\Scripts\python.exe .\gpu_backend.py`. Auto mode for this command opens a separate tab in the default browser, prints the local URL if it needs to be opened manually, and waits for the worker. It processes no video. To test isolated browser launch as before, explicitly set GAZE_GPU_MODE to headless or window.
+
+
+For explicit isolated-browser runs, set `$env:GAZE_GPU_MODE = "headless"` or `"window"`. The standalone benchmark retains isolated browser auto-selection by default; on Windows it tries a separate application window after a headless connection failure. `GAZE_GPU_BROWSER` selects an installed executable for isolated mode; Chromium and Brave installation folders are also checked. To return to embedded GPU inference in the app, remove both overrides. All worker assets and frame transfers use loopback. If initialization fails, the interface reports the reason.
 
 The reverse pass adds processing time. For a faster forward-only run set `$env:GAZE_PASSES = "1"` in VS Code PowerShell before starting the server. Restore both passes with `Remove-Item Env:GAZE_PASSES -ErrorAction SilentlyContinue` and restart. Changing the number of passes invalidates the cached measurements. Check **Frame evidence and performance** for the reverse frame count, crop fits and disagreements.
 
-Python MediaPipe and the local MediaPipe Tasks Vision bundle are pinned to 1.4.0. In auto mode, a private loopback worker attempts hardware WebGL2 through Edge or Chrome. The worker rejects known software renderers. If a browser fails to initialize the worker, other installed supported browsers are tried. The driver selects the adapter. Check **Frame evidence and performance** to see what it reported. Video decoding, image conversion and scoring still use CPU resources. Browser task time is part of the measured face, pose and recovery stages.
+Python MediaPipe and the local MediaPipe Tasks Vision bundle are pinned to 1.4.0. In auto mode, the app attempts hardware WebGL2 through the browser displaying the review page. The worker rejects known software renderers. The driver selects the adapter. Check **Frame evidence and performance** to see what it reported. Video decoding, image conversion and scoring still use CPU resources. Browser task time is part of the measured face, pose and recovery stages.
 
 When the GPU fails, analysis restarts on CPU from the first frame. The interface reports fallback and its reason. To request CPU explicitly, run `$env:GAZE_DEVICE = "cpu"` in the same PowerShell terminal before launching. Use `Remove-Item Env:GAZE_DEVICE -ErrorAction SilentlyContinue` and relaunch for auto mode.
 

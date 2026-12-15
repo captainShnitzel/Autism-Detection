@@ -324,21 +324,24 @@ def analyze_face(video_path, model_path, update_progress, use_gpu=False):
     return summary, compressed
 
 
-def run_face_worker(video_path, model_path, update_progress):
+def run_face_worker(video_path, model_path, update_progress, *, gpu_worker=None, review_origin=None):
     if os.environ.get("GAZE_DEVICE", "auto").lower() == "cpu":
         return run_attempt(video_path, model_path, update_progress, "--track")
     try:
-        return run_attempt(video_path, model_path, update_progress, "--gpu")
+        return run_attempt(video_path, model_path, update_progress, "--gpu",
+                           gpu_worker=gpu_worker, review_origin=review_origin)
     except RuntimeError as error:
         # A context loss invalidates temporal tracking. Restart from frame zero.
         print(f"GPU analysis unavailable, restarting on CPU: {error}", file=sys.stderr)
+        if gpu_worker is not None:
+            gpu_worker(None)
         update_progress(0, 0)
         summary, data = run_attempt(video_path, model_path, update_progress, "--track")
         summary["gpuFallback"] = str(error)[:1200]
         return summary, data
 
 
-def run_attempt(video_path, model_path, update_progress, mode):
+def run_attempt(video_path, model_path, update_progress, mode, *, gpu_worker=None, review_origin=None):
     # Native decoder or inference failures should leave the review server running.
     with TemporaryDirectory(prefix="gaze-review-") as directory:
         result = Path(directory) / "eye-track.json.gz"
@@ -346,6 +349,11 @@ def run_attempt(video_path, model_path, update_progress, mode):
         summary = None
         command = [sys.executable, str(Path(__file__).resolve()), mode, str(video_path),
                    str(model_path), str(result)]
+        env = {**os.environ, "PYTHONUTF8": "1"}
+        if mode == "--gpu" and gpu_worker is not None and review_origin:
+            env["GAZE_REVIEW_ORIGIN"] = review_origin
+            if env.get("GAZE_GPU_MODE", "auto").lower() == "auto":
+                env["GAZE_GPU_MODE"] = "embedded"
         with log.open("w", encoding="utf-8") as diagnostics:
 
             with subprocess.Popen(
@@ -353,7 +361,7 @@ def run_attempt(video_path, model_path, update_progress, mode):
                 stdout=subprocess.PIPE,
                 stderr=diagnostics,
                 encoding="utf-8",
-                env={**os.environ, "PYTHONUTF8": "1"}
+                env=env
             ) as worker:
 
                 output = worker.stdout
@@ -369,6 +377,9 @@ def run_attempt(video_path, model_path, update_progress, mode):
 
                         if "summary" in update:
                             summary = update["summary"]
+                        elif "gpuWorker" in update:
+                            if gpu_worker is not None:
+                                gpu_worker(update["gpuWorker"])
                         else:
                             update_progress(
                                 update["positionMs"],

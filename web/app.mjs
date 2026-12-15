@@ -47,7 +47,7 @@ function notice(message = "") {
 
 function syncControls() {
   for (const id of ["play", "back", "forward", "seek", "mute"]) field(id).disabled = !state.durationMs;
-  for (const id of ["open", "source-path", "recent"]) field(id).disabled = state.busy;
+  for (const id of ["open", "source-path", "recent"]) field(id).disabled = state.busy || state.phase==="running";
   reference.disabled = rolling.disabled = !state.durationMs || state.busy;
   field("show-overlay").disabled = !state.result;
   field("analyze").hidden = !state.faceEnabled || state.phase !== "error";
@@ -407,10 +407,29 @@ async function loadRecent() {
 function analysisFailed(project, error) {
   if (state.project !== project) return;
   state.phase = "error";
+  syncGpuWorker(null);
   field("face-progress").hidden = true;
   field("face-status").textContent = "Gaze analysis could not finish.";
   notice(error.message);
   syncControls();
+}
+
+function syncGpuWorker(url) {
+  const panel=field("gpu-worker-panel");
+  const address=typeof url==="string" && /^http:\/\/127\.0\.0\.1:[0-9]{1,5}\/[a-zA-Z0-9_-]+\/$/.test(url) ? url : null;
+  if (!address) {
+    panel.replaceChildren();
+    panel.hidden=true;
+    return;
+  }
+  if (panel.firstElementChild?.getAttribute("src")!==address) {
+    const frame=document.createElement("iframe");
+    frame.title="Local GPU analysis worker";
+    frame.src=address;
+    frame.referrerPolicy="no-referrer";
+    panel.replaceChildren(frame);
+  }
+  panel.hidden=false;
 }
 
 async function updateAnalysis(start = false, force = false) {
@@ -420,6 +439,7 @@ async function updateAnalysis(start = false, force = false) {
     const status = await request(`/api/analysis?id=${project.id}`, start && state.faceEnabled ? {force} : undefined);
     if (state.project !== project) return;
     state.phase = status.phase;
+    syncGpuWorker(status.phase==="running" ? status.gpuWorker : null);
     const description = field("face-status");
     const progress = field("face-progress");
     progress.hidden = status.phase !== "running";
@@ -469,6 +489,7 @@ function applyPreset(review, lids=false) {
 
 function showProject(project) {
   clearTimeout(state.timer);
+  syncGpuWorker(null);
   video.pause();
   state.project = project;
   applyPreset(false);
