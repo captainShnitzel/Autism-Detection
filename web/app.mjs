@@ -1,7 +1,7 @@
 import {endReasons, rollingRate, summarize, timecode} from "./metrics.mjs";
 import {drawEyeOverlay, drawTimeline, timeAtPointer} from "./charts.mjs";
 import {parseFrameLabels, scoreFrames, prediction} from "./framescore.mjs";
-import {frameText, frameCsv, runCsv, comparisonCsv, methodColumns, methodValues} from "./diagnostics.mjs";
+import {frameText, frameCsv, runCsv, comparisonCsv, methodColumns, methodValues, trackingState} from "./diagnostics.mjs";
 import {parseIntervals, compareIntervals} from "./intervals.mjs";
 import {parseCameraIntervals, lastTowardBoundaries, exclusionMask, parseTimes, tolerances, compareEvents} from "./validation.mjs";
 import {drawModel} from "./charts.mjs";
@@ -67,7 +67,7 @@ function syncControls() {
   field("try-turns").disabled = field("try-lids").disabled = field("try-review").disabled = !state.result || state.busy || !state.track?.scene?.eyes || reference.value!=="camera";
   field("preset-note").textContent = reference.value!=="camera" ? "Select Near camera to try the review presets." :
     state.result && !state.track?.scene?.eyes ? "Review presets require a fitted eye model." :
-    "v0.1.22 adds side-turn recovery to v0.1.19. Presets keep your calibration windows.";
+    "Side-turn recovery starts on. The review preset also checks eyelids and requires support for longer gaps. Presets keep your calibration windows.";
   field("socket-down").disabled=cameraOff || !field("downward").checked;
   field("review-lids").disabled=field("socket-down").disabled || !field("socket-down").checked;
   field("partial-down").disabled=field("socket-down").disabled || !field("socket-down").checked || !field("fusion").checked;
@@ -106,12 +106,16 @@ function drawOverlay(time = video.currentTime) {
 
   const frame = state.result?.frames[tracking?.index];
   if (field("diagnostics").open) {
-    const [evidence, quality] = frameText(frame);
+    const [evidence, quality, signals, recovery] = frameText(frame);
     field("frame-evidence").textContent = evidence;
+    field("frame-tracking").textContent = signals;
+    field("frame-recovery").textContent = recovery;
+    field("frame-recovery").hidden = !recovery;
     field("frame-quality").textContent = quality;
     const model = frame?.obs?.meshActive ? frame.obs.mesh : null;
+    const temporal = frame?.obs?.temporal;
     if (field("scene-panel").open) drawModel(field("scene"),state.track?.scene?.template,
-      model, Number(field("orbit").value), frame?.obs?.fitActive ? state.track.scene.eyes : null);
+      model ?? temporal, Number(field("orbit").value), frame?.obs?.fitActive ? state.track.scene.eyes : null);
     const m = frame?.motion;
     const fmt = (v, unit) => Number.isFinite(v) ? v.toFixed(2) + unit : "—";
     const vector = v => v ? "[" + v.map(x => x.toFixed(2)).join(", ") + "]" : "—";
@@ -130,13 +134,15 @@ function drawOverlay(time = video.currentTime) {
     ].join(" · ");
     field("motion-info").textContent = [
       frame?.obs?.directionSource ? "Source " + frame.obs.directionSource.replaceAll("_"," ") +
-        " · Model difference " + fmt(frame.obs.modelDelta,"°") : "Control blend",
+        " · Model difference " + fmt(frame.obs.modelDelta,"°") :
+        state.result?.estimator === "legacy" ? "Control blend" : "No model comparison",
       frame?.obs?.meshActive && state.result.estimator==="geometry" ? "Eye rays for inspection only" :
       model?.gaze ? "3D contribution " + fmt(100*frame.obs.meshWeight,"%") : "Original eye estimate or unavailable",
-      model ? "3D fit error " + fmt(model.error," spans") : "Original pose",
+      model ? "3D fit error " + fmt(model.error," spans") : temporal ? "Inferred 3D orientation" :
+        frame?.obs?.head ? "Original pose" : "No head orientation",
       model?.gaze ? "Right " + vector(model.right) + " · Left " + vector(model.left) : "No 3D eye pair",
       model?.vergence ? "Closest approach " + fmt(model.vergence.distance," spans") + " · miss " + fmt(model.vergence.miss," spans") : "Range unavailable",
-      "Head " + vector(m?.headVector),
+      temporal ? "Dashed blue arrow for inferred head direction" : "Head " + vector(m?.headVector),
       m?.simulatedVector ? "Simulated down (2D) " + vector(m.simulatedVector) :
         "Gaze " + vector(m?.gazeVector),
       "Pixel weight " + fmt(frame?.pixelWeight, "") + (frame?.targetAligned ? " · color region below eyes" : ""),
@@ -157,10 +163,12 @@ function drawOverlay(time = video.currentTime) {
     label.dataset.kind = span.kind;
 
     const rejected=frame?.obs?.directionSource==="tracking_conflict" && !frame.obs.head;
-    const head = rejected ? null : frame?.obs?.head ?? tracking?.head;
+    const head = rejected ? null : frame?.obs?.head ?? frame?.obs?.temporalHead ?? tracking?.head;
 
-    const source = frame?.obs?.meshActive ? (frame.obs.meshWeight!=null ? "3D eyes" : "3D head") : head?.source === "pose_profile" ? "pose estimate"
-      : head?.source === "profile_retry" ? "profile" : "face";
+    const source = head?.source === "temporal_3d" ? "inferred 3D pose" :
+      frame?.obs?.tracking?.head === "redetected" ? "face redetected" :
+      frame?.obs?.meshActive ? (frame.obs.meshWeight!=null ? "3D eyes" : "3D head") : head?.source === "pose_profile" ? "pose estimate"
+      : head?.source === "profile_retry" ? "crop estimate" : "face";
 
     let pose;
 
@@ -180,11 +188,12 @@ function drawOverlay(time = video.currentTime) {
       frame?.reason === "pitch_tie" ? "estimated from both eyes" : frame?.focused ? "stable binocular direction" :
       frame?.reason === "downward_sequence" ? "estimated down" :
       frame?.reason === "downward_proxy" ? "downward cue" :
-      frame?.reason === "turn_agreement" ? "side turn" : frame?.inferred ? "inferred" : frame?.support === "borderline" ? "borderline" : "";
+      frame?.reason === "turn_agreement" ? "side turn" : frame?.support === "borderline" ? "borderline" : "";
     const angles = frame?.fusedAngles ?? frame?.obs?.meshAngles ?? state.track?.gaze?.[tracking?.index];
     const gaze = frame?.motion.gazeVector && angles
       ? "Gaze yaw " + Math.round(angles[1]) + "° pitch " + Math.round(angles[2]) + "°" : "";
-    const text = [gazeLabels[span.kind], basis, pose, gaze].filter(Boolean).join(" · ");
+    const stateLabel = frame?.inferred && span.kind === "away" ? "Estimated look away" : gazeLabels[span.kind];
+    const text = [stateLabel, basis, pose, gaze].filter(Boolean).join(" · ");
 
     if (label.textContent !== text) {
       label.textContent = text;
@@ -289,7 +298,9 @@ function renderResults() {
         "Iris radius (R/L) " + scene.eyes.right.irisRadius + " / " + scene.eyes.left.irisRadius + " eye widths",
       ].join(" · ");
     }
-    const headed = result.frames.filter(f => f.obs?.head).length;
+    const states = result.frames.map(f => trackingState(f.obs).head);
+    const headed = states.filter(s => ["measured","redetected","reverse","crop","body"].includes(s)).length;
+    const inferredHeads = states.filter(s => s === "inferred").length;
     const twoEyes = result.frames.filter(f => f.obs?.eyes?.eyes_used === 2).length;
     field("cue-note").textContent = reference.value !== "camera" ? "Available for Near camera only."
       : !field("downward").checked ? "Experimental cue disabled for this review."
@@ -311,6 +322,8 @@ function renderResults() {
       "Stable binocular time toward reference " + seconds(result.focus.reduce((n,s)=>n+s.endMs-s.startMs,0)) + " s",
       "Eye geometry uses 21 points per eye",
       "Head measurements " + percentage(headed, run.processed),
+      states.filter(s => s === "redetected").length + " heads recovered by full-frame retry",
+      inferredHeads + " interpolated head poses for display only",
       "Two usable eyes " + percentage(twoEyes, run.processed),
       "Inferred profile gaps " + seconds(result.inferredMs) + " s (excluded from coverage)",
     ].join(" · ");
@@ -497,7 +510,7 @@ function showProject(project) {
   syncGpuWorker(null);
   video.pause();
   state.project = project;
-  applyPreset(false);
+  applyPreset(false, false, true);
   field("camera-intervals").value="";
   field("camera-error").textContent="";
   field("camera-settings").open=false;

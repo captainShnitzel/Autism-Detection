@@ -31,7 +31,7 @@ POSE_SHA256 = (
     "59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a"
 )
 
-GAZE_TRACK_VERSION = 12
+GAZE_TRACK_VERSION = 13
 
 # Corners, eyelids and iris points, plus the nose tip for visual orientation.
 LANDMARKS = (33, 133, 159, 145, 263, 362, 386, 374, 468, 469, 470, 471, 472,
@@ -137,6 +137,7 @@ def analyze_face(video_path, model_path, update_progress, use_gpu=False):
     forward_percent = 48 if passes == 2 else 89
     import av
     from mesh3d import capture, reconstruct
+    from tracking import describe_tracking, full_frame_model, redetect
     import cv2
     import mediapipe as mp
     import numpy as np
@@ -154,6 +155,8 @@ def analyze_face(video_path, model_path, update_progress, use_gpu=False):
     subject = None
     last_subject_ms = None
     timings = dict.fromkeys(("decode", "pixels", "face", "features", "pose", "recovery", "records"), 0.0)
+    redetections = 0
+    full_frame_checks = 0
     pose_frames = 0
     crop_frames = 0
     pose_profiles = 0
@@ -167,7 +170,10 @@ def analyze_face(video_path, model_path, update_progress, use_gpu=False):
         decoder.thread_count = 4
         decoder.thread_type = "AUTO"
         duration_ms = (source.duration or 0) * 1000 / av.time_base
-        with analysis_models(model_path, use_gpu) as (landmarker, pose, retry, renderer):
+        with (
+            analysis_models(model_path, use_gpu) as (landmarker, pose, retry, renderer),
+            full_frame_model(model_path, landmarker, use_gpu) as detector,
+        ):
             tick = perf_counter()
             timings["initialization"] = tick - started
             for frame in source.decode(video=0):
@@ -195,6 +201,24 @@ def analyze_face(video_path, model_path, update_progress, use_gpu=False):
                     subject = None
                     last_subject_ms = None
                 height, width = rgb.shape[:2]
+                tracking = {"full_frame": "not_needed"}
+                if not result.face_landmarks:
+                    # Pose is itself a video tracker. Feed every primary miss so
+                    # a successful face retry cannot shift later body crops.
+                    pose_frames += 1
+                    pose_result = pose.detect_for_video(image, timestamp_ms)
+                    now = perf_counter()
+                    timings["pose"] += now - tick
+                    tick = now
+                    fresh, status = redetect(detector, image, timestamp_ms, subject, width, height, use_gpu)
+                    tracking["full_frame"] = status
+                    full_frame_checks += int(status != "no_anchor")
+                    if fresh is not None:
+                        result = fresh
+                        redetections += 1
+                    now = perf_counter()
+                    timings["recovery"] += now - tick
+                    tick = now
                 landmarks = result.face_landmarks[0] if result.face_landmarks else None
                 region = follow_subject(landmarks, subject, width, height) if landmarks else None
                 direction = None
@@ -215,13 +239,11 @@ def analyze_face(video_path, model_path, update_progress, use_gpu=False):
                         timestamp_ms, landmarks, matrix, width, height
                     )
 
-                # The face track already locates the head. Run body pose only on misses.
+                # Only fall back to a head crop if the fresh face fit also failed.
                 now = perf_counter()
                 timings["features"] += now - tick
                 center = None
                 if landmarks is None:
-                    pose_frames += 1
-                    pose_result = pose.detect_for_video(image, timestamp_ms)
                     body = locate_body(pose_result.pose_landmarks, width, height)
                     tick = perf_counter()
                     timings["pose"] += tick - now
@@ -234,7 +256,8 @@ def analyze_face(video_path, model_path, update_progress, use_gpu=False):
                             pose_profiles += 1
                         else:
                             crop_frames += 1
-                            head = recover_head(crop, retry)
+                            tracking["crop"] = {}
+                            head = recover_head(crop, retry, tracking["crop"])
                     reason = ("pose_profile" if head and head.source == "pose_profile" else
                               "profile_consensus" if head is not None else
                               "no_pose" if body is None else
@@ -245,7 +268,7 @@ def analyze_face(video_path, model_path, update_progress, use_gpu=False):
                 head_centers.append(center)
                 samples.append(sample)
                 gaze.append([timestamp_ms, *direction] if direction is not None else [timestamp_ms])
-                observations.append(asdict(observation))
+                observations.append({**asdict(observation), "tracking": tracking})
                 if region is not None and observation.head is not None:
                     observations[-1]["_cloud"] = capture(landmarks, matrix, width, height)
                 if timestamp_ms >= next_progress_ms:
@@ -259,7 +282,7 @@ def analyze_face(video_path, model_path, update_progress, use_gpu=False):
         raise ValueError("The video contained no decodable frames with timestamps.")
     counts = {}
     reverse_renderer = None
-    tasks = [landmarker, pose, retry]
+    tasks = [landmarker, pose, retry, detector]
     if passes == 2:
         from second_pass import refine
         tick = perf_counter()
@@ -295,6 +318,14 @@ def analyze_face(video_path, model_path, update_progress, use_gpu=False):
     counts["cameraCenterY"] = camera.get("cy")
     del clouds
     timings["eyeFit"] = perf_counter() - tick
+    from temporal_pose import recover_temporal
+    tick = perf_counter()
+    counts["fullFrameChecks"] = full_frame_checks
+    counts["fullFrameRecovered"] = redetections
+    counts["temporalHeads"] = recover_temporal(observations, samples, width, height)
+    for record, row in zip(observations, gaze):
+        describe_tracking(record, row)
+    timings["tracking"] = perf_counter() - tick
     summary = {**counts, "passes": passes, "reverseRenderer": reverse_renderer, "processed": len(samples), "detected": detected, "gazeTrackVersion": GAZE_TRACK_VERSION,
                "backend": "WebGL GPU" if use_gpu else "CPU", "renderer": renderer,
                "mediaPipeVersion": mp.__version__, "modelSha256": model_hash}

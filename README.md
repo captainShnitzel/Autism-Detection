@@ -1,4 +1,4 @@
-# Gaze Review v0.1.22
+# Gaze Review v0.1.23
 
 Gaze Review estimates when a person looks toward or away from a chosen reference. It reads the full recording in presentation order and overlays results on the original video. This is an experimental research aid. The output cannot establish eye contact with a specific person or provide a diagnosis.
 
@@ -12,9 +12,28 @@ Gaze Review estimates when a person looks toward or away from a chosen reference
 
 The 15-second window affects the rolling chart only. Click a marker or a timestamp to inspect the recording. Dot size, opacity and the overlay switch affect only the player.
 
-## Check short side turns in v0.1.22
+## Recover head tracking in v0.1.23
 
-Select **Near camera → Try v0.1.22**. Switch to **v0.1.19** to compare the same measurements with side-turn recovery off. Both keep your camera intervals. The opening settings and format 12 tracks are unchanged. The new checkbox **Connect brief gaps in eye tracking during side turns** also works independently with a fitted head model.
+Restart Gaze Review and open the original clip. The app rebuilds older measurements once in track format 13. No new dependencies or model downloads are required for an existing v0.1.22 installation.
+
+Open **Frame evidence and performance** to see how the app obtained the head angle, which eye passed its geometry checks and whether a gaze vector is available. A head can remain visible while the eye direction is unknown. These are evidence categories. They do not express calibrated probabilities.
+
+| Display | Evidence |
+|---|---|
+| Solid blue arrow | A head orientation from the current frame. The panel identifies a fresh face fit, reverse recovery, agreeing crops or a coarse body estimate. |
+| Dashed blue arrow | A short 3D interpolation for display only. It cannot provide an eye direction, contribute measured head coverage or confirm a departure. |
+| Hollow yellow circle | A body-based location. Without an arrow, the head angle is unknown. |
+| Pink arrow | A gaze estimate when available. A dashed pink arrow denotes a simulated downward direction. |
+
+When the forward face tracker misses, the body tracker still receives that frame. If a face was tracked in the last 500 ms, a separate single-image detector tries the upright full frame. The new nose must be within 45% of the previous forehead-to-chin span and the new span must be 65–150% of the old span. The app validates the eyes independently on accepted fits. The reverse pass stays independent.
+
+A fallback crop needs at least two usable views. Yaw spread must be at most 15° and pitch spread at most 20°. An off-center view is discarded individually. A consistent moderate turn can supply a head angle. Counting a sustained turn from crop evidence still requires every contributing view to reach 55° on the same side. Weaker views that all reach 45° on that side can remain inside a gap of up to 100 ms between qualifying turns. The gap is inferred and adds no measured time. A conflicting reverse head fit cannot supply a head or gaze direction to any preset.
+
+When a head angle is missing, `temporal_pose.py` can interpolate between two compatible 3D fits or two agreeing profile poses. It follows the shorter rotation between measurements up to 150 ms apart, subject to motion, subject location, scale and visibility checks. No extrapolation is performed. The frame CSV separates measured angles from `temporal_*` fields and records `tracking_head`, `tracking_right`, `tracking_left`, `tracking_gaze`, `full_frame_retry` and `crop_*`. Raw eye support may still be present during a blink while the output vector is withheld.
+
+## Check short side turns
+
+For **Near camera** with a fitted model, **Connect brief gaps in eye tracking during side turns** starts enabled. Clear the checkbox to compare on the same measurements. **v0.1.23 review** also enables the head-relative and eyelid checks and requires support for longer gaps. Switch to **v0.1.19** to turn off side-turn recovery within that review preset. The preset buttons preserve your camera intervals.
 
 A quick turn can hide one eye before the usual 200 ms of measured evidence has accumulated. The optional rule in `web/turns.mjs` checks for strong horizontal gaze in the same direction on both sides of an interruption. It uses the fitted 3D head pose to check continuity.
 
@@ -42,11 +61,11 @@ For the command line, use the saved track and duration from the replay instructi
 node .\tools\compare.mjs track.json.gz 30000 --intervals reference.txt --tolerance-ms 250
 ```
 
-Compare `variants.lids.awayIntervals` and `variants.turns.awayIntervals` for the same interval labels. The separate `disengagements` score uses only interval starts. The original list of departure timestamps is still supported.
+Use `variants.opening.awayIntervals` for the new opening settings and `variants.control.awayIntervals` with side-turn recovery off. Compare `variants.lids.awayIntervals` and `variants.turns.awayIntervals` for the same interval labels. The separate `disengagements` score uses only interval starts. The original list of departure timestamps is still supported.
 
 ## Compare v0.1.19 with v0.1.18
 
-Choose **Near camera** and select **v0.1.19**. Switch to **v0.1.18** for the same settings with the eyelid check off. Both use the existing fitted track (format 12) and keep manual calibration. The opening defaults stay unchanged. Selecting a preset replays the full track without running the detector again.
+Choose **Near camera** and select **v0.1.19**. Switch to **v0.1.18** for the same settings with the eyelid check off. Both use the same fitted track and keep manual calibration. Selecting a preset replays the full track without running the detector again.
 
 The optional check uses each iris center’s distances to the upper and lower lids, measured at the same horizontal position. A per-eye median from at least 30 clear open-eye samples spanning at least one second supplies the baseline. The feature is inactive without enough qualifying samples, the fitted head model and head-relative tracking.
 
@@ -75,7 +94,7 @@ For evaluation, define the target in advance. Keep labels for departures and ret
 
 ## Reproduce v0.1.18 on a saved clip
 
-Select **Near camera** and **v0.1.18** in the Full clip panel. Compare with **v0.1.17 defaults**, or change one control at a time. The preset is optional. It needs a fitted eye model and reuses the v0.1.17 track (format 12). All preset buttons keep the chosen target, camera calibration intervals, reference labels and rolling window. Opening a different recording or reloading restores the original detector settings.
+Select **Near camera** and **v0.1.18** in the Full clip panel. Compare with **v0.1.17 defaults**, or change one control at a time. The preset is optional. It needs a fitted eye model and reuses the current fitted track. All preset buttons keep the chosen target, camera calibration intervals, reference labels and rolling window. Opening a different recording or reloading restores the opening settings.
 
 | Change in the new preset | Effect |
 | --- | --- |
@@ -90,7 +109,7 @@ Frame CSV records the category as `partial_down`, preserves the earlier reason i
 
 ## Review the same clip with different estimates
 
-Opening a clip from v0.1.16 rebuilds its measurements once. The default event settings reproduce the v0.1.16 detector. Changing the following controls replays the stored measurements immediately. Each clip opens with the control blend, the head-relative downward option off, and no manual calibration.
+Select **v0.1.17 defaults** to use the earlier control settings on the new measurements. Changing the following controls replays the stored measurements immediately. Each clip opens with the control blend, the head-relative downward option off, and no manual calibration.
 
 | Control | What to check |
 | --- | --- |
@@ -113,7 +132,7 @@ Each accepted window contributes one median angular error in head coordinates, u
 
 ## Compare the fitted model with v0.1.11
 
-Open the same recording once to rebuild the local track. With the default settings, clear **Fit eyes and filter motion for this clip** and **Verify re-engagement after looking away** together to reproduce v0.1.11. Both controls update the timeline and event comparison immediately. Try either alone to isolate the effect. Counts and the frame CSV reflect the current review.
+Open the same recording once to rebuild the local track. Starting with **v0.1.17 defaults**, clear **Fit eyes and filter motion for this clip** and **Verify re-engagement after looking away** together to reproduce v0.1.11. Both controls update the timeline and event comparison immediately. Try either alone to isolate the effect. Counts and the frame CSV reflect the current review.
 
 **Fit eyes and filter motion** uses up to 180 open binocular observations spread across the clip. At least 40 samples over 1.5 seconds and 8° of yaw or pitch variation are required. A bounded nonlinear least-squares fit uses projected iris displacements and two rim diameters. It estimates an effective sphere center, iris radius, axial distance and neutral direction per eye. Symmetry and size priors constrain the fit. All dimensions are relative to the local eye width. Assumed neutral direction may be biased if the subject mostly watches a single object. These are approximate geometric parameters for this clip. They cannot establish anatomical dimensions or the true fixation point.
 
@@ -153,7 +172,7 @@ The blue arrow projects estimated head direction from the nose or recovered head
 
 Open **Frame evidence and performance** for both vectors and motion estimates. The frame CSV also includes speeds, dispersion and movement flags. The detector measures 21 points per eye. Two corners set scale and rotation. Seven points per lid define quadratic curves evaluated at the iris. The reported center and two opposite rim midpoints give a median iris position. Poorly fitting contours receive lower weight or are rejected. The nose, forehead and chin support tracking and the face transform supplies head rotation. The overlay still draws a subset to keep the eyes visible.
 
-Recordings last processed before v0.1.17 need one pass to update to track format 12. CPU, WebGL and crop retries use the same landmark set. The frame CSV reports iris diameter, center disagreement and lid fit error as fractions of eye width. The player converts errors to pixels. These measure geometric consistency and cannot establish true gaze accuracy. The original mesh coordinates come from the same model, so even perfect agreement can coexist with an incorrect gaze estimate. Pose recovery uses the nose, ears, shoulders and hips when available.
+CPU, WebGL and crop retries use the same landmark set. The frame CSV reports iris diameter, center disagreement and lid fit error as fractions of eye width. The player converts errors to pixels. These measure geometric consistency and cannot establish true gaze accuracy. The original mesh coordinates come from the same model, so even perfect agreement can coexist with an incorrect gaze estimate. Pose recovery uses the nose, ears, shoulders and hips when available.
 
 The three trackers in `web/motion.mjs` use video timestamps. Head speed uses yaw and pitch, and iris speed uses offsets relative to eye width. Speeds use a 60–120 ms baseline and reset on missing inputs, source changes or steps over 100 ms. A stable direction spans at least 200 ms with at most 6° dispersion. A stable toward interval establishes a temporary fixation reference.
 
@@ -186,7 +205,7 @@ When both tracking passes disagree on the precise angle but each estimates at le
 - A second independent video tracker reads the clip in reverse using bounded blocks of decoded frames and aligns observations to original timestamps. A native-resolution crop can recover weak eye fits. Compatible directions are averaged, differences over 12° are flagged and conflicting measurements cannot directly establish a new look. Two passes of the same model can share systematic errors.
 - In `web/engagement.mjs`, gaps up to 2.5 seconds can receive a supported label when head tracking is continuous and directional support exists on both sides. Longer gaps within that bound require evidence inside the gap too. Brief bilateral closures with reopening receive a blink flag. A per-clip open-eye baseline helps resolve borderline angles for the camera reference. This is a geometric heuristic, not a personal calibration against a known fixation target.
 - `gaze_features.py` checks the eyes separately. It rejects implausible iris positions, tiny or closed eyes and strong disagreement. Width and lid opening weight the remaining measurements. The face transform combines head direction with iris movement.
-- If the face disappears, `head_recovery.py` uses pose to locate the head and scales the crop by torso length when the shoulders overlap. In a side roll, strong 3D ear depth and nose direction can agree on a turned head. Otherwise the crop is retried across scales and mirrored views. Body position alone cannot establish direction.
+- If full-frame redetection fails, `head_recovery.py` uses pose to locate the head and scales the crop by torso length when the shoulders overlap. In a side roll, strong 3D ear depth and nose direction can agree on a turned head. Otherwise the crop is retried across scales and mirrored views. Body position alone cannot establish direction.
 - `web/gaze.mjs` contains experimental angular and timing settings. A three-sample median limits spikes. A strong shift needs 200 ms of support. Borderline evidence can establish a state over 300 ms. Sustained large head turns can establish away when the eyes are unavailable. Matching profiles can span up to 100 ms of missing data.
 - With **Near camera**, the optional downward estimate compares the irises to the eye corners as the lids lower. It also checks for sustained downward movement when the regular vector becomes unreliable. This second rule requires a recent open-eye baseline, a head dip of at least 5° within 500 ms, a shift in both eyes and at least 450 ms of support. Blinks, tracking conflicts and missing measurements interrupt recovery. A prolonged squint or closure can still be misclassified. The checkbox defaults to on and can be cleared for comparison.
 - A gradual descent can also be recognized without a head dip. Both eyes must narrow relative to a recent open pair, with a downward iris shift followed by at least 450 ms of stronger bilateral evidence. The first sustained change can precede that evidence by up to 650 ms. This retrospective onset is an estimate. The rule is disabled with the downward checkbox.
@@ -283,5 +302,5 @@ After setup, run these checks from the repository root. The JavaScript tests req
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
-node --test tests/gaze.test.mjs tests/validation.test.mjs tests/engagement.test.mjs tests/motion.test.mjs tests/fusion.test.mjs tests/mesh.test.mjs tests/returns.test.mjs tests/directions.test.mjs tests/motion17.test.mjs tests/compare.test.mjs tests/review.test.mjs
+node --test tests/gaze.test.mjs tests/validation.test.mjs tests/engagement.test.mjs tests/motion.test.mjs tests/fusion.test.mjs tests/mesh.test.mjs tests/returns.test.mjs tests/directions.test.mjs tests/motion17.test.mjs tests/compare.test.mjs tests/review.test.mjs tests/framescore.test.mjs tests/eyelids.test.mjs tests/intervals.test.mjs tests/turns.test.mjs tests/pose-support.test.mjs tests/tracking.test.mjs
 ```

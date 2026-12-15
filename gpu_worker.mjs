@@ -30,39 +30,43 @@ socket.onopen = async () => {
     }
     const {FilesetResolver, FaceLandmarker, PoseLandmarker} = await import("./vision_bundle.mjs");
     const files = await FilesetResolver.forVisionTasks(new URL("wasm", location.href).href);
-    const face = runningMode => FaceLandmarker.createFromOptions(files, {
+    const face = (runningMode, confidence = 0.5) => FaceLandmarker.createFromOptions(files, {
       baseOptions: {modelAssetPath: "face.task", delegate: "GPU"},
       runningMode, outputFacialTransformationMatrixes: true,
-      minFaceDetectionConfidence: runningMode === "IMAGE" ? 0.25 : 0.5,
+      minFaceDetectionConfidence: confidence,
     });
     const primary = retain(await face("VIDEO"));
     const pose = retain(await PoseLandmarker.createFromOptions(files, {
       baseOptions: {modelAssetPath: "pose.task", delegate: "GPU"},
       runningMode: "VIDEO",
     }));
-    const retry = retain(await face("IMAGE"));
+    const retry = retain(await face("IMAGE", 0.25));
+    const full = retain(await face("IMAGE"));
     let primaryFrame = null;
     let primaryTime = -1;
     socket.onmessage = ({data}) => {
       try {
         const [task, width, height, time] = new Uint32Array(data, 0, 4);
         const start = performance.now();
-        if (task === 1) {
+        if (task === 1 || task === 3) {
           if (time !== primaryTime || primaryFrame?.width !== width || primaryFrame?.height !== height) {
-            throw Error("Pose request has no matching primary frame");
+            throw Error("Retry has no matching primary frame");
           }
+        }
+        if (task === 1) {
           const result = pose.detectForVideo(primaryFrame, time);
           send({poses: result.landmarks.map(points => points.map(p => [p.x, p.y, p.visibility])),
             world: result.worldLandmarks.map(points => points.map(p => [p.x, p.y, p.z])),
             ms: performance.now() - start});
           return;
         }
-        const image = new ImageData(new Uint8ClampedArray(data, 16), width, height);
+        const image = task === 3 ? primaryFrame : new ImageData(new Uint8ClampedArray(data, 16), width, height);
         if (task === 0) {
           primaryFrame = image;
           primaryTime = time;
         }
-        const result = task === 0 ? primary.detectForVideo(image, time) : retry.detect(image);
+        const result = task === 0 ? primary.detectForVideo(image, time)
+          : task === 3 ? full.detect(image) : retry.detect(image);
         const points = result.faceLandmarks[0];
         const matrix = result.facialTransformationMatrixes[0]?.data;
         const ids = points ? points.map((_,i)=>i) : [];

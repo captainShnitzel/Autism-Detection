@@ -1,4 +1,5 @@
 import {timecode} from "./metrics.mjs";
+import {unitVector} from "./motion.mjs";
 
 const left = 43;
 const right = 12;
@@ -258,7 +259,7 @@ export function drawEyeOverlay(
       context.lineTo(distance, 0);
       context.lineTo(distance-cap, cap*0.6);
     }
-    if (dashed && distance > 16) context.setLineDash([6, 3]);
+    if (dashed) context.setLineDash(distance > 16 ? [6, 3] : [2, 2]);
     context.lineCap = "round";
     context.strokeStyle = "#122034";
     context.lineWidth = 3.6;
@@ -268,9 +269,14 @@ export function drawEyeOverlay(
     context.stroke();
     context.restore();
   };
-  if (showHead) arrow(point(1) ?? center, frame.motion.headVector, "#48caff", true);
+  // Interpolated poses stay outside the motion and gaze measurements.
+  const inferred = frame.obs?.temporalHead ?? (head?.source === "temporal_3d" ? head : null);
+  if (showHead) {
+    const vector = inferred ? unitVector(inferred.yaw_deg, inferred.pitch_deg) : frame.motion.headVector;
+    arrow(point(1) ?? center, vector, "#48caff", Boolean(inferred));
+  }
   const a = point(468), b = point(473);
-  if (showGaze && a && b) {
+  if (showGaze && !inferred && a && b) {
     const origin = [(a[0]+b[0])/2, (a[1]+b[1])/2];
     const simulated = frame.motion.simulatedVector;
     // Fixed display length for a qualitative eye-relative direction.
@@ -332,5 +338,5 @@ export function drawModel(canvas, template, model, degrees, eyes=null) {
     if (model.gaze) line(origin,model[key],"#ff8bbe");
   }
   ctx.fillStyle="white";
-  ctx.fillText("View "+degrees+"°",12,22);
+  ctx.fillText("View "+degrees+"°" + (model.before_ms != null ? " · Inferred head pose" : ""),12,22);
 }

@@ -139,7 +139,8 @@ def refine(path, samples, gaze, observations, indices, tracker, retry, gpu, prog
         if source == "conflict":
             counts["conflicts"] += 1
         if source == "reverse" or (not old_head and obs.head):
-            observations[i] = {**asdict(obs), "body": forward.get("body")}
+            observations[i] = {**asdict(obs), "body": forward.get("body"),
+                               "tracking": {**forward.get("tracking", {}), "reverse_used": True}}
             observations[i]["_cloud"] = capture(points, matrix, w, h)
             samples[i] = [t] + [v for k in indices for v in (round(points[k].x, 6), round(points[k].y, 6))]
             counts["reverseRecovered"] += int(source == "reverse")

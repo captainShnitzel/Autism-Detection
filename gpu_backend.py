@@ -92,8 +92,8 @@ class WebTask:
         if channels != 4 or rgba.dtype != np.uint8:
             raise ValueError("The GPU worker expects an RGBA frame.")
         header = struct.pack("<4I", self.task, width, height, timestamp_ms)
-        if self.task == 1:
-            # Pose follows a primary miss. Reuse that exact image in the worker.
+        if self.task in (1, 3):
+            # Pose and fresh face detection follow a primary miss. Reuse that exact image in the worker.
             self.connection.send(header)
         else:
             pixels = memoryview(np.ascontiguousarray(rgba)).cast("B")

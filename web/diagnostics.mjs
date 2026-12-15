@@ -20,9 +20,9 @@ export const explanations = {
   subject_rejected: "Face jumped outside the subject track",
   no_pose: "No usable body pose",
   crop_rejected: "Head crop too small or inconsistent",
-  no_profile_consensus: "No agreement across profile views",
+  no_profile_consensus: "No head angle accepted from the crop views",
   pose_profile: "Turn estimated from ears and nose",
-  profile_consensus: "Profile views agree",
+  profile_consensus: "Crop views agree on head orientation",
   invalid_transform: "Face transform unavailable",
   steep_pose: "Steep head angle",
   eyes_unusable: "Neither eye passed the geometry checks",
@@ -47,23 +47,92 @@ export const explanations = {
 
 const angle = v => Number.isFinite(v) ? v.toFixed(1) + "°" : "—";
 const explain = key => explanations[key] || key;
+const headLabels = {
+  measured: "measured", redetected: "redetected", reverse: "recovered in reverse",
+  crop: "from matching crops", body: "from body pose", inferred: "inferred in 3D",
+  located: "located without an angle", missing: "unavailable", conflict: "conflict",
+};
+const eyeLabels = {
+  ok: "usable", narrow: "opening too narrow", geometry: "iris or lid geometry rejected",
+  small: "too small", off_frame: "outside frame", missing: "landmarks missing",
+  unavailable: "unavailable",
+};
+const retryLabels = {
+  accepted: "Full-frame retry accepted", no_face: "Full-frame retry found no face",
+  invalid_transform: "Full-frame retry lacked a valid head transform",
+  no_anchor: "Full-frame retry lacked a subject reference",
+  subject_rejected: "Full-frame retry failed the subject check",
+};
+const cropLabels = {
+  consistent: "Matching crop orientations", no_crop: "No suitable crop",
+  no_face: "No face in the crop views", off_center: "Nose outside the crop center limit",
+  invalid_transform: "Invalid head transform in the crop views",
+  single_view: "Only one usable view, two required",
+  yaw_spread: "Crop yaw spread exceeds 15°", pitch_spread: "Crop pitch spread exceeds 20°",
+};
+const passLabels = {
+  both: "Gaze from both passes", forward: "Gaze from forward pass", reverse: "Gaze from reverse pass",
+  conflict: explanations.pass_conflict, head_conflict: explanations.head_conflict,
+};
+
+// Older tracks lack a recovery trace. Only describe evidence they actually contain.
+export function trackingState(o) {
+  const t = o?.tracking;
+  const source = o?.head?.source;
+  const inferred = o?.temporalHead || source === "temporal_3d";
+  const conflict = o?.passes === "head_conflict" || o?.directionSource === "tracking_conflict";
+  const head = conflict ? "conflict" : inferred ? "inferred" : t?.head ??
+    (source === "profile_retry" ? "crop" : source === "pose_profile" ? "body" :
+      o?.head ? "measured" : o?.body ? "located" : "missing");
+  const gaze = conflict || o?.passes === "conflict" || o?.reason === "eyes_disagree" ? "conflict" :
+    t?.gaze ?? (["monocular","binocular"].includes(o?.reason) ? o.reason : "unavailable");
+  return {head, right:t?.right ?? o?.right?.status ?? "unavailable",
+    left:t?.left ?? o?.left?.status ?? "unavailable", gaze};
+}
+
+function recoveryText(o) {
+  const t = o?.tracking, crop = t?.crop, temporal = o?.temporal;
+  const parts = [retryLabels[t?.full_frame]];
+  if (crop) {
+    parts.push(cropLabels[crop.reason], crop.usable + "/" + crop.attempts + " usable crop views");
+    if (crop.yaws?.length) parts.push("Yaw " + crop.yaws.map(angle).join(", "));
+    if (crop.pitches?.length) parts.push("Pitch " + crop.pitches.map(angle).join(", "));
+    if (crop.off_center) parts.push(crop.off_center + " off center");
+    if (crop.invalid_transform) parts.push(crop.invalid_transform + " invalid transforms");
+    if (crop.no_face) parts.push(crop.no_face + " without a face");
+  }
+  if (temporal) parts.push("Head interpolated between " + timecode(temporal.before_ms) +
+    " and " + timecode(temporal.after_ms) + " for display only");
+  return parts.filter(Boolean).join(" · ");
+}
+
 const eyeInfo = eye => !eye ? "unavailable" : eye.status
-  + (eye.opening == null ? "" : " (" + Math.round(eye.opening * 100) + "% open relative to width)")
+  + (eye.opening == null ? "" : " (lid gap " + Math.round(eye.opening * 100) + "% of eye width)")
   + (eye.lid_error == null ? "" : " · lid fit error " + (eye.lid_error*eye.width_px).toFixed(2)
     + " px · iris center disagreement " + (eye.center_error*eye.width_px).toFixed(2) + " px");
 
 export function frameText(frame) {
-  if (!frame) return ["No time-aligned frame", ""];
-  const head = frame.obs?.head;
+  if (!frame) return ["No time-aligned frame", "", "", ""];
+  const head = frame.obs?.head ?? frame.obs?.temporalHead;
+  const status = trackingState(frame.obs);
+  const withheld = ["monocular","binocular"].includes(status.gaze) && !frame.motion?.gazeVector;
+  const detail = frame.motion?.simulatedVector ? " (simulated direction only)" :
+    withheld ? " (vector withheld)" : "";
+  const tracking = ["Head " + (headLabels[status.head] ?? status.head),
+    "Right eye " + (eyeLabels[status.right] ?? status.right), "Left eye " + (eyeLabels[status.left] ?? status.left),
+    "Gaze " + status.gaze + detail].join(" · ");
   const first = [timecode(frame.time), explain(frame.decision),
     frame.lidDown ? "Iris descent and reduced upper margins support down" : "",
     frame.reason === frame.decision ? "" : explain(frame.reason),
     "offset " + angle(frame.offset), "filtered " + angle(frame.filtered)].filter(Boolean);
-  const second = [frame.obs?.passes && "Tracking " + frame.obs.passes,
-    frame.obs?.crop_fit && "Crop refit", explain(frame.obs?.reason), head?.source?.replaceAll("_", " "),
+  const pass = passLabels[frame.obs?.passes];
+  const measurement = explain(frame.obs?.reason);
+  const second = [!first.includes(pass) && pass,
+    !first.includes(measurement) && measurement !== pass && measurement,
+    frame.obs?.crop_fit && "Crop refit", head?.source?.replaceAll("_", " "),
     "yaw " + angle(head?.yaw_deg), "pitch " + angle(head?.pitch_deg), "roll " + angle(head?.roll_deg),
     "Right eye " + eyeInfo(frame.obs?.right), "Left eye " + eyeInfo(frame.obs?.left)];
-  return [first.join(" · "), second.filter(Boolean).join(" · ")];
+  return [first.join(" · "), second.filter(Boolean).join(" · "), tracking, recoveryText(frame.obs)];
 }
 
 const eyeKeys = ["status", "width_px", "opening", "horizontal", "vertical", "iris_y", "iris_diameter", "center_error", "lid_error"];
@@ -99,10 +168,18 @@ export function frameCsv(track, result, reference) {
     ...methodColumns,"direction_source","candidate_yaw","candidate_pitch","candidate_spread_deg",
     "candidate_used","model_delta_deg","socket_downshift_l","socket_downshift_r","refined_motion","prior_partial_evidence",
     "prior_lid_evidence","lid_down","left_upper_margin_ratio","left_lower_margin_ratio",
-    "right_upper_margin_ratio","right_lower_margin_ratio"];
+    "right_upper_margin_ratio","right_lower_margin_ratio",
+    "tracking_head","tracking_right","tracking_left","tracking_gaze","full_frame_retry",
+    "crop_status","crop_reason","crop_attempts","crop_usable","crop_off_center",
+    "crop_invalid_transform","crop_no_face","crop_yaws_deg","crop_pitches_deg",
+    "temporal_before_ms","temporal_after_ms","temporal_anchor_source","temporal_angle_deg",
+    "temporal_yaw_deg","temporal_pitch_deg","temporal_roll_deg"];
   const rows = result.frames.map((f, index) => {
     const o = f.obs;
-    const head = o?.head;
+    const status = trackingState(o);
+    const head = status.head === "inferred" ? null : o?.head;
+    const inferred = o?.temporalHead ?? (status.head === "inferred" ? o?.head : null);
+    const crop = o?.tracking?.crop, temporal = o?.temporal;
     const [, yaw, pitch] = track.gaze[index];
     return [timecode(f.time), f.time, f.end, reference, Boolean(result.baseline),
       f.kind, f.decision, f.raw, f.reason, f.support, f.inferred, o?.reason, o?.passes, o?.crop_fit,
@@ -132,7 +209,12 @@ export function frameCsv(track, result, reference) {
       ...methodValues(result),o?.directionSource ?? (o?.meshWeight!=null ? "control" : yaw!=null ? "original" : "missing"),
       ...(o?.fitted?.candidate?.gaze ?? [null,null]),o?.fitted?.candidate?.spread,Boolean(o?.candidateUsed),
       o?.modelDelta,...(f.socket?.shift ?? [null,null]),f.motion.refined,f.partialReason,
-      f.priorLidReason,Boolean(f.lidDown),...(f.lidRatios ?? [null,null,null,null])];
+      f.priorLidReason,Boolean(f.lidDown),...(f.lidRatios ?? [null,null,null,null]),
+      status.head,status.right,status.left,status.gaze,o?.tracking?.full_frame,
+      crop?.status,crop?.reason,crop?.attempts,crop?.usable,crop?.off_center,crop?.invalid_transform,
+      crop?.no_face,JSON.stringify(crop?.yaws),JSON.stringify(crop?.pitches),
+      temporal?.before_ms,temporal?.after_ms,temporal?.anchor_source,temporal?.angle_deg,
+      inferred?.yaw_deg,inferred?.pitch_deg,inferred?.roll_deg];
   });
   return [headings, rows];
 }

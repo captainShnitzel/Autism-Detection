@@ -416,6 +416,7 @@ function evidence(samples, observations, durationMs, reference, useDownward, use
 // Require same-side support over time even if the face fit comes and goes.
 // A retry already has agreement across two views, but still needs time support.
 function confirmProfiles(frames, reference) {
+  const incomplete = new Set();
   let side = 0;
   let through = 0;
   let start = 0;
@@ -431,6 +432,21 @@ function confirmProfiles(frames, reference) {
     if (!head) continue;
     const turn = head.yaw_deg;
     const limit = head.source === "face_mesh" ? settings.meshProfile : settings.retryProfile;
+    // A moderate crop fit can locate the head without qualifying as an away
+    // event. Keep the original minimum for every contributing crop view.
+    const crop = head.source === "profile_retry" && obs.tracking?.crop;
+    if (crop) {
+      const valid = crop.status === "accepted" && Array.isArray(crop.yaws) &&
+        crop.yaws.length >= 2 && crop.yaws.every(Number.isFinite);
+      if (!valid || crop.yaws.some(y => Math.sign(turn)*y < limit)) {
+        // A weaker, same-side fit used to be missing. It can remain inside a
+        // short inferred gap, but cannot start, extend or confirm a turn.
+        if (valid && side && crop.yaws.every(y => side*y >= settings.meshProfile &&
+            side*(y - reference.yaw) >= settings.meshProfile)) incomplete.add(i);
+        else side = 0;
+        continue;
+      }
+    }
     if (!Number.isFinite(turn) || Math.abs(turn) < limit || Math.abs(turn - reference.yaw) < limit) {
       side = 0;
       continue;
@@ -449,7 +465,7 @@ function confirmProfiles(frames, reference) {
       for (let j = start; j <= i; j++) {
         const item = frames[j];
         item.raw = "away";
-        item.inferred = !item.obs?.head;
+        item.inferred = !item.obs?.head || incomplete.has(j);
         item.reason = item.inferred ? "profile_bridge" : "sustained_turn";
         item.support = item.inferred ? "inferred" : "head";
       }
@@ -459,6 +475,23 @@ function confirmProfiles(frames, reference) {
 }
 
 export function detectGaze(samples, durationMs, referenceId = "camera", observations = [], useDownward = true, allowRecovery = true, usePitchTie = true, useFusion = true, useMesh = true, options = {}) {
+  // A short 3D interpolation is for the overlay only. Keep it out of every
+  // measurement, calibration, motion and event calculation, even with mesh off.
+  observations = observations.map(o => {
+    if (o?.reason === "subject_rejected" || o?.passes === "head_conflict") {
+      return {...o, head:null, meshActive:false, fitActive:false,
+        reason:o.reason === "subject_rejected" ? o.reason : "head_conflict",
+        directionSource:"tracking_conflict"};
+    }
+    return o?.head?.source === "temporal_3d" ? {...o, temporalHead:o.head, head:null} : o;
+  });
+  // A conflicting reverse fit can leave a stale direction in the raw track.
+  // Withhold it for every preset and preserve the original for inspection.
+  samples = samples.map((row,i) => {
+    const o = observations[i];
+    return o?.timestamp_ms === row[0] && (o.temporalHead || o.directionSource === "tracking_conflict")
+      ? [row[0]] : row;
+  });
   // Preserve the original measurements for instant A/B review.
   let meshHeads=0, meshPairs=0, fittedHeads=0;
   let requested = ["adaptive","independent","geometry"].includes(options.estimator) ? options.estimator : "legacy";
@@ -476,15 +509,6 @@ export function detectGaze(samples, durationMs, referenceId = "camera", observat
     if (!fittedHeads && requested==="geometry") requested="legacy";
     samples = samples.map((row,i)=>{
       const o=observations[i], pair=o?.mesh?.gaze;
-      if (requested!=="legacy" && options.fit!==false &&
-          (o?.reason==="subject_rejected" || o?.passes==="head_conflict")) {
-        // A reverse head rejection can leave a stale forward vector. Drop
-        // both for this replay, without changing the control measurements.
-        observations[i]={...o,head:null,meshActive:false,fitActive:false,
-          reason:o.reason==="subject_rejected" ? o.reason : "head_conflict",
-          directionSource:"tracking_conflict"};
-        return [row[0]];
-      }
       // Keep the model for pose, binocular visibility and descent. Do not
       // rotate the original direction toward either set of fitted eye rays.
       if (requested==="geometry" && options.fit!==false) {
@@ -589,7 +613,7 @@ export function detectGaze(samples, durationMs, referenceId = "camera", observat
       continue;
     }
     if (pending?.kind !== raw) pending = {kind: raw, start: time, count: 0, strongMs: 0, inferredMs: 0};
-    if (reason === "turn_bridge") {
+    if (frame.inferred) {
       pending.inferredMs += end - time;
       continue;
     }

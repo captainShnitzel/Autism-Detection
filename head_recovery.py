@@ -1,4 +1,4 @@
-"""Recover large head turns when the primary face fit drops out."""
+"""Recover head orientation when the primary face fit drops out."""
 
 from contextlib import contextmanager
 from statistics import median
@@ -130,41 +130,43 @@ def pose_profile(body, world_poses):
 
 
 def consensus(heads):
-    """Reject inconsistent head orientation measurements."""
+    """Estimate orientation independently of the threshold for an away event."""
+    return _consensus(heads)[0]
 
-    if len(heads) < 2:
-        return None
+
+def _consensus(heads):
+    if not heads:
+        return None, "no_face"
+    if len(heads) == 1:
+        return None, "single_view"
 
     yaws = [head.yaw_deg for head in heads]
     pitches = [head.pitch_deg for head in heads]
 
-    if min(map(abs, yaws)) < 55:
-        return None
-
+    if not all(math.isfinite(v) for v in yaws + pitches):
+        return None, "invalid_transform"
     if max(yaws) - min(yaws) > 15:
-        return None
-
+        return None, "yaw_spread"
     if max(pitches) - min(pitches) > 20:
-        return None
+        return None, "pitch_spread"
 
     return HeadObservation(
         median(yaws),
         median(pitches),
         "profile_retry",
         median(h.roll_deg for h in heads) if all(h.roll_deg is not None for h in heads) else None,
-    )
+    ), "consistent"
 
 
-def recover_head(crop, retry):
-    """Retry face detection at multiple scales and orientations."""
-
-    if crop is None:
-        return None
-
+def recover_head(crop, retry, diagnostic=None):
+    """Retry crops and report why individual views or the whole fit failed."""
     heads = []
+    counts = dict(attempts=0, no_face=0, off_center=0, invalid_transform=0)
+    scales = (1.0, 0.75, 1.25) if crop is not None else ()
 
-    for scale in (1.0, 0.75, 1.25):
-
+    for scale in scales:
+        # Keep every in-bounds estimate from the same scale together. Never
+        # search for a favorable pair after two usable views have disagreed.
         if len(heads) >= 2:
             break
 
@@ -186,29 +188,23 @@ def recover_head(crop, retry):
             )
 
             result = retry.detect(image)
+            counts["attempts"] += 1
 
-            if (
-                not result.facial_transformation_matrixes
-                or not result.face_landmarks
-            ):
+            if not result.face_landmarks or len(result.face_landmarks[0]) < 2:
+                counts["no_face"] += 1
                 continue
 
-            landmarks = result.face_landmarks[0]
-            nose = landmarks[1]
+            nose = result.face_landmarks[0][1]
+            offset = math.hypot(nose.x - 0.5, nose.y - 0.5) if nose is not None else math.inf
+            if not math.isfinite(offset) or offset > 0.40 * scale:
+                counts["off_center"] += 1
+                continue
 
-            if np.hypot(
-                nose.x - 0.5,
-                nose.y - 0.5
-            ) > 0.40 * scale:
-                return None
-
-            matrix = np.asarray(
-                result.facial_transformation_matrixes[0]
-            )
-
-            head = measure_head(matrix)
+            matrices = result.facial_transformation_matrixes
+            head = measure_head(np.asarray(matrices[0])) if matrices else None
 
             if head is None:
+                counts["invalid_transform"] += 1
                 continue
 
             if mirrored:
@@ -221,4 +217,18 @@ def recover_head(crop, retry):
 
             heads.append(head)
 
-    return consensus(heads)
+    estimate, reason = _consensus(heads)
+    if crop is None:
+        reason = "no_crop"
+    elif not heads:
+        if counts["invalid_transform"]:
+            reason = "invalid_transform"
+        elif counts["off_center"]:
+            reason = "off_center"
+    if diagnostic is not None:
+        diagnostic.update(
+            counts, status="accepted" if estimate else "rejected", reason=reason,
+            usable=len(heads), yaws=[h.yaw_deg for h in heads],
+            pitches=[h.pitch_deg for h in heads],
+        )
+    return estimate

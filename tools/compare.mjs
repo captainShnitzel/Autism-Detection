@@ -44,9 +44,11 @@ export function benchmark(track, {durationMs, departures, awayIntervals, starts,
   const review = {...partial, supportedGapsOnly: true, enhancedMotion: true};
   const lids = {...review, reviewLids:true};
   const turns = {...lids,sideTurns:true};
-  const arms = {control, independent: {...control, estimator: "independent"},
+  const opening = {...control, enhancedMotion:true, sideTurns:true};
+  const arms = {control, opening, independent: {...control, estimator: "independent"},
     adaptive, socketDown: {...control, socketDown: true}, combined, full, geometry, geometryDown, partial, review, lids, turns};
   if (cameraIntervals.length) {
+    arms.openingCalibrated = {...opening, cameraIntervals};
     arms.calibrated = {...full, cameraIntervals};
     arms.turnsCalibrated = {...turns, cameraIntervals};
     arms.lidsCalibrated = {...lids, cameraIntervals};

@@ -30,7 +30,9 @@ def benchmark(video, device):
     summary.pop("devicePreference", None)
     summary.update(elapsedSeconds=round(elapsed, 3),
                    framesPerSecond=round(len(observations) / elapsed, 2),
-                   headFrames=sum(bool(o["head"]) for o in observations),
+                   headFrames=sum(bool(o["head"]) and o["head"]["source"] != "temporal_3d"
+                                  and o.get("passes") != "head_conflict"
+                                  for o in observations),
                    twoEyeFrames=sum(bool(o["eyes"] and o["eyes"]["eyes_used"] == 2) for o in observations))
     return summary, track["gaze"]
 
