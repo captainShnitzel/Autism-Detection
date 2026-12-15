@@ -1,6 +1,7 @@
 import {timecode} from "./metrics.mjs";
 
 export const explanations = {
+  partial_down: "Sustained downward shift with partial iris visibility and pixel support",
   socket_down: "Both irises shifted down in head coordinates with sustained lid or pixel evidence",
   model_conflict: "The original and independent eye directions conflict",
   visible_fixation: "Sustained toward angle with steady, visible irises",
@@ -67,11 +68,11 @@ const bodyKeys = ["center_x", "center_y", "shoulder_span_px", "min_visibility",
   "nose_shift", "torso_px", "torso_roll_deg", "crop_basis"];
 
 export const methodColumns=["eye_estimator","socket_down_active","camera_calibrated",
-  "bias_yaw_deg","bias_pitch_deg","refined_motion_active"];
+  "bias_yaw_deg","bias_pitch_deg","refined_motion_active","partial_down_active","gap_policy"];
 
 export function methodValues(r) {
   return [r.estimator ?? "legacy", Boolean(r.socket), Boolean(r.cameraBias?.active),
-    ...(r.cameraBias?.offset ?? [null,null]), Boolean(r.enhancedMotion)];
+    ...(r.cameraBias?.offset ?? [null,null]), Boolean(r.enhancedMotion), r.socket?.extended!=null, r.gapPolicy];
 }
 
 export function frameCsv(track, result, reference) {
@@ -93,7 +94,7 @@ export function frameCsv(track, result, reference) {
     "fusion_active","pixel_weight","corrected_yaw","corrected_pitch","target_x","target_y","target_below",
     ...["left","right"].flatMap(s=>["x","y","quality"].map(k=>"pixel_"+s+"_"+k)),
     ...methodColumns,"direction_source","candidate_yaw","candidate_pitch","candidate_spread_deg",
-    "candidate_used","model_delta_deg","socket_downshift_l","socket_downshift_r","refined_motion"];
+    "candidate_used","model_delta_deg","socket_downshift_l","socket_downshift_r","refined_motion","prior_partial_evidence"];
   const rows = result.frames.map((f, index) => {
     const o = f.obs;
     const head = o?.head;
@@ -125,7 +126,7 @@ export function frameCsv(track, result, reference) {
       ...["left","right"].flatMap(s=>["x","y","quality"].map(k=>o?.pixels?.[s]?.[k])),
       ...methodValues(result),o?.directionSource ?? (o?.meshWeight!=null ? "control" : yaw!=null ? "original" : "missing"),
       ...(o?.fitted?.candidate?.gaze ?? [null,null]),o?.fitted?.candidate?.spread,Boolean(o?.candidateUsed),
-      o?.modelDelta,...(f.socket?.shift ?? [null,null]),f.motion.refined];
+      o?.modelDelta,...(f.socket?.shift ?? [null,null]),f.motion.refined,f.partialReason];
   });
   return [headings, rows];
 }

@@ -104,7 +104,7 @@ export function cameraBias(samples, observations, intervals) {
 // A head-fixed iris offset is positive up, while pixel y is positive down.
 // Keep openings and offsets in units of each eye's width. Look for sustained
 // bilateral descent and a second cue, never eye closure alone.
-export function socketDescent(frames, usePixels=true) {
+export function socketDescent(frames, usePixels=true, partialBaseline=null) {
   const usable = f => {
     const o=f.obs;
     return o?.fitActive && reliable(o) && Math.abs(o.head.yaw_deg)<30 &&
@@ -159,5 +159,71 @@ export function socketDescent(frames, usePixels=true) {
     else finish();
   }
   finish();
-  return {anchors:anchors.length, count};
+  const result={anchors:anchors.length, count};
+  if (usePixels && partialBaseline && base.some(b=>b.pixel!=null)) {
+    result.extended = extendDescent(frames, partialBaseline, base);
+  }
+  return result;
+}
+
+// Continue an established downward movement into partial occlusion only
+// while both irises remain displaced. Each frame must have head-relative
+// and corner-relative evidence. Pixel support must persist in the extension.
+function extendDescent(frames, baseline, base) {
+  const prior = new Set(["socket_down","pixel_down","downward_proxy","downward_sequence","downward_gradual"]);
+  const weak = new Set(["narrow_eyes","angle_boundary","elevation_conflict"]);
+  const visibleEye=(o,k)=>o[k].status==="ok" && o[k].opening>=.10 && o.mesh.lids[k].visible>=.30;
+  let start=null, last=null, pending=[], pixelThrough=null, pixelMs=0, count=0;
+  function finish() {
+    if (pending.length>=3) {
+      const duration=pending.at(-1).end-pending[0].time;
+      if (pending.at(-1).time-pending[0].time>=200 && pixelMs>=duration/2) {
+        for (const f of pending) {
+          f.partialReason=f.reason;
+          Object.assign(f,{reason:"partial_down",raw:"away",support:"borderline"});
+          count++;
+        }
+      }
+    }
+    start=last=pixelThrough=null;
+    pending=[];
+    pixelMs=0;
+  }
+  for (const f of frames) {
+    const o=f.obs;
+    if (last && (f.time!==last.end || f.time<=last.time || f.time-last.time>100)) finish();
+    // socket is present only after the two-eye geometry, visibility,
+    // measurement quality, blink and head-pose checks in socketDescent.
+    if (!f.socket || f.steadyPair || o.passes!=="both" || f.inferred || !o.eyes ||
+        !(f.end>f.time && f.end-f.time<=100) ||
+        Math.min(...f.socket.shift)<.03 ||
+        !sides.every(k=>Number.isFinite(o[k].iris_y) && o[k].iris_y-baseline[k].y>=.035 && o[k].opening<=baseline[k].opening*.7) ||
+        !sides.some(k=>visibleEye(o,k))) {
+      finish();
+      continue;
+    }
+    if (f.raw==="away" && prior.has(f.reason)) {
+      if (pending.length) finish();
+      start??=f.time;
+    } else if (f.raw==="uncertain" && weak.has(f.reason) && start!=null && f.time-start>=300) {
+      const supported=sides.some((k,i)=>visibleEye(o,k) &&
+        base[i].pixel!=null && o.pixels?.[k]?.quality>=.25 &&
+        Number.isFinite(o.pixels[k].y) && o.pixels[k].y-base[i].pixel>=.04);
+      pixelThrough??=f.time;
+      if (supported) {
+        pixelMs+=f.end-f.time;
+        pixelThrough=f.end;
+      } else if (f.end-pixelThrough>250) {
+        finish();
+        continue;
+      }
+      pending.push(f);
+    } else {
+      finish();
+      continue;
+    }
+    last=f;
+  }
+  finish();
+  return count;
 }

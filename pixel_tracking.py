@@ -5,7 +5,7 @@ import cv2
 import numpy as np
 
 
-def dark_center(rgb, corners):
+def dark_center(rgb, corners, *, preprocess=None):
     """Return an intensity centroid in a roll-normalized eye, or abstain."""
     a, b, upper, lower = corners
     axis = b - a
@@ -29,6 +29,8 @@ def dark_center(rgb, corners):
     if x < 0 or y < 0 or x2 > cols or y2 > height:
         return None
     patch = cv2.cvtColor(rgb[y:y2, x:x2], cv2.COLOR_RGB2GRAY)
+    if preprocess is not None:
+        patch = preprocess(patch)
     yy, xx = np.ogrid[y:y2, x:x2]
     u = ((xx+0.5-center[0])*axis[0] + (yy+0.5-center[1])*axis[1])/width**2
     v = ((xx+0.5-center[0])*down[0] + (yy+0.5-center[1])*down[1])/width**2

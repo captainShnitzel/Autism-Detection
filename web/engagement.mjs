@@ -73,7 +73,7 @@ function supportedDeparture(prior, gap, away, bySpan) {
     !missing.some(f => f.raw === "toward" && f.support === "two_eyes");
 }
 
-export function trackEngagement(spans, bySpan, shortGapMs, allowRecovery) {
+export function trackEngagement(spans, bySpan, shortGapMs, allowRecovery, supportedOnly=false) {
   const intervals = [];
   const events = [];
   const candidates = [];
@@ -102,7 +102,7 @@ export function trackEngagement(spans, bySpan, shortGapMs, allowRecovery) {
         const interval = intervals.at(-1);
         const supported = gap && !brief && supportedDeparture(prior, gap, span, bySpan);
         if (supported) recovered.push({startMs: gap.startMs, endMs: gap.endMs});
-        const recover = allowRecovery && gap && !brief;
+        const recover = allowRecovery && gap && !brief && (!supportedOnly || supported);
         if (gap && !brief && !supported) candidates.push({startMs: gap.startMs, endMs: gap.endMs});
         if (!gap || brief || recover) {
           const event = {startMs: span.startMs, endMs: span.endMs};
@@ -142,7 +142,7 @@ export function confirmReturns(spans, bySpan, verifyOpening=false) {
     if (kind==="away") {
       needsReturn=true;
       const downMs = frames.reduce((ms,f)=>ms+
-        (f.reason==="socket_down" ? Math.min(100, f.end-f.time) : 0),0);
+        (["socket_down","partial_down"].includes(f.reason) ? Math.min(100, f.end-f.time) : 0),0);
       afterDescent = downMs >= (span.endMs-span.startMs)/2;
     }
     if (kind==="toward" && needsReturn) {

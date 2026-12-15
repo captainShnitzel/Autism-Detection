@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Gaze Review v0.1.17</title>
+  <title>Gaze Review v0.1.18</title>
   <link rel="stylesheet" href="/style.css">
   <script type="module" src="/app.mjs"></script>
 </head>
 <body>
   <header class="page-header">
-    <h1>Gaze Review <small>v0.1.17</small></h1>
+    <h1>Gaze Review <small>v0.1.18</small></h1>
     <div class="open-actions">
       <form id="path-form" class="path-form">
         <input id="source-path" aria-label="Local video path" placeholder="Paste a local video path" autocomplete="off" spellcheck="false" required>
@@ -114,15 +114,29 @@
             <label>Rolling rate window (s)<input id="rolling" type="number" min="1" max="600" step="0.001" value="15" required disabled></label>
           </form>
           <div class="compare-form estimates">
+            <div class="button-row">
+              <button type="button" class="primary" id="try-review" disabled>Try v0.1.18</button>
+              <button type="button" class="secondary" id="restore-control" disabled>v0.1.17 defaults</button>
+            </div>
+            <span class="muted" id="preset-note">Compare near-camera estimates on the same measurements. Both presets keep your calibration windows.</span>
             <label>Eye direction
               <select id="estimator" disabled>
                 <option value="legacy">v0.1.16 blend</option>
+                <option value="geometry">3D geometry without ray correction</option>
                 <option value="adaptive">Adaptive 3D blend</option>
                 <option value="independent">3D first</option>
               </select>
             </label>
             <label class="check"><input id="socket-down" type="checkbox" disabled> Use head-relative downward tracking</label>
-            <span class="muted" id="model-note"></span>
+            <label class="check"><input id="partial-down" type="checkbox" disabled> Continue downward looks with partial iris visibility</label>
+            <label>Departures after gaps over 150 ms
+              <select id="recover" disabled>
+                <option value="all">Count all transitions</option>
+                <option value="supported">Count supported transitions only</option>
+                <option value="none">Exclude all long gaps</option>
+              </select>
+            </label>
+            <span class="muted" id="model-note" role="status"></span>
             <details id="camera-settings">
               <summary>Calibrate from confirmed camera looks</summary>
               <p>Use stable, open-eye intervals of at least 0.3 s, ideally at different head angles. Enter seconds or mm:ss. Use separate times for scoring.</p>
@@ -148,8 +162,6 @@
             <label class="check"><input id="downward" type="checkbox" checked disabled> Estimate downward looks from both eyes, with or without a head dip</label>
             <span class="muted">A dashed pink arrow simulates a downward look. Its length is illustrative. Solid pink shows the geometric estimate.</span>
             <span id="cue-note" class="muted"></span>
-            <label class="check"><input id="recover" type="checkbox" checked disabled> Count Toward → Uncertain → Away across gaps of any length</label>
-            <span class="muted">The first observed away frame is marked. Uncertain time stays excluded from gaze time. Clear to exclude gaps over 150 ms.</span>
           </div>
           <dl class="metrics" id="metrics">
             <div><dt>Gaze time</dt><dd id="gaze-time">—</dd></div>
@@ -200,10 +212,10 @@
           </details>
           <details id="gap-list" hidden>
             <summary id="gap-summary">Gaps with endpoint evidence only</summary>
-            <p class="muted panel-note">The two states are visible, but tracking during the gap is insufficient to verify the turn. The gap setting controls inclusion.</p>
+            <p id="gap-note" class="muted panel-note"></p>
             <div class="interval-table">
               <table>
-                <thead><tr><th>Last look ended</th><th>Away resumed</th><th>Gap</th></tr></thead>
+                <thead><tr><th>Review from</th><th>Look ended</th><th>Away resumed</th><th>Gap</th></tr></thead>
                 <tbody id="gap-rows"></tbody>
               </table>
             </div>

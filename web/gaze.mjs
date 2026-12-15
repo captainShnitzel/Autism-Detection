@@ -459,7 +459,7 @@ function confirmProfiles(frames, reference) {
 export function detectGaze(samples, durationMs, referenceId = "camera", observations = [], useDownward = true, allowRecovery = true, usePitchTie = true, useFusion = true, useMesh = true, options = {}) {
   // Preserve the original measurements for instant A/B review.
   let meshHeads=0, meshPairs=0, fittedHeads=0;
-  const requested = ["adaptive","independent"].includes(options.estimator) ? options.estimator : "legacy";
+  let requested = ["adaptive","independent","geometry"].includes(options.estimator) ? options.estimator : "legacy";
   let candidates=0, conflicts=0, recoveredDirections=0;
   if (useMesh) {
     observations = observations.map((o,i)=>{
@@ -471,6 +471,7 @@ export function detectGaze(samples, durationMs, referenceId = "camera", observat
       if (fitActive) fittedHeads++;
       return {...o,mesh:model,meshActive:true,fitActive,head:{...o.head,yaw_deg:model.head[0],pitch_deg:model.head[1]}};
     });
+    if (!fittedHeads && requested==="geometry") requested="legacy";
     samples = samples.map((row,i)=>{
       const o=observations[i], pair=o?.mesh?.gaze;
       if (requested!=="legacy" && options.fit!==false &&
@@ -481,6 +482,18 @@ export function detectGaze(samples, durationMs, referenceId = "camera", observat
           reason:o.reason==="subject_rejected" ? o.reason : "head_conflict",
           directionSource:"tracking_conflict"};
         return [row[0]];
+      }
+      // Keep the model for pose, binocular visibility and descent. Do not
+      // rotate the original direction toward either set of fitted eye rays.
+      if (requested==="geometry" && options.fit!==false) {
+        if (o?.passes==="conflict") return [row[0]];
+        if (o?.meshActive && o.timestamp_ms===row[0]) {
+          o.directionSource=row.length===3 ? "original" : "missing";
+          if (pair?.length===2 && row.length===3) {
+            o.modelDelta=Math.hypot(pair[0]-row[1],pair[1]-row[2]);
+          }
+        }
+        return row;
       }
       if (o?.fitActive && requested!=="legacy") {
         const d=chooseDirection(row,o,requested);
@@ -520,7 +533,7 @@ export function detectGaze(samples, durationMs, referenceId = "camera", observat
   const {frames, baseline, calibration} = evidence(samples, observations, durationMs, references[referenceId], useDownward, usePitchTie);
   const fusion = data ? resolve(frames, data, useDownward, (settings.binocularCamera + settings.away)/2) : null;
   if (fittedHeads && referenceId==="camera") confirmStablePair(frames,samples);
-  const socket = options.socketDown && fittedHeads && baseline ? socketDescent(frames, useFusion) : null;
+  const socket = options.socketDown && fittedHeads && baseline ? socketDescent(frames, useFusion, options.partialDown ? baseline : null) : null;
   for (const [i,f] of frames.entries()) {
     if (f.obs?.directionSource==="model_conflict" && f.raw==="uncertain") f.reason="model_conflict";
     if (bias?.active && samples[i].length===3) f.fusedAngles=samples[i];
@@ -598,11 +611,13 @@ export function detectGaze(samples, durationMs, referenceId = "camera", observat
     focus=focus.filter(s=>gazeAt(reviewed.spans,s.startMs)?.kind==="toward");
     for (const f of frames) if (f.kind!=="toward" && f.focused) f.focused=false;
   }
-  const result = trackEngagement(reviewed.spans, reviewed.bySpan, settings.maxTransitionGapMs, allowRecovery);
+  const gapPolicy = !allowRecovery ? "none" : options.supportedGapsOnly ? "supported" : "all";
+  const result = trackEngagement(reviewed.spans, reviewed.bySpan, settings.maxTransitionGapMs,
+    allowRecovery, gapPolicy==="supported");
   markDepartures(result.events, frames);
   if (options.enhancedMotion) enhanceMotion(frames);
   const observableMs = reviewed.spans.reduce((ms, s) => ms + (s.kind === "uncertain" ? 0 : s.endMs - s.startMs), 0);
-  return {durationMs, meshHeads, meshPairs, fittedHeads, returnCheck, rejected:reviewed.rejected,
+  return {durationMs, gapPolicy, meshHeads, meshPairs, fittedHeads, returnCheck, rejected:reviewed.rejected,
     estimator:fittedHeads ? requested : "legacy", candidatesUsed:candidates, conflicts, recoveredDirections,
     cameraBias:bias, socket, enhancedMotion:Boolean(options.enhancedMotion),
     fusion, pitchTieActive: Boolean(calibration && usePitchTie), spans:reviewed.spans, focus, ...result, frames, inferredMs, baseline,

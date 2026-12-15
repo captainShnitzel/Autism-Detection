@@ -1,4 +1,4 @@
-# Gaze Review v0.1.17
+# Gaze Review v0.1.18
 
 Gaze Review estimates when a person looks toward or away from a chosen reference. It reads the full recording in presentation order and overlays results on the original video. This is an experimental research aid. The output cannot establish eye contact with a specific person or provide a diagnosis.
 
@@ -11,6 +11,21 @@ Gaze Review estimates when a person looks toward or away from a chosen reference
 5. Use **Near camera** when the target is near the lens. Other presets are approximate fixed offsets. The selected target and rolling window are saved with the project. Changing either does not require a new video pass.
 
 The 15-second window affects the rolling chart only. Click a marker or a timestamp to inspect the recording. Dot size, opacity and the overlay switch affect only the player.
+
+## Test v0.1.18 on a saved clip
+
+Select **Near camera** and **Try v0.1.18** in the Full clip panel. Compare with **v0.1.17 defaults**, or change one control at a time. The new preset is optional. It needs a fitted eye model and reuses the v0.1.17 track (format 12). Both buttons keep the chosen target, camera calibration intervals, reference labels and rolling window. Opening a different recording or reloading restores the original detector settings.
+
+| Change in the new preset | Effect |
+| --- | --- |
+| **3D geometry without ray correction** | Retain the fitted head, eye sockets, lid visibility and binocular stability checks. Use the original gaze angles before pixel fusion and manual calibration. The fitted eye rays remain available for inspection. They cannot supply a missing direction in this mode. |
+| **Use head-relative downward tracking** | Enable the v0.1.17 downward detector. |
+| **Continue downward looks with partial iris visibility** | Extend an established downward look through sustained narrowing when both iris positions are still measured. A dashed arrow indicates a direction category. Its angle is illustrative. Requires head-relative tracking and pixel fusion. |
+| **Count supported transitions only** | Keep brief gaps and supported longer gaps in the event count. Send the remaining long gaps to **Gaps held for review**. Select the first timestamp to inspect the preceding second. |
+
+The continuation rule requires at least 300 ms of uninterrupted downward evidence followed by at least 200 ms of weaker readings. At each step both passes must agree, both irises must remain lower relative to the eye corners and the fitted sockets, and at least one usable eye must have 30% estimated iris visibility. A downward shift of the dark center in an eligible eye must cover at least half the extension. The rule stops after 250 ms without pixel support. A blink, lost fit, missing eye position or timestamp step over 100 ms breaks the sequence. The same landmarks contribute to several checks, and a prolonged squint can still fool the detector.
+
+Frame CSV records the category as `partial_down`, preserves the earlier reason in `prior_partial_evidence`, and leaves the measured gaze vector empty for those frames. The summary and comparison exports include `gap_policy` and `partial_down_active`. Counting fewer events by withholding weak gaps can also discard real departures. Check sensitivity across the three tolerances and verify what the annotator marked before selecting a default for another recording.
 
 ## Review the same clip with different estimates
 
@@ -67,7 +82,7 @@ With **Near camera**, toggle **Combine eye pixels and landmarks** to compare bot
 
 The app estimates a dark iris/pupil center inside each eye using contrast, eye corners and lids. At least 30 usable open-eye samples spanning one second establish typical differences between the pixel and mesh estimates. This calibration assumes one subject. It cannot establish where the lens is from unlabeled footage. Agreement, contrast, eye size and head angle control correction strength, capped at 5° per axis. A persistent saturated region below the eyes can strengthen a downward cue only when both eyes shift down, lids lower and the landmark cue already indicates a conflict. The region can be clothing or background.
 
-A two-state temporal model estimates switching frequency from strong adjacent readings. It can revise weak angular runs up to 250 ms bracketed by agreeing evidence. Missing eyes and blinks interrupt this step. The event counter still counts toward → uncertain → away once and records the gap separately. Reference timestamps are used only for comparison. The Toward start column checks the same timestamps against toward intervals beginning after time zero, including those following tracking gaps. It is independent of the disengagement score.
+A two-state temporal model estimates switching frequency from strong adjacent readings. It can revise weak angular runs up to 250 ms bracketed by agreeing evidence. Missing eyes and blinks interrupt this step. By default the event counter counts toward → uncertain → away once and records the gap separately. Reference timestamps are used only for comparison. The Toward start column checks the same timestamps against toward intervals beginning after time zero, including those following tracking gaps. It is independent of the disengagement score.
 
 Expand **Frame evidence and performance** to see calibration counts and a time-weighted angular heatmap. Its center is the camera axis. Colors scale to the busiest bin in each run. The frame CSV keeps original yaw and pitch alongside corrected angles, pixel coordinates in eye widths, normalized region coordinates and fusion weight. Simulated arrows are excluded from the map.
 
@@ -77,7 +92,7 @@ The blue arrow projects estimated head direction from the nose or recovered head
 
 Open **Frame evidence and performance** for both vectors and motion estimates. The frame CSV also includes speeds, dispersion and movement flags. The detector measures 21 points per eye. Two corners set scale and rotation. Seven points per lid define quadratic curves evaluated at the iris. The reported center and two opposite rim midpoints give a median iris position. Poorly fitting contours receive lower weight or are rejected. The nose, forehead and chin support tracking and the face transform supplies head rotation. The overlay still draws a subset to keep the eyes visible.
 
-The first run after upgrading recomputes measurements using track format 12. CPU, WebGL and crop retries use the same landmark set. The frame CSV reports iris diameter, center disagreement and lid fit error as fractions of eye width. The player converts errors to pixels. These measure geometric consistency and cannot establish true gaze accuracy. The original mesh coordinates come from the same model, so even perfect agreement can coexist with an incorrect gaze estimate. Pose recovery uses the nose, ears, shoulders and hips when available.
+Recordings last processed before v0.1.17 need one pass to update to track format 12. CPU, WebGL and crop retries use the same landmark set. The frame CSV reports iris diameter, center disagreement and lid fit error as fractions of eye width. The player converts errors to pixels. These measure geometric consistency and cannot establish true gaze accuracy. The original mesh coordinates come from the same model, so even perfect agreement can coexist with an incorrect gaze estimate. Pose recovery uses the nose, ears, shoulders and hips when available.
 
 The three trackers in `web/motion.mjs` use video timestamps. Head speed uses yaw and pitch, and iris speed uses offsets relative to eye width. Speeds use a 60–120 ms baseline and reset on missing inputs, source changes or steps over 100 ms. A stable direction spans at least 200 ms with at most 6° dispersion. A stable toward interval establishes a temporary fixation reference.
 
@@ -98,7 +113,7 @@ Expand **Frame evidence and performance** to inspect head yaw, pitch, roll, each
 
 ## Departures across uncertainty
 
-Purple diamonds mark gaps over 150 ms before an away state. Orange triangles mark counted departures at the first observed away frame. Time within a gap stays uncertain. The exact departure could be anywhere between the end of the last look and that frame. **Supported gaps** have additional tracking evidence. **Gaps with endpoint evidence only** can include long tracking failures or a change of subject. Both count by default. Clear the gap checkbox to exclude both groups from totals, rates, exports of counted events and reference comparison. This resets on opening a clip.
+Purple diamonds mark gaps over 150 ms before an away state. Orange triangles mark counted departures at the first observed away frame. Time within a gap stays uncertain. The exact departure could be anywhere between the end of the last look and that frame. **Supported gaps** have additional tracking evidence. Gaps with evidence only at the endpoints can include long tracking failures or a change of subject. Both groups count by default. Choose **Count supported transitions only** to exclude endpoint-only gaps, or **Exclude all long gaps** to omit both groups from totals, rates, counted events and reference comparison. All groups remain in the transitions export with a counted flag. This resets on opening a clip.
 
 When both tracking passes disagree on the precise angle but each estimates at least 27° of horizontal deviation on the same side as a face yaw of at least 27° relative to the target, the usual duration test can establish away. The player withholds the pink arrow for those conflicting turns. Downward estimates use a separate dashed arrow. Raw angles remain in the frame CSV.
 
@@ -157,6 +172,24 @@ try {
 
 Use `--starts "…"` for a separate onset list, `--camera "…"` for manual calibration intervals, or `--tolerance-ms 500` to change the default ±1 s. Without separate start labels, onset matching is a diagnostic check against departure times. The JSON reports matched, extra and missed events, signed errors, F1, coverage and replay time for each variant. Compare calibrated runs with the control in the same output because both exclude the calibration windows. The elapsed times exclude video processing.
 
+The `control` and `socketDown` results reproduce the earlier settings. Compare `geometryDown`, `partial` and `review` to isolate the effect of continuing a downward look and filtering gaps. The `review` result matches **Try v0.1.18** without manual calibration. With `--camera`, compare `reviewCalibrated` with `controlCalibrated` to reproduce both buttons with the same windows. All variants use the same exclusion mask.
+
+### Test image preprocessing separately
+
+The normal tracker still uses the original eye pixels. To test bilateral smoothing, contrast-limited adaptive histogram equalization (CLAHE) and their combination, run the following inside the previous PowerShell `try` block before the temporary track is removed. The output folder must be new. It contains sensitive measurements, so keep it local and remove it after your analysis.
+
+```powershell
+$variants = Join-Path $env:TEMP ("gaze-patches-" + [guid]::NewGuid())
+.\.venv\Scripts\python.exe -m tools.eye_ablation "$clip" $track.FullName "$variants"
+if ($LASTEXITCODE -ne 0) { throw "Eye patch comparison failed" }
+Get-ChildItem -LiteralPath $variants -Filter *.json.gz | ForEach-Object {
+    Write-Host $_.Name
+    node .\tools\compare.mjs $_.FullName $duration "$marks"
+}
+```
+
+The tool checks the presentation timestamps and reproduces the original pixel measurements before writing variants. Only the grayscale eye patches change. The bilateral filter uses a five-pixel diameter and sigmas of 25 for intensity and 2 for position. CLAHE uses a 2 × 2 grid and a clip limit of 2. The combined variant applies the bilateral filter first. Face landmarks, 3D measurements and tracked color regions stay fixed.
+
 ## GPU and timing
 
 The reverse pass adds processing time. For a faster forward-only run set `$env:GAZE_PASSES = "1"` in VS Code PowerShell before starting the server. Restore both passes with `Remove-Item Env:GAZE_PASSES -ErrorAction SilentlyContinue` and restart. Changing the number of passes invalidates the cached measurements. Check **Frame evidence and performance** for the reverse frame count, crop fits and disagreements.
@@ -182,5 +215,5 @@ After setup, run these checks from the repository root. The JavaScript tests req
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
-node --test tests/gaze.test.mjs tests/validation.test.mjs tests/engagement.test.mjs tests/motion.test.mjs tests/fusion.test.mjs tests/mesh.test.mjs tests/returns.test.mjs tests/directions.test.mjs tests/motion17.test.mjs tests/compare.test.mjs
+node --test tests/gaze.test.mjs tests/validation.test.mjs tests/engagement.test.mjs tests/motion.test.mjs tests/fusion.test.mjs tests/mesh.test.mjs tests/returns.test.mjs tests/directions.test.mjs tests/motion17.test.mjs tests/compare.test.mjs tests/review.test.mjs
 ```

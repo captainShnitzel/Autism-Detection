@@ -32,9 +32,17 @@ export function benchmark(track, {durationMs, departures, starts, cameraInterval
   const adaptive = {...control, estimator: "adaptive"};
   const combined = {...adaptive, socketDown: true};
   const full = {...combined, enhancedMotion: true};
+  const geometry = {...control, estimator: "geometry"};
+  const geometryDown = {...geometry, socketDown: true};
+  const partial = {...geometryDown, partialDown: true};
+  const review = {...partial, supportedGapsOnly: true, enhancedMotion: true};
   const arms = {control, independent: {...control, estimator: "independent"},
-    adaptive, socketDown: {...control, socketDown: true}, combined, full};
-  if (cameraIntervals.length) arms.calibrated = {...full, cameraIntervals};
+    adaptive, socketDown: {...control, socketDown: true}, combined, full, geometry, geometryDown, partial, review};
+  if (cameraIntervals.length) {
+    arms.calibrated = {...full, cameraIntervals};
+    arms.reviewCalibrated = {...review, cameraIntervals};
+    arms.controlCalibrated = {...control, cameraIntervals};
+  }
 
   const variants = {};
   for (const [name, options] of Object.entries(arms)) {
@@ -52,7 +60,8 @@ export function benchmark(track, {durationMs, departures, starts, cameraInterval
       if (label) motionFrames[label] = (motionFrames[label] ?? 0) + 1;
     }
     variants[name] = {
-      options, elapsedMs, cameraBias: r.cameraBias ?? null, observableMs, coverage: observableMs / scoredMs,
+      options, elapsedMs, gapPolicy:r.gapPolicy, endpointOnlyGaps:r.candidates.length,
+      supportedGaps:r.recovered.length, cameraBias: r.cameraBias ?? null, observableMs, coverage: observableMs / scoredMs,
       fullClipCoverage: r.observableMs / durationMs,
       fullClipDiagnostics: {estimator: r.estimator, candidatesUsed: r.candidatesUsed, conflicts: r.conflicts,
         recoveredDirections: r.recoveredDirections, socket: r.socket, motionFrames},
