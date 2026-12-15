@@ -1,0 +1,83 @@
+import {timecode} from "./metrics.mjs";
+
+export const explanations = {
+  no_direction: "No direction measurement",
+  subject_rejected: "Face jumped outside the subject track",
+  no_pose: "No usable body pose",
+  crop_rejected: "Head crop too small or inconsistent",
+  no_profile_consensus: "No agreement across profile views",
+  pose_profile: "Turn estimated from ears and nose",
+  profile_consensus: "Profile views agree",
+  invalid_transform: "Face transform unavailable",
+  steep_pose: "Steep head angle",
+  eyes_unusable: "Neither eye passed the geometry checks",
+  eyes_disagree: "Eye estimates disagree",
+  binocular: "Two usable eyes",
+  monocular: "One usable eye",
+  eye_direction: "Eye and head direction",
+  angle_boundary: "Direction near the decision boundary",
+  angle_consensus: "Matching directions on both sides of a short angular tie",
+  narrow_eyes: "Eyelid opening too small",
+  binocular_margin: "Borderline two-eye estimate",
+  downward_proxy: "Possible downward look from iris and lid movement",
+  profile_pending: "Head turn lacked sustained support",
+  profile_bridge: "Inferred between matching head turns",
+  sustained_turn: "Sustained head turn",
+  too_brief: "Evidence too brief",
+  temporal_hold: "Holding the preceding state through a brief fluctuation",
+};
+
+const angle = v => Number.isFinite(v) ? v.toFixed(1) + "°" : "—";
+const explain = key => explanations[key] || key;
+const eyeInfo = eye => !eye ? "unavailable" : eye.status
+  + (eye.opening == null ? "" : " (" + Math.round(eye.opening * 100) + "% open relative to width)");
+
+export function frameText(frame) {
+  if (!frame) return ["No time-aligned frame", ""];
+  const head = frame.obs?.head;
+  const first = [timecode(frame.time), explain(frame.decision),
+    frame.reason === frame.decision ? "" : explain(frame.reason),
+    "offset " + angle(frame.offset), "filtered " + angle(frame.filtered)].filter(Boolean);
+  const second = [explain(frame.obs?.reason), head?.source?.replaceAll("_", " "),
+    "yaw " + angle(head?.yaw_deg), "pitch " + angle(head?.pitch_deg), "roll " + angle(head?.roll_deg),
+    "Right eye " + eyeInfo(frame.obs?.right), "Left eye " + eyeInfo(frame.obs?.left)];
+  return [first.join(" · "), second.filter(Boolean).join(" · ")];
+}
+
+const eyeKeys = ["status", "width_px", "opening", "horizontal", "vertical", "iris_y"];
+const bodyKeys = ["center_x", "center_y", "shoulder_span_px", "min_visibility",
+  "nose_shift", "torso_px", "torso_roll_deg", "crop_basis"];
+
+export function frameCsv(track, result, reference) {
+  const headings = ["timecode", "time_ms", "end_ms", "reference", "downward_cue_active",
+    "state", "decision", "instantaneous", "evidence", "support", "inferred", "measurement",
+    "yaw_deg", "pitch_deg", "offset_deg", "filtered_deg", "head_source",
+    "head_yaw_deg", "head_pitch_deg", "head_roll_deg", "eyes_used",
+    ...["right", "left"].flatMap(side => eyeKeys.map(key => side + "_" + key)),
+    ...bodyKeys.map(key => "body_" + key)];
+  const rows = result.frames.map((f, index) => {
+    const o = f.obs;
+    const head = o?.head;
+    const [, yaw, pitch] = track.gaze[index];
+    return [timecode(f.time), f.time, f.end, reference, Boolean(result.baseline),
+      f.kind, f.decision, f.raw, f.reason, f.support, f.inferred, o?.reason, yaw, pitch,
+      f.offset, f.filtered, head?.source, head?.yaw_deg, head?.pitch_deg,
+      head?.roll_deg, o?.eyes?.eyes_used ?? 0,
+      ...[o?.right, o?.left].flatMap(eye => eyeKeys.map(key => eye?.[key])),
+      ...bodyKeys.map(key => o?.body?.[key])];
+  });
+  return [headings, rows];
+}
+
+export function runCsv(summary) {
+  const {timingsSeconds, ...values} = summary;
+  return [["metric", "value"], [...Object.entries(values),
+    ...Object.entries(timingsSeconds ?? {}).map(([name, seconds]) => [name + "_seconds", seconds])]];
+}
+
+export function comparisonCsv(scores, reference, downward) {
+  return [["gaze_reference", "downward_cue_active", "tolerance_ms", "status", "expected_ms",
+    "detected_ms", "signed_error_ms", "tp", "fp", "fn", "precision", "recall", "f1", "mae_ms"],
+    scores.flatMap(s => s.rows.map(row => [reference, downward, s.toleranceMs, row.status,
+      row.expectedMs, row.detectedMs, row.errorMs, s.tp, s.fp, s.fn, s.precision, s.recall, s.f1, s.maeMs]))];
+}

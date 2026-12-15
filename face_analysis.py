@@ -1,5 +1,6 @@
 import gzip
 import hashlib
+import importlib.metadata
 import importlib.util
 import json
 import os
@@ -7,12 +8,12 @@ import subprocess
 import sys
 from contextlib import contextmanager
 from dataclasses import asdict
-
-import gpu_backend
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import perf_counter
 from urllib.request import urlopen
 
+import gpu_backend
 from observations import FrameObservation
 
 MODEL_PATH = Path(__file__).resolve().parent / "models" / "face_landmarker.task"
@@ -30,7 +31,7 @@ POSE_SHA256 = (
     "59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a"
 )
 
-GAZE_TRACK_VERSION = 5
+GAZE_TRACK_VERSION = 6
 
 # Corners, eyelids and iris points, plus the nose tip for visual orientation.
 LANDMARKS = (33, 133, 159, 145, 263, 362, 386, 374, 468, 469, 470, 471, 472,
@@ -41,8 +42,13 @@ def setup_available(model_path):
 
     modules = ("av", "mediapipe", "numpy", "cv2", "websockets")
 
+    try:
+        installed = importlib.metadata.version("mediapipe")
+    except importlib.metadata.PackageNotFoundError:
+        return False
     return (
-        model_path.is_file()
+        installed == gpu_backend.VERSION
+        and model_path.is_file()
         and model_path.with_name(POSE_PATH.name).is_file()
         and all(
             importlib.util.find_spec(module) is not None
@@ -122,11 +128,13 @@ def analysis_models(model_path, use_gpu):
 
 
 def analyze_face(video_path, model_path, update_progress, use_gpu=False):
+    started = perf_counter()
     import av
+    import cv2
     import mediapipe as mp
     import numpy as np
     from gaze_features import follow_subject, measure_frame
-    from head_recovery import head_crop, head_center, recover_head
+    from head_recovery import head_crop, locate_body, pose_profile, recover_head
 
     model_hash = hashlib.sha256(model_path.read_bytes()).hexdigest()
     samples = []
@@ -138,6 +146,12 @@ def analyze_face(video_path, model_path, update_progress, use_gpu=False):
     next_progress_ms = 0
     subject = None
     last_subject_ms = None
+    timings = dict.fromkeys(("decode", "pixels", "face", "features", "pose", "recovery", "records"), 0.0)
+    pose_frames = 0
+    crop_frames = 0
+    pose_profiles = 0
+    rotations = {90: cv2.ROTATE_90_COUNTERCLOCKWISE, 180: cv2.ROTATE_180,
+                 270: cv2.ROTATE_90_CLOCKWISE}
     with av.open(str(video_path)) as source:
         if not source.streams.video:
             raise ValueError("The file has no video stream.")
@@ -147,19 +161,28 @@ def analyze_face(video_path, model_path, update_progress, use_gpu=False):
         decoder.thread_type = "AUTO"
         duration_ms = (source.duration or 0) * 1000 / av.time_base
         with analysis_models(model_path, use_gpu) as (landmarker, pose, retry, renderer):
+            tick = perf_counter()
+            timings["initialization"] = tick - started
             for frame in source.decode(video=0):
+                now = perf_counter()
+                timings["decode"] += now - tick
+                tick = now
                 if frame.time is None:
                     continue
                 timestamp_ms = round((frame.time - origin_seconds) * 1000)
                 if timestamp_ms <= previous_ms:
                     continue
                 previous_ms = timestamp_ms
-                rgb = frame.to_ndarray(format="rgb24")
+                rgb = frame.to_ndarray(format="rgba" if use_gpu else "rgb24")
                 rotation = frame.rotation % 360
-                if rotation in (90, 180, 270):
-                    rgb = np.ascontiguousarray(np.rot90(rgb, k=int(rotation // 90)))
-                image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
+                if rotation in rotations:
+                    rgb = cv2.rotate(rgb, rotations[rotation])
+                image = rgb if use_gpu else mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
+                now = perf_counter()
+                timings["pixels"] += now - tick
                 result = landmarker.detect_for_video(image, timestamp_ms)
+                tick = perf_counter()
+                timings["face"] += tick - now
                 sample = [timestamp_ms]
                 if last_subject_ms is not None and timestamp_ms - last_subject_ms >= 500:
                     subject = None
@@ -168,7 +191,7 @@ def analyze_face(video_path, model_path, update_progress, use_gpu=False):
                 landmarks = result.face_landmarks[0] if result.face_landmarks else None
                 region = follow_subject(landmarks, subject, width, height) if landmarks else None
                 direction = None
-                observation = FrameObservation(timestamp_ms)
+                observation = FrameObservation(timestamp_ms, reason="subject_rejected")
                 if landmarks is not None and region is not None:
                     subject = region
                     last_subject_ms = timestamp_ms
@@ -186,23 +209,32 @@ def analyze_face(video_path, model_path, update_progress, use_gpu=False):
                     )
 
                 # The face track already locates the head. Run body pose only on misses.
+                now = perf_counter()
+                timings["features"] += now - tick
                 center = None
                 if landmarks is None:
-                    poses = pose.detect_for_video(image, timestamp_ms).pose_landmarks
-                    center = head_center(poses)
-                    crop = head_crop(
-                        rgb,
-                        poses,
-                        subject
-                    )
-
-                    head = recover_head(crop, retry)
-
-                    if head is not None:
-                        observation = FrameObservation(
-                            timestamp_ms,
-                            head=head
-                        )
+                    pose_frames += 1
+                    pose_result = pose.detect_for_video(image, timestamp_ms)
+                    body = locate_body(pose_result.pose_landmarks, width, height)
+                    tick = perf_counter()
+                    timings["pose"] += tick - now
+                    crop = head_crop(rgb, body, subject)
+                    head = None
+                    if crop is not None and body is not None:
+                        center = [body.center_x, body.center_y]
+                        head = pose_profile(body, pose_result.pose_world_landmarks)
+                        if head is not None:
+                            pose_profiles += 1
+                        else:
+                            crop_frames += 1
+                            head = recover_head(crop, retry)
+                    reason = ("pose_profile" if head and head.source == "pose_profile" else
+                              "profile_consensus" if head is not None else
+                              "no_pose" if body is None else
+                              "crop_rejected" if crop is None else "no_profile_consensus")
+                    observation = FrameObservation(timestamp_ms, head=head, body=body, reason=reason)
+                    now = perf_counter()
+                    timings["recovery"] += now - tick
                 head_centers.append(center)
                 samples.append(sample)
                 gaze.append([timestamp_ms, *direction] if direction is not None else [timestamp_ms])
@@ -211,6 +243,8 @@ def analyze_face(video_path, model_path, update_progress, use_gpu=False):
                     update_progress(timestamp_ms, min(99, round(100 * timestamp_ms / duration_ms))
                                     if duration_ms else None)
                     next_progress_ms = timestamp_ms + 500
+                tick = perf_counter()
+                timings["records"] += tick - now
 
     if not samples:
         raise ValueError("The video contained no decodable frames with timestamps.")
@@ -224,7 +258,23 @@ def analyze_face(video_path, model_path, update_progress, use_gpu=False):
         "observations": observations,
         "headCenters": head_centers,
     }
-    return summary, gzip.compress(json.dumps(payload, separators=(",", ":")).encode(), compresslevel=4)
+    tick = perf_counter()
+    compressed = gzip.compress(json.dumps(
+        payload, separators=(",", ":"), allow_nan=False
+    ).encode(), compresslevel=4)
+    timings["compression"] = perf_counter() - tick
+    summary.update({
+        "timingsSeconds": {name: round(value, 4) for name, value in timings.items()},
+        "poseFrames": pose_frames, "cropFrames": crop_frames, "poseProfiles": pose_profiles,
+        "poseSha256": hashlib.sha256(model_path.with_name(POSE_PATH.name).read_bytes()).hexdigest(),
+        "devicePreference": os.environ.get("GAZE_DEVICE", "auto").lower(),
+    })
+    if use_gpu:
+        tasks = (landmarker, pose, retry)
+        summary["gpuRuntime"] = gpu_backend.VERSION
+        summary["pixelBytes"] = sum(task.pixel_bytes for task in tasks)
+        summary["webTaskMs"] = round(sum(task.web_ms for task in tasks), 2)
+    return summary, compressed
 
 
 def run_face_worker(video_path, model_path, update_progress):

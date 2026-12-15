@@ -27,20 +27,39 @@ socket.onopen = async () => {
       runningMode: "VIDEO",
     });
     const retry = await face("IMAGE");
+    // Match Python's overlay points, eye measurements and subject checks.
+    const required = [1, 10, 152, 33, 133, 159, 145, 263, 362, 386, 374,
+      468, 469, 470, 471, 472, 473, 474, 475, 476, 477];
+    let primaryFrame = null;
+    let primaryTime = -1;
     socket.onmessage = ({data}) => {
       try {
         const [task, width, height, time] = new Uint32Array(data, 0, 4);
-        const image = new ImageData(new Uint8ClampedArray(data, 16), width, height);
+        const start = performance.now();
         if (task === 1) {
-          const result = pose.detectForVideo(image, time);
-          send({poses: result.landmarks.map(points => points.map(p => [p.x, p.y]))});
+          if (time !== primaryTime || primaryFrame?.width !== width || primaryFrame?.height !== height) {
+            throw Error("Pose request has no matching primary frame");
+          }
+          const result = pose.detectForVideo(primaryFrame, time);
+          send({poses: result.landmarks.map(points => points.map(p => [p.x, p.y, p.visibility])),
+            world: result.worldLandmarks.map(points => points.map(p => [p.x, p.y, p.z])),
+            ms: performance.now() - start});
           return;
+        }
+        const image = new ImageData(new Uint8ClampedArray(data, 16), width, height);
+        if (task === 0) {
+          primaryFrame = image;
+          primaryTime = time;
         }
         const result = task === 0 ? primary.detectForVideo(image, time) : retry.detect(image);
         const points = result.faceLandmarks[0];
+        const matrix = result.facialTransformationMatrixes[0]?.data;
+        const ids = task === 0 ? required : [1];
         send({
-          points: points?.map(p => [p.x, p.y]),
-          matrix: result.facialTransformationMatrixes[0]?.data,
+          count: points?.length ?? 0,
+          points: points ? ids.map(i => [i, points[i].x, points[i].y]) : [],
+          matrix: matrix && Array.from(matrix),
+          ms: performance.now() - start,
         });
       } catch (error) {
         fail(error);

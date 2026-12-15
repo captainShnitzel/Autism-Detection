@@ -18,6 +18,8 @@ from projects import ProjectError, Projects, VIDEO_TYPES, file_identity
 
 WEB = Path(__file__).resolve().parent / "web"
 ASSETS = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/css"),
+          "/validation.mjs": ("validation.mjs", "text/javascript"),
+          "/diagnostics.mjs": ("diagnostics.mjs", "text/javascript"),
           "/app.mjs": ("app.mjs", "text/javascript"), "/metrics.mjs": ("metrics.mjs", "text/javascript"),
           "/charts.mjs": ("charts.mjs", "text/javascript"), "/gaze.mjs": ("gaze.mjs", "text/javascript")}
 PICKER = """
@@ -44,13 +46,17 @@ class Analysis:
         project = self.projects.read(project_id)
         with self.lock:
             status = self.states.get(project_id, {"phase": "idle"}).copy()
-        if (project["analysis"] or {}).get("gazeTrackVersion") == GAZE_TRACK_VERSION:
-            status = {"phase": "ready", "summary": project["analysis"]}
+        summary = project["analysis"] or {}
+        preference = os.environ.get("GAZE_DEVICE", "auto").lower()
+        if (status["phase"] == "idle"
+                and summary.get("gazeTrackVersion") == GAZE_TRACK_VERSION
+                and summary.get("devicePreference") == preference):
+            status = {"phase": "ready", "summary": summary}
         return status
 
-    def start(self, project_id):
+    def start(self, project_id, force=False):
         status = self.status(project_id)
-        if status["phase"] in {"ready", "running"}:
+        if status["phase"] == "running" or (not force and status["phase"] == "ready"):
             return status
         if not setup_available(self.model):
             raise ProjectError("Run Setup-Face-Analysis.cmd, then restart Gaze Review.")
@@ -58,7 +64,7 @@ class Analysis:
         with self.lock:
             if self.active == project_id:
                 return self.states[project_id].copy()
-            if self.states.get(project_id, {}).get("phase") == "ready":
+            if not force and self.states.get(project_id, {}).get("phase") == "ready":
                 return self.states[project_id].copy()
             if self.active is not None:
                 return {"phase": "waiting"}
@@ -189,7 +195,7 @@ class Handler(BaseHTTPRequestHandler):
         elif route == "/api/review":
             self.send_json(projects.save_review(project_id, data.get("revision"), data.get("review")))
         elif route == "/api/analysis":
-            self.send_json(self.server.analysis.start(project_id))
+            self.send_json(self.server.analysis.start(project_id, force=data.get("force") is True))
         else:
             raise ProjectError("Page not found.", 404)
 

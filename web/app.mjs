@@ -1,5 +1,7 @@
 import {endReasons, rollingRate, summarize, timecode} from "./metrics.mjs";
 import {drawEyeOverlay, drawTimeline, timeAtPointer} from "./charts.mjs";
+import {frameText, frameCsv, runCsv, comparisonCsv} from "./diagnostics.mjs";
+import {parseTimes, tolerances, compareEvents} from "./validation.mjs";
 import {detectGaze, gazeAt, references} from "./gaze.mjs";
 
 const field = id => document.getElementById(id);
@@ -8,11 +10,11 @@ const timeline = field("timeline");
 const reference = field("reference");
 const rolling = field("rolling");
 const metrics = ["gaze-time", "looks", "breaks", "range-rate", "coverage", "gaze-share"];
-const exports = ["export-events", "export-intervals", "export-summary", "export-rate"];
+const exports = ["export-events", "export-intervals", "export-summary", "export-rate", "export-frames", "export-run"];
 const gazeLabels = {toward: "Toward reference", away: "Looking away", uncertain: "Gaze uncertain"};
 const state = {
   project: null, busy: false, faceEnabled: false, phase: "idle", timer: null,
-  durationMs: 0, track: null, result: null, ratePoints: [],
+  run: null, scores: null, durationMs: 0, track: null, result: null, ratePoints: [],
 };
 
 const currentMs = () => Math.round((video.currentTime || 0) * 1000);
@@ -45,6 +47,10 @@ function syncControls() {
   reference.disabled = rolling.disabled = !state.durationMs || state.busy;
   field("show-overlay").disabled = !state.result;
   field("analyze").hidden = !state.faceEnabled || state.phase !== "error";
+  field("rerun").hidden = !state.result || state.phase !== "ready" || !state.faceEnabled;
+  field("rerun").disabled = state.busy;
+  field("compare").disabled = !state.result || state.busy;
+  field("downward").disabled = !state.result || state.busy || reference.value !== "camera";
   for (const id of exports) field(id).disabled = !state.result || state.busy;
 }
 
@@ -60,15 +66,22 @@ function drawOverlay(time = video.currentTime) {
   const tracking = drawEyeOverlay(
     field("overlay"),
     video,
-    visible ? state.track : null,
+    state.track,
     time,
     span?.kind,
     {
+      visible,
       radius: Number(field("marker-size").value),
       opacity: Number(field("marker-opacity").value) / 100,
     }
   );
 
+  const frame = state.result?.frames[tracking?.index];
+  if (field("diagnostics").open) {
+    const [evidence, quality] = frameText(frame);
+    field("frame-evidence").textContent = evidence;
+    field("frame-quality").textContent = quality;
+  }
   const label = field("gaze-label");
 
   label.hidden = !span;
@@ -79,9 +92,8 @@ function drawOverlay(time = video.currentTime) {
 
     const head = tracking?.head;
 
-    const source = head?.source === "profile_retry"
-      ? "profile"
-      : "face";
+    const source = head?.source === "pose_profile" ? "pose estimate"
+      : head?.source === "profile_retry" ? "profile" : "face";
 
     let pose;
 
@@ -93,7 +105,8 @@ function drawOverlay(time = video.currentTime) {
       pose = "head unavailable";
     }
 
-    const text = `${gazeLabels[span.kind]} · ${pose}`;
+    const basis = frame?.inferred ? "inferred" : frame?.support === "borderline" ? "borderline" : "";
+    const text = [gazeLabels[span.kind], basis, pose].filter(Boolean).join(" · ");
 
     if (label.textContent !== text) {
       label.textContent = text;
@@ -130,14 +143,48 @@ function seekButton(ms) {
 
 function renderResults() {
   const result = state.track && state.durationMs
-        ? detectGaze(state.track.gaze, state.durationMs, reference.value, state.track.observations) : null;
+        ? detectGaze(state.track.gaze, state.durationMs, reference.value, state.track.observations,
+          field("downward").checked) : null;
   state.result = result;
   const eventRows = field("event-rows");
   const intervalRows = field("interval-rows");
   eventRows.replaceChildren();
   intervalRows.replaceChildren();
 
+  field("gap-rows").replaceChildren();
+  field("gap-list").hidden = !result?.candidates.length;
+  field("diagnostics").hidden = field("interval-note").hidden = !result;
+  field("cue-note").textContent = "";
   if (result) {
+    const run = state.run;
+    const headed = result.frames.filter(f => f.obs?.head).length;
+    const twoEyes = result.frames.filter(f => f.obs?.eyes?.eyes_used === 2).length;
+    field("cue-note").textContent = reference.value !== "camera" ? "Available for Near camera only."
+      : !field("downward").checked ? "Experimental cue disabled for this review."
+      : result.baseline ? "Experimental cue active. Clear the box to compare."
+      : "Too few open-eye samples for a baseline. Cue inactive.";
+    field("tracking-stats").textContent = [
+      "Head measurements " + percentage(headed, run.processed),
+      "Two usable eyes " + percentage(twoEyes, run.processed),
+      "Inferred profile gaps " + seconds(result.inferredMs) + " s (excluded from coverage)",
+    ].join(" · ");
+    field("timing-stats").textContent = Object.entries(run.timingsSeconds ?? {})
+      .map(([step, duration]) => step + " " + duration.toFixed(2) + " s").join(" · ");
+    field("device-detail").textContent = [
+      "MediaPipe " + run.mediaPipeVersion, run.renderer, run.gpuFallback,
+      run.webTaskMs != null && "Browser tasks " + (run.webTaskMs / 1000).toFixed(2) + " s within the steps above",
+      run.pixelBytes != null && (run.pixelBytes / 1e9).toFixed(2) + " GB local pixel transfer",
+      run.elapsedSeconds && (run.processed / run.elapsedSeconds).toFixed(1) + " frames/s",
+    ].filter(Boolean).join(" · ");
+    field("interval-note").textContent = result.intervals.length +
+      " gaze intervals. Observed starts require a preceding away state. A look can begin before tracking resumes.";
+    field("gap-summary").textContent = "Unconfirmed transitions (" + result.candidates.length + ")";
+    for (const gap of result.candidates) {
+      const row = field("gap-rows").insertRow();
+      row.insertCell().append(seekButton(gap.startMs));
+      row.insertCell().append(seekButton(gap.endMs));
+      row.insertCell().textContent = seconds(gap.endMs - gap.startMs) + " s";
+    }
     const summary = summarize(result.intervals, 0, result.durationMs);
     field("gaze-time").textContent = `${seconds(summary.gazeMs)} s`;
     field("looks").textContent = summary.starts;
@@ -153,7 +200,7 @@ function renderResults() {
       const onset = row.insertCell();
       onset.append(seekButton(event.startMs));
       if (event.gapMs) onset.append(` (after ${event.gapMs} ms gap)`);
-      row.insertCell().textContent = `${seconds(event.endMs - event.startMs)} s`;
+      row.insertCell().textContent = `${seconds(event.endMs - event.startMs - (event.inferredMs ?? 0))} s`;
       row.insertCell().append(seekButton(event.endMs));
     }
     for (const interval of result.intervals) {
@@ -174,6 +221,7 @@ function renderResults() {
   field("event-empty").hidden = Boolean(result?.events.length);
   field("event-empty").textContent = !result ? "Events appear after gaze analysis."
     : result.observableMs ? "No scorable disengagements detected." : "Gaze was uncertain throughout the clip.";
+  if (state.scores) compare();
   field("chart-detail").textContent = "";
   drawOverlay();
   drawChart();
@@ -201,11 +249,11 @@ function analysisFailed(project, error) {
   syncControls();
 }
 
-async function updateAnalysis(start = false) {
+async function updateAnalysis(start = false, force = false) {
   const project = state.project;
   if (!project?.available) return;
   try {
-    const status = await request(`/api/analysis?id=${project.id}`, start && state.faceEnabled ? {} : undefined);
+    const status = await request(`/api/analysis?id=${project.id}`, start && state.faceEnabled ? {force} : undefined);
     if (state.project !== project) return;
     state.phase = status.phase;
     const description = field("face-status");
@@ -216,6 +264,7 @@ async function updateAnalysis(start = false) {
       const track = await request(`/api/track?id=${project.id}`);
       if (state.project !== project) return;
       state.track = track;
+      state.run = status.summary;
       const {processed, backend, renderer, elapsedSeconds, gpuFallback} = status.summary;
       const device = gpuFallback ? "CPU fallback" : backend;
       description.textContent = `Analysis complete · ${processed.toLocaleString()} frames · ${device} · ${elapsedSeconds} s`;
@@ -230,7 +279,7 @@ async function updateAnalysis(start = false) {
         if (status.percent === null) progress.removeAttribute("value");
         else progress.value = status.percent;
       }
-      state.timer = setTimeout(() => updateAnalysis(retry), 700);
+      state.timer = setTimeout(() => updateAnalysis(retry, retry && force), 700);
     } else if (status.phase === "error") {
       analysisFailed(project, new Error(status.message));
     } else if (!state.faceEnabled) {
@@ -247,6 +296,9 @@ function showProject(project) {
   clearTimeout(state.timer);
   video.pause();
   state.project = project;
+  clearComparison(true);
+  state.run = null;
+  field("downward").checked = true;
   state.durationMs = 0;
   state.track = null;
   state.phase = "idle";
@@ -319,7 +371,9 @@ async function saveSettings() {
 }
 
 function exportCsv(filename, headings, rows) {
-  const line = values => values.map(value => `"${String(value ?? "").replaceAll('"', '""')}"`).join(",");
+  // Treat error strings from external runtimes as text in spreadsheets.
+  const safeValue = value => typeof value === "string" && /^[-=+@]/.test(value) ? "'" + value : value;
+  const line = values => values.map(value => `"${String(safeValue(value) ?? "").replaceAll('"', '""')}"`).join(",");
   const blob = new Blob(["\ufeff", [headings, ...rows].map(line).join("\r\n"), "\r\n"], {type: "text/csv;charset=utf-8"});
   const url = URL.createObjectURL(blob);
   const download = document.createElement("a");
@@ -328,6 +382,65 @@ function exportCsv(filename, headings, rows) {
   download.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+
+function clearComparison(resetInput = false) {
+  if (resetInput) field("reference-times").value = "";
+  state.scores = null;
+  field("score-rows").replaceChildren();
+  field("match-rows").replaceChildren();
+  field("comparison").hidden = field("export-comparison").disabled = true;
+  field("compare-status").textContent = "";
+}
+
+function renderMatches() {
+  if (!state.scores) return;
+  const score = state.scores.find(s => s.toleranceMs === Number(field("tolerance").value));
+  const rows = field("match-rows");
+  rows.replaceChildren();
+  for (const item of score.rows) {
+    const row = rows.insertRow();
+    row.dataset.status = item.status;
+    for (const ms of [item.expectedMs, item.detectedMs]) {
+      row.insertCell().append(ms == null ? "—" : seekButton(ms));
+    }
+    row.insertCell().textContent = item.errorMs ?? "—";
+    row.insertCell().textContent = item.status;
+  }
+  field("compare-status").textContent = "One-to-one matching at ±" + score.toleranceMs / 1000 +
+    " s. " + (score.tp ? "Mean absolute timing error " + Math.round(score.maeMs) + " ms." : "No matches.");
+}
+
+function compare() {
+  clearComparison();
+  if (!state.result) return;
+  try {
+    const times = parseTimes(field("reference-times").value, state.durationMs);
+    state.scores = tolerances.map(ms => compareEvents(state.result.events, times, ms));
+    for (const score of state.scores) {
+      const row = field("score-rows").insertRow();
+      for (const value of [score.toleranceMs / 1000, score.tp, score.fp, score.fn,
+        rateText(score.precision), rateText(score.recall), rateText(score.f1)]) {
+        row.insertCell().textContent = value;
+      }
+    }
+    field("comparison").hidden = field("export-comparison").disabled = false;
+    renderMatches();
+  } catch (error) {
+    field("compare-status").textContent = error.message;
+  }
+}
+
+field("compare-form").onsubmit = event => { event.preventDefault(); compare(); };
+field("clear-comparison").onclick = () => clearComparison(true);
+field("tolerance").onchange = renderMatches;
+field("reference-times").oninput = () => clearComparison();
+field("downward").onchange = renderResults;
+field("diagnostics").ontoggle = () => drawOverlay();
+field("export-comparison").onclick = () => exportCsv("gaze-comparison.csv",
+  ...comparisonCsv(state.scores, reference.value, Boolean(state.result.baseline)));
+field("export-frames").onclick = () => exportCsv("gaze-frames.csv",
+  ...frameCsv(state.track, state.result, reference.value));
+field("export-run").onclick = () => exportCsv("gaze-performance.csv", ...runCsv(state.run));
 
 field("open").onclick = () => openProject("/api/select", {});
 field("path-form").onsubmit = event => {
@@ -390,16 +503,25 @@ field("mute").onclick = () => {
 field("show-overlay").onchange = () => drawOverlay();
 field("marker-size").oninput = () => drawOverlay();
 field("marker-opacity").oninput = () => drawOverlay();
+field("rerun").onclick = () => {
+  state.track = state.run = null;
+  state.phase = "running";
+  clearTimeout(state.timer);
+  notice();
+  renderResults();
+  updateAnalysis(true, true);
+};
 field("analyze").onclick = () => {
   field("analyze").hidden = true;
   notice();
-  updateAnalysis(true);
+  updateAnalysis(true, true);
 };
 
 field("export-events").onclick = () => exportCsv("gaze-disengagements.csv",
-  ["timecode", "start_ms", "away_through_ms", "scorable_away_s", "gaze_reference", "preceding_gap_ms"],
+  ["timecode", "start_ms", "away_through_ms", "scorable_away_s", "gaze_reference", "preceding_gap_ms", "inferred_ms", "downward_cue_active"],
   state.result.events.map(event => [timecode(event.startMs), event.startMs, event.endMs,
-    seconds(event.endMs - event.startMs), reference.value, event.gapMs ?? 0]));
+    seconds(event.endMs - event.startMs - (event.inferredMs ?? 0)), reference.value, event.gapMs ?? 0,
+    event.inferredMs ?? 0, Boolean(state.result.baseline)]));
 field("export-intervals").onclick = () => exportCsv("gaze-intervals.csv",
   ["start", "end", "start_ms", "end_ms", "duration_s", "onset_observed", "end_reason", "gaze_reference"],
   state.result.intervals.map(look => [timecode(look.startMs), timecode(look.endMs), look.startMs, look.endMs,
@@ -408,11 +530,14 @@ field("export-summary").onclick = () => {
   const result = state.result;
   const summary = summarize(result.intervals, 0, result.durationMs);
   exportCsv("gaze-summary.csv",
-    ["clip_duration_s", "scorable_s", "uncertain_s", "gaze_s", "longest_observed_look_s",
-      "observed_look_starts", "estimated_disengagements", "disengagements_per_minute_of_gaze", "gaze_reference"],
+    ["clip_duration_s", "scorable_s", "unscored_s", "gaze_s", "longest_observed_look_s",
+      "observed_look_starts", "estimated_disengagements", "disengagements_per_minute_of_gaze", "gaze_reference",
+      "look_intervals", "inferred_profile_s", "unconfirmed_transitions", "downward_cue_active",
+      "mediapipe", "backend"],
     [[seconds(result.durationMs), seconds(result.observableMs), seconds(result.durationMs - result.observableMs),
       seconds(summary.gazeMs), seconds(summary.longestMs), summary.starts, result.events.length, summary.rate,
-      reference.value]]);
+      reference.value, result.intervals.length, seconds(result.inferredMs), result.candidates.length,
+      Boolean(result.baseline), state.run.mediaPipeVersion, state.run.backend]]);
 };
 field("export-rate").onclick = () => exportCsv("gaze-rolling-rate.csv",
   ["window_start_ms", "window_end_ms", "gaze_s", "estimated_disengagements", "disengagements_per_minute_of_gaze", "gaze_reference"],

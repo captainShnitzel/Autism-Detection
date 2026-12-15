@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Gaze Review v0.2</title>
+  <title>Gaze Review v0.3</title>
   <link rel="stylesheet" href="/style.css">
   <script type="module" src="/app.mjs"></script>
 </head>
 <body>
   <header class="page-header">
-    <h1>Gaze Review</h1>
+    <h1>Gaze Review <small>v0.3</small></h1>
     <div class="open-actions">
       <form id="path-form" class="path-form">
         <input id="source-path" aria-label="Local video path" placeholder="Paste a local video path" autocomplete="off" spellcheck="false" required>
@@ -46,6 +46,7 @@
             <button id="mute" type="button" class="secondary" aria-pressed="false" disabled>Mute</button>
           </div>
           <div class="face-controls">
+            <button id="rerun" type="button" class="secondary" hidden>Reanalyze clip</button>
             <button id="analyze" type="button" class="secondary" hidden>Retry analysis</button>
             <label class="check"><input id="show-overlay" type="checkbox" checked disabled> Show overlay</label>
             <label>Dot size<input id="marker-size" type="range" min="0.5" max="3" step="0.1" value="1.2"></label>
@@ -53,6 +54,18 @@
             <span id="face-status" class="muted" role="status">Open a video to analyze the full clip.</span>
             <progress id="face-progress" max="100" hidden aria-label="Gaze analysis progress"></progress>
           </div>
+          <details id="diagnostics" class="inspection" hidden>
+            <summary>Frame evidence and performance</summary>
+            <p id="frame-evidence" class="evidence"></p>
+            <p id="frame-quality" class="muted"></p>
+            <p id="tracking-stats"></p>
+            <p id="timing-stats" class="muted"></p>
+            <p id="device-detail" class="muted"></p>
+            <div class="button-row">
+              <button id="export-frames" type="button" class="secondary" disabled>Frame CSV</button>
+              <button id="export-run" type="button" class="secondary" disabled>Performance CSV</button>
+            </div>
+          </details>
         </section>
 
         <section class="panel timeline-panel" aria-labelledby="timeline-title">
@@ -82,14 +95,19 @@
             <label>Gaze reference<select id="reference" disabled></select></label>
             <label>Rolling rate window (s)<input id="rolling" type="number" min="1" max="600" step="0.001" value="15" required disabled></label>
           </form>
+          <div class="cue-control">
+            <label class="check"><input id="downward" type="checkbox" checked disabled> Estimate downward looks from both irises</label>
+            <span id="cue-note" class="muted"></span>
+          </div>
           <dl class="metrics" id="metrics">
             <div><dt>Gaze time</dt><dd id="gaze-time">—</dd></div>
-            <div><dt>Looks started</dt><dd id="looks">—</dd></div>
+            <div><dt>Observed look starts</dt><dd id="looks">—</dd></div>
             <div><dt>Disengagements</dt><dd id="breaks">—</dd></div>
             <div><dt>Interruptions / min of gaze</dt><dd id="range-rate">—</dd></div>
             <div><dt>Scorable footage</dt><dd id="coverage">—</dd></div>
             <div><dt>Gaze share of scorable time</dt><dd id="gaze-share">—</dd></div>
           </dl>
+          <p id="interval-note" class="muted panel-note" hidden></p>
         </section>
 
         <section class="panel" aria-labelledby="events-title">
@@ -112,11 +130,56 @@
               </table>
             </div>
           </details>
+          <details id="gap-list" hidden>
+            <summary id="gap-summary">Unconfirmed transitions</summary>
+            <p class="muted panel-note">Tracking was uncertain between a look and a later away state. These gaps are excluded from the event count.</p>
+            <div class="interval-table">
+              <table>
+                <thead><tr><th>Last look ended</th><th>Away resumed</th><th>Gap</th></tr></thead>
+                <tbody id="gap-rows"></tbody>
+              </table>
+            </div>
+          </details>
           <div class="button-row export-actions">
             <button id="export-events" type="button" class="secondary" disabled>Events CSV</button>
             <button id="export-intervals" type="button" class="secondary" disabled>Intervals CSV</button>
             <button id="export-summary" type="button" class="secondary" disabled>Summary CSV</button>
             <button id="export-rate" type="button" class="secondary" disabled>Rolling rate CSV</button>
+          </div>
+        </section>
+
+        <section class="panel" aria-labelledby="compare-title">
+          <div class="panel-head"><h2 id="compare-title">Compare with reference times</h2></div>
+          <p class="muted panel-note">Optional evaluation after detection. Enter the times when a look ends. They stay in this tab until you change clips or reload.</p>
+          <form id="compare-form" class="compare-form" autocomplete="off">
+            <label>Reference disengagements
+              <textarea id="reference-times" rows="2" spellcheck="false" placeholder="Seconds or mm:ss, separated by spaces or commas"></textarea>
+            </label>
+            <div class="button-row">
+              <button id="compare" class="primary" type="submit" disabled>Compare</button>
+              <button id="export-comparison" class="secondary" type="button" disabled>Comparison CSV</button>
+              <button id="clear-comparison" class="secondary" type="button">Clear</button>
+            </div>
+          </form>
+          <p class="muted panel-note" role="status" id="compare-status"></p>
+          <div id="comparison" hidden>
+            <div class="interval-table">
+              <table>
+                <thead><tr><th>± s</th><th>Hit</th><th>Extra</th><th>Miss</th><th>Precision</th><th>Recall</th><th>F1</th></tr></thead>
+                <tbody id="score-rows"></tbody>
+              </table>
+            </div>
+            <label class="match-choice">Inspect matches<select id="tolerance">
+              <option value="500">±0.5 s</option>
+              <option value="1000" selected>±1 s</option>
+              <option value="2000">±2 s</option>
+            </select></label>
+            <div class="interval-table">
+              <table>
+                <thead><tr><th>Reference</th><th>Detected</th><th>Error (ms)</th><th>Result</th></tr></thead>
+                <tbody id="match-rows"></tbody>
+              </table>
+            </div>
           </div>
         </section>
       </div>

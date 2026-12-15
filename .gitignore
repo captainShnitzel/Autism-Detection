@@ -1,0 +1,22 @@
+# Local Python installation, downloaded assets and cached runs
+.venv/
+__pycache__/
+*.py[cod]
+models/
+projects/
+*.sqlite3
+*.sqlite3-*
+*.json.gz
+*.task
+*.tgz
+
+# Keep recordings, annotations and exports out of source control
+*.[mM][pP]4
+*.[mM]4[vV]
+*.[mM][oO][vV]
+*.[wW][eE][bB][mM]
+*.[aA][vV][iI]
+*.[mM][kK][vV]
+*.csv
+*.log
+private/

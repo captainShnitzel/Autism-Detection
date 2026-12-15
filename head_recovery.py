@@ -3,12 +3,14 @@
 from contextlib import contextmanager
 from statistics import median
 
+import math
+
 import cv2
 import mediapipe as mp
 import numpy as np
 
-from gaze_features import measure_frame
-from observations import HeadObservation
+from gaze_features import measure_head
+from observations import BodyObservation, HeadObservation
 
 
 @contextmanager
@@ -46,69 +48,85 @@ def recovery_models(model_path):
             yield pose, retry
 
 
-def head_center(poses):
-    """Estimate head position using the nose and ears."""
-
-    if len(poses) != 1:
+def locate_body(poses, width, height):
+    """Use a body track to propose a head location, never a gaze direction."""
+    if len(poses) != 1 or len(poses[0]) < 13:
         return None
-
-    points = poses[0]
-
-    x = sum(points[i].x for i in (0, 7, 8)) / 3
-    y = sum(points[i].y for i in (0, 7, 8)) / 3
-
-    if 0 <= x < 1 and 0 <= y < 1:
-        return [round(x, 6), round(y, 6)]
-
-    return None
-
-
-def head_crop(rgb, poses, previous):
-    """Extract a region surrounding the subject's head."""
-
-    if len(poses) != 1:
+    points = [poses[0][i] for i in (0, 7, 8, 11, 12)]
+    xy = np.array([(p.x * width, p.y * height) for p in points])
+    if not np.isfinite(xy).all():
         return None
+    center = xy[:3].mean(axis=0)
+    if not (0 <= center[0] < width and 0 <= center[1] < height):
+        return None
+    across = xy[3] - xy[4]
+    span = float(np.linalg.norm(across))
+    visible = [getattr(p, "visibility", None) for p in points]
+    quality = min(visible) if all(v is not None and np.isfinite(v) for v in visible) else None
+    # Signed nose displacement in shoulder-width units, for review only.
+    shift = float(np.dot(xy[0] - xy[1:3].mean(axis=0), across) / span**2) if span else None
+    torso = None
+    roll = None
+    basis = "shoulders"
+    if len(poses[0]) >= 25:
+        hips = np.array([(p.x * width, p.y * height) for p in poses[0][23:25]])
+        axis = hips.mean(axis=0) - xy[3:5].mean(axis=0)
+        length = float(np.linalg.norm(axis))
+        if np.isfinite(length) and length >= 64:
+            torso = round(length, 2)
+            roll = round(float(np.degrees(np.arctan2(-axis[0], axis[1]))), 2)
+            # Overlapping shoulders collapse the original crop on a side roll.
+            if span < 0.38 * length:
+                basis = "torso"
+    return BodyObservation(
+        round(float(center[0] / width), 6), round(float(center[1] / height), 6),
+        round(span, 2), round(float(quality), 4) if quality is not None else None,
+        round(shift, 4) if shift is not None else None, torso, roll, basis,
+    )
 
-    points = poses[0]
+
+def head_crop(rgb, body, previous):
+    if body is None:
+        return None
+    scale = body.shoulder_span_px
+    if body.crop_basis == "torso" and body.torso_px is not None:
+        scale = body.torso_px * 0.70
+    if scale < 32:
+        return None
     height, width = rgb.shape[:2]
-
-    xy = np.array([
-        (p.x * width, p.y * height)
-        for p in points
-    ])
-
-    center = xy[[0, 7, 8]].mean(axis=0)
-
-    shoulders = np.linalg.norm(xy[11] - xy[12])
-
-    if not np.isfinite(xy).all() or shoulders < 32:
-        return None
-
-    if not (
-        0 <= center[0] < width
-        and 0 <= center[1] < height
-    ):
-        return None
-
+    center = np.array([body.center_x * width, body.center_y * height])
     if previous is not None:
         nose, size = previous
-
         if np.linalg.norm(center - nose) > 1.1 * size:
             return None
-
-    transform = cv2.getRotationMatrix2D(
-        tuple(center),
-        0,
-        128 / shoulders
-    )
-
+    transform = cv2.getRotationMatrix2D(tuple(center), 0, 128 / scale)
     transform[:, 2] += 128 - center
+    return cv2.warpAffine(rgb, transform, (256, 256))
 
-    return cv2.warpAffine(
-        rgb,
-        transform,
-        (256, 256)
-    )
+
+def pose_profile(body, world_poses):
+    """A coarse turn estimate when foreshortening collapses the shoulder span.
+
+    Require a side-on torso, visible keypoints, strong depth separation of
+    the ears and a nose pointing away from the camera in the same direction.
+    The resulting angles are proxies from pose landmarks, not face-mesh fits.
+    """
+    if (body is None or body.crop_basis != "torso" or body.min_visibility is None
+            or body.min_visibility < 0.8 or len(world_poses) != 1 or len(world_poses[0]) < 9):
+        return None
+    points = world_poses[0]
+    nose, left, right = np.array([(points[i].x, points[i].y, points[i].z) for i in (0, 7, 8)])
+    ear = left - right
+    direction = nose - (left + right) / 2
+    if not np.isfinite([ear, direction]).all() or min(np.linalg.norm(ear), np.linalg.norm(direction)) < 0.01:
+        return None
+    depth = math.degrees(math.atan2(ear[2], math.hypot(ear[0], ear[1])))
+    x, y, z = direction
+    yaw = math.degrees(math.atan2(x, -z))
+    pitch = math.degrees(math.atan2(-y, math.hypot(x, z)))
+    if abs(depth) < 55 or abs(yaw) < 55 or depth * yaw <= 0 or abs(x) < 0.1 * np.linalg.norm(direction):
+        return None
+    return HeadObservation(round(yaw, 2), round(pitch, 2), "pose_profile")
 
 
 def consensus(heads):
@@ -132,7 +150,8 @@ def consensus(heads):
     return HeadObservation(
         median(yaws),
         median(pitches),
-        "profile_retry"
+        "profile_retry",
+        median(h.roll_deg for h in heads) if all(h.roll_deg is not None for h in heads) else None,
     )
 
 
@@ -155,17 +174,13 @@ def recover_head(crop, retry):
             scale
         )
 
-        view = cv2.warpAffine(
-            crop,
-            transform,
-            (256, 256)
-        )
+        view = crop if scale == 1.0 else cv2.warpAffine(crop, transform, (256, 256))
 
         for mirrored in (False, True):
 
             data = cv2.flip(view, 1) if mirrored else view
 
-            image = mp.Image(
+            image = data if data.shape[2] == 4 else mp.Image(
                 image_format=mp.ImageFormat.SRGB,
                 data=data
             )
@@ -191,15 +206,7 @@ def recover_head(crop, retry):
                 result.facial_transformation_matrixes[0]
             )
 
-            observation, _ = measure_frame(
-                0,
-                landmarks,
-                matrix,
-                256,
-                256
-            )
-
-            head = observation.head
+            head = measure_head(matrix)
 
             if head is None:
                 continue
@@ -208,7 +215,8 @@ def recover_head(crop, retry):
                 head = HeadObservation(
                     -head.yaw_deg,
                     head.pitch_deg,
-                    "mirrored"
+                    "mirrored",
+                    -head.roll_deg if head.roll_deg is not None else None,
                 )
 
             heads.append(head)

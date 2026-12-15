@@ -14,9 +14,10 @@ from queue import Queue
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
-BUNDLE = "tasks-vision-0.10.35.tgz"
+VERSION = "1.4.0"
+BUNDLE = f"tasks-vision-{VERSION}.tgz"
 URL = "https://registry.npmjs.org/@mediapipe/tasks-vision/-/" + BUNDLE
-SHA256 = "84597a25e13d123b5f4cbe768bb72e97a2c28c7a465f0ace287d8cbe5246bff0"
+SHA256 = "90c7f13f997d961821da79409f9bfa4c943641e5786d2142da26970a74adfae1"
 
 
 def browser_path():
@@ -61,25 +62,41 @@ class WebTask:
     def __init__(self, connection, task):
         self.connection = connection
         self.task = task
+        self.pixel_bytes = 0
+        self.web_ms = 0.0
 
-    def detect_for_video(self, image, timestamp_ms):
-        import cv2
+    def detect_for_video(self, rgba, timestamp_ms):
         import numpy as np
 
-        rgba = cv2.cvtColor(image.numpy_view(), cv2.COLOR_RGB2RGBA)
-        height, width = rgba.shape[:2]
+        height, width, channels = rgba.shape
+        if channels != 4 or rgba.dtype != np.uint8:
+            raise ValueError("The GPU worker expects an RGBA frame.")
         header = struct.pack("<4I", self.task, width, height, timestamp_ms)
-        self.connection.send(header + rgba.tobytes())
-        result = receive(self.connection, 15)
-
-        def points(values):
-            return [SimpleNamespace(x=x, y=y) for x, y in values]
-
         if self.task == 1:
-            return SimpleNamespace(pose_landmarks=[points(p) for p in result["poses"]])
+            # Pose follows a primary miss. Reuse that exact image in the worker.
+            self.connection.send(header)
+        else:
+            pixels = memoryview(np.ascontiguousarray(rgba)).cast("B")
+            self.connection.send([header, pixels])
+            self.pixel_bytes += len(pixels)
+        result = receive(self.connection, 15)
+        self.web_ms += result["ms"]
+        if self.task == 1:
+            return SimpleNamespace(pose_landmarks=[
+                [SimpleNamespace(x=x, y=y, visibility=v) for x, y, v in pose]
+                for pose in result["poses"]
+            ], pose_world_landmarks=[
+                [SimpleNamespace(x=x, y=y, z=z) for x, y, z in pose]
+                for pose in result["world"]
+            ])
+
+        # Preserve MediaPipe's original indices without allocating 478 objects.
+        points = [None] * result["count"]
+        for index, x, y in result["points"]:
+            points[index] = SimpleNamespace(x=x, y=y)
         matrix = result.get("matrix")
         return SimpleNamespace(
-            face_landmarks=[points(result["points"])] if result.get("points") else [],
+            face_landmarks=[points] if points else [],
             # MediaPipe Web serializes the transformation in column-major order.
             facial_transformation_matrixes=[np.array(matrix).reshape(4, 4).T] if matrix else [],
         )

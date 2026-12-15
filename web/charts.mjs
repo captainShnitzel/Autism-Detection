@@ -109,7 +109,7 @@ export function drawEyeOverlay(
   track,
   mediaTime,
   gazeKind,
-  {radius = 2.2, opacity = 1} = {},
+  {radius = 2.2, opacity = 1, visible = true} = {},
 ) {
 
   const {context, width, height} = canvasContext(canvas);
@@ -126,7 +126,7 @@ export function drawEyeOverlay(
   while (low < high) {
     const middle = (low + high) >> 1;
 
-    if (track.samples[middle][0] <= ms + 2) {
+    if (track.samples[middle][0] <= ms) {
       low = middle + 1;
     } else {
       high = middle;
@@ -146,9 +146,12 @@ export function drawEyeOverlay(
   const center = track.headCenters?.[low - 1];
 
   const pose = {
+    index: low - 1,
     head,
     located: Boolean(center)
   };
+
+  if (!visible) return pose;
 
   const scale = Math.min(
     width / video.videoWidth,
