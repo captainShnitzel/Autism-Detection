@@ -122,7 +122,7 @@ export function drawEyeOverlay(
   track,
   mediaTime,
   gazeKind,
-  {radius = 2.2, opacity = 1, visible = true} = {},
+  {radius = 2.2, opacity = 1, visible = true, frames, showHead, showGaze, vectorScale = 1} = {},
 ) {
 
   const {context, width, height} = canvasContext(canvas);
@@ -224,5 +224,48 @@ export function drawEyeOverlay(
 
   context.restore();
 
+  const frame = frames?.[pose.index];
+  if (!frame?.motion || frame.time !== sample[0]) return pose;
+  const point = id => {
+    const i = track.indices.indexOf(id);
+    if (i < 0 || sample.length < 2*i + 3) return null;
+    return [sample[2*i+1], sample[2*i+2]];
+  };
+  const arrow = (anchor, vector, color, dashed) => {
+    if (!anchor || !vector) return;
+    const x = offsetX + anchor[0]*contentWidth, y = offsetY + anchor[1]*contentHeight;
+    const length = Math.min(contentWidth, contentHeight) * 0.28 * vectorScale;
+    const dx = vector[0]*length, dy = -vector[1]*length;
+    const distance = Math.hypot(dx, dy);
+    context.save();
+    context.beginPath();
+    context.rect(offsetX, offsetY, contentWidth, contentHeight);
+    context.clip();
+    context.translate(x, y);
+    context.rotate(Math.atan2(dy, dx));
+    context.beginPath();
+    if (distance < 5) {
+      context.arc(0, 0, 3, 0, Math.PI*2);
+    } else {
+      context.moveTo(0, 0);
+      context.lineTo(distance, 0);
+      const cap = Math.min(6, distance/2);
+      context.moveTo(distance-cap, -cap*0.6);
+      context.lineTo(distance, 0);
+      context.lineTo(distance-cap, cap*0.6);
+    }
+    if (dashed && distance > 16) context.setLineDash([6, 3]);
+    context.lineCap = "round";
+    context.strokeStyle = "#122034";
+    context.lineWidth = 3.6;
+    context.stroke();
+    context.strokeStyle = color;
+    context.lineWidth = 2;
+    context.stroke();
+    context.restore();
+  };
+  if (showHead) arrow(point(1) ?? center, frame.motion.headVector, "#48caff", true);
+  const a = point(468), b = point(473);
+  if (showGaze && a && b) arrow([(a[0]+b[0])/2, (a[1]+b[1])/2], frame.motion.gazeVector, "#ff74bc", false);
   return pose;
 }

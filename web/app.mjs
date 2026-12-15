@@ -72,6 +72,10 @@ function drawOverlay(time = video.currentTime) {
     span?.kind,
     {
       visible,
+      frames: state.result?.frames,
+      showHead: field("head-vector").checked,
+      showGaze: field("gaze-vector").checked,
+      vectorScale: Number(field("vector-scale").value),
       radius: Number(field("marker-size").value),
       opacity: Number(field("marker-opacity").value) / 100,
     }
@@ -82,6 +86,18 @@ function drawOverlay(time = video.currentTime) {
     const [evidence, quality] = frameText(frame);
     field("frame-evidence").textContent = evidence;
     field("frame-quality").textContent = quality;
+    const m = frame?.motion;
+    const fmt = (v, unit) => Number.isFinite(v) ? v.toFixed(2) + unit : "—";
+    const vector = v => v ? "[" + v.map(x => x.toFixed(2)).join(", ") + "]" : "—";
+    field("motion-info").textContent = [
+      "Head " + vector(m?.headVector), "Gaze " + vector(m?.gazeVector),
+      "Head speed " + fmt(m?.head?.speed, "°/s"),
+      "Head acceleration " + fmt(m?.head?.acceleration, "°/s²"),
+      "Iris speed " + fmt(m?.eyes?.speed, " eye widths/s"),
+      "Outward speed " + fmt(m?.fixation?.outward, "°/s"),
+      !m?.fixation ? "Fixation unavailable" : m.fixation.stable ? "Stable direction" :
+        m.fixation.departing ? "Moving off fixation" : "Fixation unconfirmed",
+    ].join(" · ");
   }
   const label = field("gaze-label");
 
@@ -99,7 +115,7 @@ function drawOverlay(time = video.currentTime) {
     let pose;
 
     if (Number.isFinite(head?.yaw_deg)) {
-      pose = `${source} · yaw ${Math.round(head.yaw_deg)}°`;
+      pose = `${source} · head yaw ${Math.round(head.yaw_deg)}° pitch ${Math.round(head.pitch_deg)}°`;
     } else if (tracking?.located) {
       pose = "head located · angle unknown";
     } else {
@@ -107,7 +123,10 @@ function drawOverlay(time = video.currentTime) {
     }
 
     const basis = frame?.inferred ? "inferred" : frame?.support === "borderline" ? "borderline" : "";
-    const text = [gazeLabels[span.kind], basis, pose].filter(Boolean).join(" · ");
+    const angles = state.track?.gaze?.[tracking?.index];
+    const gaze = frame?.motion.gazeVector && angles
+      ? "Gaze yaw " + Math.round(angles[1]) + "° pitch " + Math.round(angles[2]) + "°" : "";
+    const text = [gazeLabels[span.kind], basis, pose, gaze].filter(Boolean).join(" · ");
 
     if (label.textContent !== text) {
       label.textContent = text;
@@ -218,6 +237,7 @@ function renderResults() {
       const row = eventRows.insertRow();
       const onset = row.insertCell();
       onset.append(seekButton(event.startMs));
+      if (event.motionMs != null) onset.append(document.createElement("br"), "Movement ", seekButton(event.motionMs));
       if (event.recovered) onset.append(" · recovered");
       if (event.gapMs) onset.append(` (after ${event.gapMs} ms gap)`);
       row.insertCell().textContent = `${seconds(event.endMs - event.startMs - (event.inferredMs ?? 0))} s`;
@@ -531,6 +551,9 @@ field("mute").onclick = () => {
   field("mute").setAttribute("aria-pressed", String(video.muted));
 };
 field("show-overlay").onchange = () => drawOverlay();
+for (const id of ["head-vector", "gaze-vector", "vector-scale"]) {
+  field(id).oninput = () => drawOverlay();
+}
 field("marker-size").oninput = () => drawOverlay();
 field("marker-opacity").oninput = () => drawOverlay();
 field("rerun").onclick = () => {
@@ -548,11 +571,11 @@ field("analyze").onclick = () => {
 };
 
 field("export-events").onclick = () => exportCsv("gaze-disengagements.csv",
-  ["timecode", "start_ms", "away_through_ms", "scorable_away_s", "gaze_reference", "preceding_gap_ms", "inferred_ms", "downward_cue_active", "recovered", "last_toward_ms"],
+  ["timecode", "start_ms", "away_through_ms", "scorable_away_s", "gaze_reference", "preceding_gap_ms", "inferred_ms", "downward_cue_active", "recovered", "last_toward_ms", "movement_ms"],
   state.result.events.map(event => [timecode(event.startMs), event.startMs, event.endMs,
     seconds(event.endMs - event.startMs - (event.inferredMs ?? 0)), reference.value, event.gapMs ?? 0,
     event.inferredMs ?? 0, Boolean(state.result.baseline), Boolean(event.recovered),
-    event.startMs - (event.gapMs ?? 0)]));
+    event.startMs - (event.gapMs ?? 0), event.motionMs]));
 field("export-intervals").onclick = () => exportCsv("gaze-intervals.csv",
   ["start", "end", "start_ms", "end_ms", "duration_s", "onset_observed", "end_reason", "gaze_reference", "episode", "recovered"],
   state.result.intervals.map(look => [timecode(look.startMs), timecode(look.endMs), look.startMs, look.endMs,

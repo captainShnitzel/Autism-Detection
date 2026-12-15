@@ -1,3 +1,4 @@
+import {trackMotion, markDepartures} from "./motion.mjs";
 import {markBlinks, trackEngagement} from "./engagement.mjs";
 export const references = {
   camera: {yaw: 0, pitch: 0, label: "Near camera"},
@@ -258,7 +259,9 @@ export function detectGaze(samples, durationMs, referenceId = "camera", observat
       : frame.kind === "uncertain" ? "too_brief" : "temporal_hold";
   }
 
+  trackMotion(frames, samples);
   const result = trackEngagement(spans, bySpan, settings.maxTransitionGapMs, allowRecovery);
+  markDepartures(result.events, frames);
   const observableMs = spans.reduce((ms, s) => ms + (s.kind === "uncertain" ? 0 : s.endMs - s.startMs), 0);
   return {durationMs, spans, ...result, frames, inferredMs, baseline,
     observableMs: observableMs - inferredMs};

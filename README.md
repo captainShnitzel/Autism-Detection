@@ -1,4 +1,4 @@
-# Gaze Review v0.4
+# Gaze Review v0.2.0
 
 Gaze Review estimates when a person looks toward or away from a chosen reference. It reads the full recording in presentation order and overlays results on the original video. This is an experimental research aid. The output cannot establish eye contact with a specific person or provide a diagnosis.
 
@@ -7,10 +7,20 @@ Gaze Review estimates when a person looks toward or away from a chosen reference
 1. Open the repository folder in VS Code. Choose **Terminal → New Terminal** and use **PowerShell** in that window.
 2. Run `.\Setup-Face-Analysis.cmd` with Internet access. Setup uses 64-bit Python 3.12–3.14, creates or reuses `.venv`, installs the pinned packages and verifies the model files and optional browser runtime. Press any key after the success message.
 3. Run `.\Run-Gaze-Review.cmd` and leave the terminal open. The local interface opens in a browser. If using an existing tab, press **Ctrl+F5**.
-4. Open the original recording. A video saved by an earlier version is automatically analyzed again. Subsequent opens reuse its measurements. **Reanalyze clip** forces a full new run and overwrites the saved track on success.
+4. Open the original recording. Compatible cached measurements can be reused. Incompatible tracks are analyzed again. Subsequent opens reuse its measurements. **Reanalyze clip** forces a full new run and overwrites the saved track on success.
 5. Use **Near camera** when the target is near the lens. Other presets are approximate fixed offsets. The selected target and rolling window are saved with the project. Changing either does not require a new video pass.
 
 The 15-second window affects the rolling chart only. Click a marker or a timestamp to inspect the recording. Dot size, opacity and the overlay switch affect only the player.
+
+## Direction and movement
+
+The blue arrow projects estimated head direction from the nose or recovered head center. The pink arrow projects combined gaze from between the irises. Toggle either arrow or change vector scale independently of dot opacity. A ring represents a short screen projection. Missing or conflicting evidence can suppress an arrow. These are orthographic projections of estimated unit vectors in camera-relative coordinates (right, up, toward lens). They do not locate a target in the room.
+
+Open **Frame evidence and performance** for both vectors and motion estimates. The frame CSV also includes speeds, dispersion and movement flags. The detector reads ten facial landmarks for eye geometry, uses the nose, forehead and chin for tracking, and uses the facial transform for head rotation. Eight additional iris points are drawn. Pose recovery uses the nose, ears, shoulders and hips when available.
+
+The three trackers in `web/motion.mjs` use video timestamps. Head speed uses yaw and pitch, and iris speed uses offsets relative to eye width. Speeds use a 60–120 ms baseline and reset on missing inputs, source changes or steps over 100 ms. A stable direction spans at least 200 ms with at most 6° dispersion. A stable toward interval establishes a temporary fixation reference.
+
+For a confirmed direct departure, **Movement** links to a possible earlier motion onset. Within 500 ms of fixation, the measured offset must increase by at least 8° with outward speed of at least 30°/s and either head speed of at least 20°/s or iris speed of at least 0.18 eye widths/s. The tracker then traces the adjacent outward movement back toward the last stable direction. The Events CSV stores this separately as `movement_ms`. A missing value means evidence was insufficient. The count, rate and reference comparison use the first confirmed away interval's start. Head motion alone cannot create an extra event.
 
 ## Interpret the output
 

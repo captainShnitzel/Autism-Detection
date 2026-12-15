@@ -60,7 +60,10 @@ export function frameCsv(track, result, reference) {
     "yaw_deg", "pitch_deg", "offset_deg", "filtered_deg", "head_source",
     "head_yaw_deg", "head_pitch_deg", "head_roll_deg", "eyes_used",
     ...["right", "left"].flatMap(side => eyeKeys.map(key => side + "_" + key)),
-    ...bodyKeys.map(key => "body_" + key)];
+    ...bodyKeys.map(key => "body_" + key),
+    "head_x","head_y","head_z","gaze_x","gaze_y","gaze_z",
+    "head_speed_deg_s","head_accel_deg_s2","eye_speed_widths_s","outward_deg_s",
+    "dispersion_deg","stable_direction","departing","movement_onset"];
   const rows = result.frames.map((f, index) => {
     const o = f.obs;
     const head = o?.head;
@@ -72,7 +75,11 @@ export function frameCsv(track, result, reference) {
       f.offset, f.filtered, head?.source, head?.yaw_deg, head?.pitch_deg,
       head?.roll_deg, o?.eyes?.eyes_used ?? 0,
       ...[o?.right, o?.left].flatMap(eye => eyeKeys.map(key => eye?.[key])),
-      ...bodyKeys.map(key => o?.body?.[key])];
+      ...bodyKeys.map(key => o?.body?.[key]),
+      ...(f.motion.headVector ?? [null,null,null]), ...(f.motion.gazeVector ?? [null,null,null]),
+      f.motion.head?.speed, f.motion.head?.acceleration, f.motion.eyes?.speed,
+      f.motion.fixation?.outward, f.motion.fixation?.dispersion, f.motion.fixation?.stable,
+      f.motion.fixation?.departing, Boolean(f.motion.onset)];
   });
   return [headings, rows];
 }
