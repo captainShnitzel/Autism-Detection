@@ -82,7 +82,7 @@ export function drawTimeline(canvas, result, points, playheadMs, durationMs) {
   }
   context.lineWidth = 1.6;
   context.strokeStyle = "#6b429c";
-  for (const gap of result?.recovered || []) {
+  for (const gap of [...(result?.recovered ?? []), ...(result?.candidates ?? [])]) {
     const x = xAt(gap.endMs);
     const y = stripY - 12;
     context.beginPath();

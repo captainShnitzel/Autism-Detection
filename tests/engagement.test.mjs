@@ -39,17 +39,22 @@ test("a blink can split the observed time without creating a second look", () =>
   assert.equal(r.observableMs,1200);
 });
 
-test("an unsupported gap or possible subject jump blocks recovery", () => {
+test("unsupported gaps and possible subject jumps are marked as endpoints only", () => {
   const f = sequence(300);
   f.obs[13].reason = "subject_rejected";
-  assert.equal(f.run(true).events.length,0);
-  assert.equal(sequence(800).run(true).events.length,0);
-  assert.equal(sequence(3000).run(true).events.length,0);
+  for (const fixture of [f,sequence(800),sequence(3000)]) {
+    const r = fixture.run(true);
+    assert.equal(r.events.length,1);
+    assert.equal(r.events[0].gapEvidence,"endpoints_only");
+    assert.equal(r.recovered.length,0);
+    assert.equal(fixture.run(false).events.length,0);
+    assert.equal(summarize(r.intervals,0,r.durationMs).gazeMs,600);
+  }
 });
 
 test("one pass alone cannot reconstruct a long departure", () => {
   const f = sequence(300);
   f.obs.forEach(o => o.passes = "forward");
-  assert.equal(f.run(true).events.length,0);
+  assert.equal(f.run(true).events[0].gapEvidence,"endpoints_only");
   assert.equal(f.run(true).candidates.length,1);
 });

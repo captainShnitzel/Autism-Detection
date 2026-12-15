@@ -1,6 +1,7 @@
 import {timecode} from "./metrics.mjs";
 
 export const explanations = {
+  turn_agreement: "Both passes and head agree on a side turn despite different angles",
   pass_conflict: "Forward and reverse directions disagree",
   open_pair: "Two open eyes near the calibrated boundary",
   blink: "Probable brief eyelid closure",
@@ -23,7 +24,7 @@ export const explanations = {
   angle_consensus: "Matching directions on both sides of a short angular tie",
   narrow_eyes: "Eyelid opening too small",
   binocular_margin: "Borderline two-eye estimate",
-  downward_proxy: "Possible downward look from iris and lid movement",
+  downward_proxy: "Downward cue from both eyes. Angular vector withheld",
   profile_pending: "Head turn lacked sustained support",
   profile_bridge: "Inferred between matching head turns",
   sustained_turn: "Sustained head turn",
@@ -90,7 +91,7 @@ export function runCsv(summary) {
     ...Object.entries(timingsSeconds ?? {}).map(([name, seconds]) => [name + "_seconds", seconds])]];
 }
 
-export function comparisonCsv(scores, reference, downward, recover = false) {
+export function comparisonCsv(scores, reference, downward, recover = true) {
   return [["gaze_reference", "downward_cue_active", "include_recovered", "tolerance_ms", "status", "expected_ms",
     "detected_ms", "signed_error_ms", "tp", "fp", "fn", "precision", "recall", "f1", "mae_ms"],
     scores.flatMap(s => s.rows.map(row => [reference, downward, recover, s.toleranceMs, row.status,

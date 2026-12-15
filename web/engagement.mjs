@@ -96,7 +96,8 @@ export function trackEngagement(spans, bySpan, shortGapMs, allowRecovery) {
         const interval = intervals.at(-1);
         const supported = gap && !brief && supportedDeparture(prior, gap, span, bySpan);
         if (supported) recovered.push({startMs: gap.startMs, endMs: gap.endMs});
-        const recover = allowRecovery && supported;
+        const recover = allowRecovery && gap && !brief;
+        if (gap && !brief && !supported) candidates.push({startMs: gap.startMs, endMs: gap.endMs});
         if (!gap || brief || recover) {
           const event = {startMs: span.startMs, endMs: span.endMs};
           const inferred = (bySpan.get(span) ?? []).reduce((sum, f) =>
@@ -106,11 +107,12 @@ export function trackEngagement(spans, bySpan, shortGapMs, allowRecovery) {
           if (gap) {
             event.gapMs = gap.endMs - gap.startMs;
             interval.departureMs = span.startMs;
-            if (recover) event.recovered = interval.recovered = true;
+            if (recover) {
+              event.recovered = interval.recovered = true;
+              event.gapEvidence = supported ? "supported" : "endpoints_only";
+            }
           }
           events.push(event);
-        } else {
-          if (!supported) candidates.push({startMs: gap.startMs, endMs: gap.endMs});
         }
       }
       state = "disengaged";

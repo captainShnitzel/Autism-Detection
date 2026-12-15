@@ -81,19 +81,21 @@ test("a bilateral downward cue requires a baseline and matching iris displacemen
     o.left.iris_y = o.right.iris_y = 0.08;
   }
   assert.equal(f.detect().events[0].startMs, 2000);
+  assert.equal(f.detect().frames[40].motion.gazeVector,null);
+  assert.ok(f.detect().frames[40].motion.headVector);
   assert.equal(f.detect(false).events.length, 0);
   for (const o of f.obs) o.left.iris_y = 0;
   assert.equal(f.detect().events.length, 0);
   assert.equal(fixture(repeat(23)).detect().baseline, null);
 });
 
-test("long gaps become unconfirmed candidates and short gaps preserve observed onsets", () => {
+test("long gaps count at first away time and short gaps preserve observed onsets", () => {
   const f = fixture([...repeat(38), null, null, ...repeat(0), ...repeat(null, 6), ...repeat(40)]);
   const r = f.detect();
-  assert.equal(r.events.length, 0);
+  assert.equal(r.events[0].startMs, 1400);
   assert.equal(r.intervals[0].startObserved, true);
   assert.deepEqual(r.candidates, [{startMs: 1100, endMs: 1400}]);
-  assert.equal(summarize(r.intervals, 0, r.durationMs).interruptions, 0);
+  assert.equal(summarize(r.intervals, 0, r.durationMs).interruptions, 1);
 });
 
 test("inferred gaps inside sustained profiles are identified and excluded from coverage", () => {

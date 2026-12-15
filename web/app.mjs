@@ -122,7 +122,8 @@ function drawOverlay(time = video.currentTime) {
       pose = "head unavailable";
     }
 
-    const basis = frame?.inferred ? "inferred" : frame?.support === "borderline" ? "borderline" : "";
+    const basis = frame?.reason === "downward_proxy" ? "downward cue" :
+      frame?.reason === "turn_agreement" ? "side turn" : frame?.inferred ? "inferred" : frame?.support === "borderline" ? "borderline" : "";
     const angles = state.track?.gaze?.[tracking?.index];
     const gaze = frame?.motion.gazeVector && angles
       ? "Gaze yaw " + Math.round(angles[1]) + "° pitch " + Math.round(angles[2]) + "°" : "";
@@ -202,7 +203,7 @@ function renderResults() {
       run.elapsedSeconds && (run.processed / run.elapsedSeconds).toFixed(1) + " frames/s",
     ].filter(Boolean).join(" · ");
     const recovered = result.events.filter(e => e.recovered).length;
-    field("recovered-summary").textContent = "Recovered transitions (" + result.recovered.length + ")";
+    field("recovered-summary").textContent = "Supported gaps (" + result.recovered.length + ")";
     field("recovered-note").textContent = field("recover").checked
       ? "Included in the totals at the first observed away frame."
       : "Listed separately. Enable recovery above to include these estimates in totals and comparisons.";
@@ -214,9 +215,9 @@ function renderResults() {
     }
     field("interval-note").textContent = result.intervals.length + " green intervals grouped into " +
       result.episodes + " estimated looks. " + (result.events.length - recovered) +
-      " standard departures. " + recovered + " of " + result.recovered.length +
-      " recovered transitions included. Observed starts require a preceding away state.";
-    field("gap-summary").textContent = "Unconfirmed transitions (" + result.candidates.length + ")";
+      " standard departures. " + recovered + " of " + (result.recovered.length + result.candidates.length) +
+      " gaps over 150 ms counted. Observed starts require a preceding away state.";
+    field("gap-summary").textContent = "Gaps with endpoint evidence only (" + result.candidates.length + ")";
     for (const gap of result.candidates) {
       const row = field("gap-rows").insertRow();
       row.insertCell().append(seekButton(gap.startMs));
@@ -238,7 +239,7 @@ function renderResults() {
       const onset = row.insertCell();
       onset.append(seekButton(event.startMs));
       if (event.motionMs != null) onset.append(document.createElement("br"), "Movement ", seekButton(event.motionMs));
-      if (event.recovered) onset.append(" · recovered");
+      if (event.recovered) onset.append(event.gapEvidence === "supported" ? " · supported" : " · endpoints only");
       if (event.gapMs) onset.append(` (after ${event.gapMs} ms gap)`);
       row.insertCell().textContent = `${seconds(event.endMs - event.startMs - (event.inferredMs ?? 0))} s`;
       row.insertCell().append(seekButton(event.endMs));
@@ -343,7 +344,7 @@ function showProject(project) {
   clearComparison(true);
   state.run = null;
   field("downward").checked = true;
-  field("recover").checked = false;
+  field("recover").checked = true;
   state.durationMs = 0;
   state.track = null;
   state.phase = "idle";
@@ -485,8 +486,8 @@ field("export-comparison").onclick = () => exportCsv("gaze-comparison.csv",
   ...comparisonCsv(state.scores, reference.value, Boolean(state.result.baseline), field("recover").checked));
 field("export-gaps").onclick = () => exportCsv("gaze-transitions.csv",
   ["gap_start_ms", "gap_end_ms", "status", "counted", "reference"],
-  [...state.result.recovered.map(g => [g.startMs, g.endMs, "recovered", field("recover").checked, reference.value]),
-   ...state.result.candidates.map(g => [g.startMs, g.endMs, "unconfirmed", false, reference.value])]
+  [...state.result.recovered.map(g => [g.startMs, g.endMs, "supported", field("recover").checked, reference.value]),
+   ...state.result.candidates.map(g => [g.startMs, g.endMs, "endpoints_only", field("recover").checked, reference.value])]
     .sort((a,b) => a[0] - b[0]));
 field("export-frames").onclick = () => exportCsv("gaze-frames.csv",
   ...frameCsv(state.track, state.result, reference.value));
@@ -571,11 +572,11 @@ field("analyze").onclick = () => {
 };
 
 field("export-events").onclick = () => exportCsv("gaze-disengagements.csv",
-  ["timecode", "start_ms", "away_through_ms", "scorable_away_s", "gaze_reference", "preceding_gap_ms", "inferred_ms", "downward_cue_active", "recovered", "last_toward_ms", "movement_ms"],
+  ["timecode", "start_ms", "away_through_ms", "scorable_away_s", "gaze_reference", "preceding_gap_ms", "inferred_ms", "downward_cue_active", "recovered", "last_toward_ms", "movement_ms", "gap_evidence"],
   state.result.events.map(event => [timecode(event.startMs), event.startMs, event.endMs,
     seconds(event.endMs - event.startMs - (event.inferredMs ?? 0)), reference.value, event.gapMs ?? 0,
     event.inferredMs ?? 0, Boolean(state.result.baseline), Boolean(event.recovered),
-    event.startMs - (event.gapMs ?? 0), event.motionMs]));
+    event.startMs - (event.gapMs ?? 0), event.motionMs, event.gapEvidence]));
 field("export-intervals").onclick = () => exportCsv("gaze-intervals.csv",
   ["start", "end", "start_ms", "end_ms", "duration_s", "onset_observed", "end_reason", "gaze_reference", "episode", "recovered"],
   state.result.intervals.map(look => [timecode(look.startMs), timecode(look.endMs), look.startMs, look.endMs,
@@ -586,7 +587,7 @@ field("export-summary").onclick = () => {
   exportCsv("gaze-summary.csv",
     ["clip_duration_s", "scorable_s", "unscored_s", "gaze_s", "longest_observed_look_s",
       "observed_look_starts", "estimated_disengagements", "disengagements_per_minute_of_gaze", "gaze_reference",
-      "look_intervals", "inferred_profile_s", "unconfirmed_transitions", "downward_cue_active",
+      "look_intervals", "inferred_profile_s", "endpoint_only_gaps", "downward_cue_active",
       "mediapipe", "backend", "episodes", "recovered_events", "recovery_enabled"],
     [[seconds(result.durationMs), seconds(result.observableMs), seconds(result.durationMs - result.observableMs),
       seconds(summary.gazeMs), seconds(summary.longestMs), summary.starts, result.events.length, summary.rate,

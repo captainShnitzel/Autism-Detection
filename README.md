@@ -1,4 +1,4 @@
-# Gaze Review v0.1.5
+# Gaze Review v0.1.6
 
 Gaze Review estimates when a person looks toward or away from a chosen reference. It reads the full recording in presentation order and overlays results on the original video. This is an experimental research aid. The output cannot establish eye contact with a specific person or provide a diagnosis.
 
@@ -25,15 +25,17 @@ For a confirmed direct departure, **Movement** links to a possible earlier motio
 ## Interpret the output
 
 - **Observed look starts** count transitions from away to toward. The clip can start during a look, or a look can resume after tracking was lost. See **Gaze intervals** for all toward segments.
-- **Disengagements** count a sustained transition from toward to away. The timestamp is the first supporting away frame. A gap of up to 150 ms can separate the states. Longer gaps are assessed separately using evidence on both sides and the continuity of the head track.
+- **Disengagements** count a sustained transition from toward to away. The timestamp is the first supporting away frame. Toward → Uncertain → Away counts once by default, regardless of gap duration. Toward → Uncertain → Toward and a clip ending in uncertainty do not count.
 - **Scorable footage** excludes uncertain time and short inferred gaps between matching head turns. Those inferred frames are flagged on the overlay and in the frame export. **Gaze share** divides toward time by scorable time.
 - **Interruption rate** divides departures by minutes of toward time. Rates can spike when the denominator is small. The chart leaves a gap when the denominator is zero.
 
 Expand **Frame evidence and performance** to inspect head yaw, pitch, roll, each eye's geometry, instantaneous evidence, temporal decisions, device, throughput and stage timings. The angles and support categories are estimates. No category is a calibrated probability.
 
-## Review recovered transitions
+## Departures across uncertainty
 
-The software automatically flags possible departures across gaps. Purple diamonds mark the first away observation after each supported gap. Open **Recovered transitions** to inspect the last toward and first away times. The actual departure could be anywhere in between. These estimates are excluded by default. Select **Include evidence-supported departures across gaps** to include them in the event count, rates, exports and comparison without running the video again. The selection resets when opening a recording. Other gaps remain unconfirmed.
+Purple diamonds mark gaps over 150 ms before an away state. Orange triangles mark counted departures at the first observed away frame. Time within a gap stays uncertain. The exact departure could be anywhere between the end of the last look and that frame. **Supported gaps** have additional tracking evidence. **Gaps with endpoint evidence only** can include long tracking failures or a change of subject. Both count by default. Clear the gap checkbox to exclude both groups from totals, rates, exports of counted events and reference comparison. This resets on opening a clip.
+
+When both tracking passes disagree on the precise angle but each estimates at least 27° of horizontal deviation on the same side as a face yaw of at least 27° relative to the target, the usual duration test can establish away. The player withholds the pink arrow for those frames and for downward cues where the geometric vector could be misleading. Raw angles remain in the frame CSV.
 
 **Gaze intervals** lists every green segment. Repeated segments separated by a brief blink or short loss with continuous head evidence can share a look number. Time spent in a gap is excluded. An observed start still requires a preceding away state. The number of green segments, look numbers, starts and departures can differ.
 
@@ -41,7 +43,7 @@ The software automatically flags possible departures across gaps. Purple diamond
 
 - PyAV decodes the complete video using source timestamps, corrects display rotation and supplies one frame at a time. Untimed or non-increasing timestamps are skipped. A long timing gap becomes uncertain.
 - A second independent video tracker reads the clip in reverse using bounded blocks of decoded frames and aligns observations to original timestamps. A native-resolution crop can recover weak eye fits. Compatible directions are averaged, differences over 12° are flagged and conflicting measurements cannot directly establish a new look. Two passes of the same model can share systematic errors.
-- In `web/engagement.mjs`, gaps up to 2.5 seconds can retain engagement when head tracking is continuous and directional support exists on both sides. Longer gaps within that bound require evidence inside the gap too. Brief bilateral closures with reopening receive a blink flag. A per-clip open-eye baseline helps resolve borderline angles for the camera reference. This is a geometric heuristic, not a personal calibration against a known fixation target.
+- In `web/engagement.mjs`, gaps up to 2.5 seconds can receive a supported label when head tracking is continuous and directional support exists on both sides. Longer gaps within that bound require evidence inside the gap too. Brief bilateral closures with reopening receive a blink flag. A per-clip open-eye baseline helps resolve borderline angles for the camera reference. This is a geometric heuristic, not a personal calibration against a known fixation target.
 - `gaze_features.py` checks the eyes separately. It rejects implausible iris positions, tiny or closed eyes and strong disagreement. Width and lid opening weight the remaining measurements. The face transform combines head direction with iris movement.
 - If the face disappears, `head_recovery.py` uses pose to locate the head and scales the crop by torso length when the shoulders overlap. In a side roll, strong 3D ear depth and nose direction can agree on a turned head. Otherwise the crop is retried across scales and mirrored views. Body position alone cannot establish direction.
 - `web/gaze.mjs` contains experimental angular and timing settings. A three-sample median limits spikes. A strong shift needs 200 ms of support. Borderline evidence can establish a state over 300 ms. Sustained large head turns can establish away when the eyes are unavailable. Matching profiles can span up to 100 ms of missing data.
@@ -61,7 +63,7 @@ Reference times are held in the current tab and cleared when changing recordings
 | Summary | Clip measurements, device and version |
 | Rolling rate | Time windows, supporting counts, gaze seconds and rates |
 | Frame | Per-eye geometry, body and head cues, raw angles, evidence and final state |
-| Transitions | Recovered and unconfirmed gap bounds, inclusion status and selected reference |
+| Transitions | Supported and endpoint-only gap bounds, inclusion status and selected reference |
 | Performance | Backend, renderer, package version, model hashes, stage times and fallback |
 | Comparison | Matched, missed and extra events, error, precision, recall, F1 and mean absolute error |
 

@@ -144,6 +144,20 @@ function evidence(samples, observations, durationMs, reference, useDownward) {
     i = j - 1;
   }
   confirmProfiles(frames, reference);
+  // A disagreement about magnitude can still give a reliable category.
+  // Keep the precise gaze vector missing. Require both estimates on the
+  // same side, corroborated by head yaw, and normal temporal confirmation.
+  for (const f of frames) {
+    const o = f.obs;
+    if (f.offset !== null || o?.passes !== "conflict" || o.reason !== "pass_conflict" ||
+        o.head?.source !== "face_mesh" || f.raw !== "uncertain") continue;
+    const turn = o.head.yaw_deg - reference.yaw;
+    if (!Number.isFinite(turn) || Math.abs(turn) < settings.away) continue;
+    const agree = [o.forward_direction, o.backward_direction].every(v =>
+      v?.length === 2 && v.every(Number.isFinite) &&
+      (v[0] - reference.yaw) * Math.sign(turn) >= settings.away);
+    if (agree) Object.assign(f, {raw:"away", support:"head", reason:"turn_agreement"});
+  }
   markBlinks(frames, calibration);
   return {frames, baseline};
 }
@@ -193,7 +207,7 @@ function confirmProfiles(frames, reference) {
   }
 }
 
-export function detectGaze(samples, durationMs, referenceId = "camera", observations = [], useDownward = true, allowRecovery = false) {
+export function detectGaze(samples, durationMs, referenceId = "camera", observations = [], useDownward = true, allowRecovery = true) {
   const {frames, baseline} = evidence(samples, observations, durationMs, references[referenceId], useDownward);
   const spans = [];
   let kind = "uncertain";
