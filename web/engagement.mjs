@@ -133,13 +133,18 @@ export function trackEngagement(spans, bySpan, shortGapMs, allowRecovery) {
 
 // Require corroboration before a new toward interval can arm another
 // disengagement. Preserve every raw measurement for review.
-export function confirmReturns(spans, bySpan) {
-  let needsReturn=false;
+export function confirmReturns(spans, bySpan, verifyOpening=false) {
+  let needsReturn=false, afterDescent=false;
   const rejected=[], output=[], groups=new Map();
   for (const span of spans) {
     const frames=bySpan.get(span) ?? [];
     let kind=span.kind;
-    if (kind==="away") needsReturn=true;
+    if (kind==="away") {
+      needsReturn=true;
+      const downMs = frames.reduce((ms,f)=>ms+
+        (f.reason==="socket_down" ? Math.min(100, f.end-f.time) : 0),0);
+      afterDescent = downMs >= (span.endMs-span.startMs)/2;
+    }
     if (kind==="toward" && needsReturn) {
       let firmMs=0;
       const length=span.endMs-span.startMs;
@@ -150,7 +155,13 @@ export function confirmReturns(spans, bySpan) {
       }
       // A stable binocular window is sufficient even for brief looks.
       // Longer looks can be confirmed despite some eye motion.
-      const confirmed=frames.some(f=>f.focused || f.steadyPair) || (length>=500 && firmMs>=length*.5);
+      // If the lids and sockets are measured, check that the apparent return
+      // has a real reopening. Otherwise an eye held low can rearm many events.
+      const measurable=frames.filter(f=>f.socket);
+      const openMs=measurable.reduce((n,f)=>n+(f.raw==="toward" && f.socket.openPair
+        ? Math.min(100,f.end-f.time) : 0),0);
+      const open=!verifyOpening || !afterDescent || measurable.length<3 || openMs>=Math.max(100,length/2);
+      const confirmed=open && (frames.some(f=>f.focused || f.steadyPair) || (length>=500 && firmMs>=length*.5));
       if (confirmed) needsReturn=false;
       else {
         kind="uncertain";

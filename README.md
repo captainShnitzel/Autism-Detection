@@ -1,4 +1,4 @@
-# Gaze Review v0.1.16
+# Gaze Review v0.1.17
 
 Gaze Review estimates when a person looks toward or away from a chosen reference. It reads the full recording in presentation order and overlays results on the original video. This is an experimental research aid. The output cannot establish eye contact with a specific person or provide a diagnosis.
 
@@ -11,6 +11,29 @@ Gaze Review estimates when a person looks toward or away from a chosen reference
 5. Use **Near camera** when the target is near the lens. Other presets are approximate fixed offsets. The selected target and rolling window are saved with the project. Changing either does not require a new video pass.
 
 The 15-second window affects the rolling chart only. Click a marker or a timestamp to inspect the recording. Dot size, opacity and the overlay switch affect only the player.
+
+## Review the same clip with different estimates
+
+Opening a clip from v0.1.16 rebuilds its measurements once. The default event settings reproduce the v0.1.16 detector. Changing the following controls replays the stored measurements immediately. Each clip opens with the control blend, the head-relative downward option off, and no manual calibration.
+
+| Control | What to check |
+| --- | --- |
+| **Eye direction → v0.1.16 blend** | The original estimator limits the 3D correction to at most 3° before pixel correction. This is the control. |
+| **Adaptive 3D blend** | Weights the two estimates using iris visibility, model fitting error, filter uncertainty, eye-ray divergence and disagreement between tracking passes. Similar-quality models in conflict over 24° leave direction unavailable. Other evidence such as a confirmed profile can still support an away state. |
+| **3D first** | Uses the independent binocular estimate wherever supported, with the original eye direction as fallback. Pixel correction, timing rules and head-only recovery remain separate. |
+| **Use head-relative downward tracking** | Compares the height of each iris relative to its socket with the open-eye baseline. Try this by itself first. It requires eye fitting, the Near camera reference and the downward option. |
+
+The independent estimate has its own filters. Each measured eye must pass fitting and visibility tests. A usable 3D pair can supply a missing original direction only with stricter checks on visibility, divergence and uncertainty. Extra pairs include partially closed eyes with usable geometry. More 3D pairs or more scorable time do not establish greater accuracy.
+
+The head-relative cue needs 30 open-eye frames spanning a second, sustained bilateral descent for at least 200 ms, and narrowing of both lids. Consistent dark-center shifts in the eye pixels can support smaller movements when pixel fusion is enabled. A visible steady pair is protected. Blinks, invalid fits and tracking gaps break the sequence. A simulated arrow indicates the direction of a supported downward look. It carries no measured pitch. If downward evidence accounts for at least half the preceding away interval, the re-engagement check looks for reopening before counting another departure. Inspect rejected looks in **Unconfirmed returns**.
+
+**Frame evidence and performance** reports eye source, disagreements and movement candidates. Refined movement labels use spherical angular separation and a 200 ms trajectory. They distinguish smooth motion, a stable gaze direction during head movement, and brief eye-led shifts supported by bilateral socket motion. They are descriptive. Frame CSV includes both original and refined labels. They never create departures.
+
+### Optional camera calibration
+
+In **Calibrate from confirmed camera looks**, enter stable open-eye intervals as start-end pairs, for example `3.2-3.8, 1:04-1:05`. Use known looks into the lens, ideally with several head orientations. Do not use departure marks as calibration samples. Select **Apply**. Select **Clear** for the uncalibrated comparison. Windows are held in this tab and reset on clip change or reload.
+
+Each accepted window contributes one median angular error in head coordinates, using both passes and at least five measured frames over 200 ms. The correction rotates with head pose. The app rejects unstable samples, incompatible windows and offsets over 25°. It reports the correction and usable frame count. An incorrect target or consistently biased annotations can worsen the result. All comparisons mask entered calibration windows plus the tolerance on either side, including when comparing with the control. Clear intervals to restore whole-clip scoring. The timeline still shows the whole clip.
 
 ## Compare the fitted model with v0.1.11
 
@@ -54,7 +77,7 @@ The blue arrow projects estimated head direction from the nose or recovered head
 
 Open **Frame evidence and performance** for both vectors and motion estimates. The frame CSV also includes speeds, dispersion and movement flags. The detector measures 21 points per eye. Two corners set scale and rotation. Seven points per lid define quadratic curves evaluated at the iris. The reported center and two opposite rim midpoints give a median iris position. Poorly fitting contours receive lower weight or are rejected. The nose, forehead and chin support tracking and the face transform supplies head rotation. The overlay still draws a subset to keep the eyes visible.
 
-The first run after upgrading recomputes measurements using track format 11. CPU, WebGL and crop retries use the same landmark set. The frame CSV reports iris diameter, center disagreement and lid fit error as fractions of eye width. The player converts errors to pixels. These measure geometric consistency and cannot establish true gaze accuracy. The original mesh coordinates come from the same model, so even perfect agreement can coexist with an incorrect gaze estimate. Pose recovery uses the nose, ears, shoulders and hips when available.
+The first run after upgrading recomputes measurements using track format 12. CPU, WebGL and crop retries use the same landmark set. The frame CSV reports iris diameter, center disagreement and lid fit error as fractions of eye width. The player converts errors to pixels. These measure geometric consistency and cannot establish true gaze accuracy. The original mesh coordinates come from the same model, so even perfect agreement can coexist with an incorrect gaze estimate. Pose recovery uses the nose, ears, shoulders and hips when available.
 
 The three trackers in `web/motion.mjs` use video timestamps. Head speed uses yaw and pitch, and iris speed uses offsets relative to eye width. Speeds use a 60–120 ms baseline and reset on missing inputs, source changes or steps over 100 ms. A stable direction spans at least 200 ms with at most 6° dispersion. A stable toward interval establishes a temporary fixation reference.
 
@@ -91,13 +114,15 @@ When both tracking passes disagree on the precise angle but each estimates at le
 - `web/gaze.mjs` contains experimental angular and timing settings. A three-sample median limits spikes. A strong shift needs 200 ms of support. Borderline evidence can establish a state over 300 ms. Sustained large head turns can establish away when the eyes are unavailable. Matching profiles can span up to 100 ms of missing data.
 - With **Near camera**, the optional downward estimate compares the irises to the eye corners as the lids lower. It also checks for sustained downward movement when the regular vector becomes unreliable. This second rule requires a recent open-eye baseline, a head dip of at least 5° within 500 ms, a shift in both eyes and at least 450 ms of support. Blinks, tracking conflicts and missing measurements interrupt recovery. A prolonged squint or closure can still be misclassified. The checkbox defaults to on and can be cleared for comparison.
 - A gradual descent can also be recognized without a head dip. Both eyes must narrow relative to a recent open pair, with a downward iris shift followed by at least 450 ms of stronger bilateral evidence. The first sustained change can precede that evidence by up to 650 ms. This retrospective onset is an estimate. The rule is disabled with the downward checkbox.
-- A dashed pink arrow shows the simulated downward direction relative to head roll. The arrow length is illustrative. Exact pitch, depth and the object of attention remain unknown. Frame exports distinguish `downward_gradual`, `downward_sequence` and `downward_proxy`. Raw yaw and pitch remain available. Simulated image-plane unit components (right, up) are separate from 3D gaze vector columns. The blue head overlay remains independent.
+- A dashed pink arrow shows the simulated downward direction relative to head roll. The arrow length is illustrative. Exact pitch, depth and the object of attention remain unknown. Frame exports distinguish `socket_down`, `downward_gradual`, `downward_sequence` and `downward_proxy`. Raw yaw and pitch remain available. Simulated image-plane unit components (right, up) are separate from 3D gaze vector columns. The blue head overlay remains independent.
 - A blue line along the green timeline marks stable binocular direction toward the reference. It requires both usable eyes with sufficient opening and at most 6° combined yaw and pitch dispersion over a 200 ms window. See **Frame evidence and performance** for the total and the frame CSV for `stable_binocular_toward`. These windows leave the broader toward state and disengagement counting rules unchanged. They cannot establish the actual focus of attention.
 - Parallax, occlusion, low resolution, moving targets and changes of subject can cause errors. The subject continuity check is based on face position and scale. It cannot identify a person across a long loss of tracking.
 
 ## Compare external annotations
 
-Use **Compare with reference times** after detection. Enter the first instant of each departure as seconds or minutes and seconds, separated by commas or spaces. Each label and detection can be matched once. At each tolerance (±0.5, ±1 and ±2 seconds) the comparison maximizes matches, then minimizes total absolute timing error. Signed errors are detected time minus reference time.
+Use **Compare with reference times** after detection. The default comparison scores the first observed away frame. **End of last toward interval** uses the other edge of a gap for the same departures. It is a sensitivity check and leaves the recorded events unchanged. **Observed look starts** requires a preceding away state. **All toward starts** also includes resumptions, excluding time zero. The two start modes share their own list of onset labels. The extra column in a departure comparison checks timing against all toward starts and never changes the departure score.
+
+For departures, enter the first instant of each departure as seconds or minutes and seconds, separated by commas or spaces. Each label and detection can be matched once. At each tolerance (±0.5, ±1 and ±2 seconds) the comparison maximizes matches, then minimizes total absolute timing error. Signed errors are detected time minus reference time.
 
 Reference times are held in the current tab and cleared when changing recordings or reloading. They are excluded from inference, baseline estimation and saved projects. Check whether the annotator marked the start of a look, the end of a look or a visible turn before interpreting agreement. Report false positives, misses and timing as well as coverage. Use independently labeled recordings to assess generalization.
 
@@ -111,6 +136,26 @@ Reference times are held in the current tab and cleared when changing recordings
 | Transitions | Supported and endpoint-only gap bounds, inclusion status and selected reference |
 | Performance | Backend, renderer, package version, model hashes, stage times and fallback |
 | Comparison | Matched, missed and extra events, error, precision, recall, F1 and mean absolute error |
+
+## Reproduce an offline comparison
+
+The browser comparison needs no Node installation. To compare the methods as a batch, use Node 22 or later and the existing Python setup. These PowerShell commands create sensitive measurements in a temporary file and remove it on completion. Enter the actual duration in milliseconds and supply annotations in seconds or mm:ss.sss.
+
+```powershell
+$clip = Read-Host "Full video path"
+$duration = Read-Host "Duration in milliseconds"
+$marks = Read-Host "Departure times separated by spaces"
+$track = New-TemporaryFile
+try {
+    .\.venv\Scripts\python.exe .\face_analysis.py --track "$clip" .\models\face_landmarker.task $track.FullName | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Analysis failed" }
+    node .\tools\compare.mjs $track.FullName $duration "$marks"
+} finally {
+    Remove-Item -LiteralPath $track.FullName
+}
+```
+
+Use `--starts "…"` for a separate onset list, `--camera "…"` for manual calibration intervals, or `--tolerance-ms 500` to change the default ±1 s. Without separate start labels, onset matching is a diagnostic check against departure times. The JSON reports matched, extra and missed events, signed errors, F1, coverage and replay time for each variant. Compare calibrated runs with the control in the same output because both exclude the calibration windows. The elapsed times exclude video processing.
 
 ## GPU and timing
 
@@ -137,5 +182,5 @@ After setup, run these checks from the repository root. The JavaScript tests req
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
-node --test tests/gaze.test.mjs tests/validation.test.mjs tests/engagement.test.mjs tests/motion.test.mjs tests/fusion.test.mjs tests/mesh.test.mjs tests/returns.test.mjs
+node --test tests/gaze.test.mjs tests/validation.test.mjs tests/engagement.test.mjs tests/motion.test.mjs tests/fusion.test.mjs tests/mesh.test.mjs tests/returns.test.mjs tests/directions.test.mjs tests/motion17.test.mjs tests/compare.test.mjs
 ```

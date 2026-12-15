@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Gaze Review v0.1.16</title>
+  <title>Gaze Review v0.1.17</title>
   <link rel="stylesheet" href="/style.css">
   <script type="module" src="/app.mjs"></script>
 </head>
 <body>
   <header class="page-header">
-    <h1>Gaze Review <small>v0.1.16</small></h1>
+    <h1>Gaze Review <small>v0.1.17</small></h1>
     <div class="open-actions">
       <form id="path-form" class="path-form">
         <input id="source-path" aria-label="Local video path" placeholder="Paste a local video path" autocomplete="off" spellcheck="false" required>
@@ -66,7 +66,7 @@
             <p id="tracking-stats"></p>
             <details id="scene-panel"><summary>Inspect 3D model</summary>
               <p id="fit-detail" class="muted"></p>
-              <p>Head template in blue, fitted spheres in mint, eye rays in pink and camera axis in white. Eye rays precede pixel corrections and downward inference.</p>
+              <p>Head template in blue, fitted spheres in mint, eye rays in pink and camera axis in white. Eye rays precede pixel correction, camera calibration and downward inference.</p>
               <canvas id="scene" width="520" height="330" style="max-width:100%;height:auto" aria-label="Rotatable face and eye model"></canvas>
               <label>Rotate view <input id="orbit" type="range" min="-100" max="100" value="45"></label>
             </details>
@@ -113,6 +113,30 @@
             <label>Gaze reference<select id="reference" disabled></select></label>
             <label>Rolling rate window (s)<input id="rolling" type="number" min="1" max="600" step="0.001" value="15" required disabled></label>
           </form>
+          <div class="compare-form estimates">
+            <label>Eye direction
+              <select id="estimator" disabled>
+                <option value="legacy">v0.1.16 blend</option>
+                <option value="adaptive">Adaptive 3D blend</option>
+                <option value="independent">3D first</option>
+              </select>
+            </label>
+            <label class="check"><input id="socket-down" type="checkbox" disabled> Use head-relative downward tracking</label>
+            <span class="muted" id="model-note"></span>
+            <details id="camera-settings">
+              <summary>Calibrate from confirmed camera looks</summary>
+              <p>Use stable, open-eye intervals of at least 0.3 s, ideally at different head angles. Enter seconds or mm:ss. Use separate times for scoring.</p>
+              <label>Camera intervals
+                <input id="camera-intervals" type="text" autocomplete="off" spellcheck="false" placeholder="e.g. 3.2-3.8, 1:04-1:05" disabled>
+              </label>
+              <div class="button-row">
+                <button id="camera-apply" type="button" class="secondary" disabled>Apply</button>
+                <button id="camera-clear" type="button" class="secondary" disabled>Clear</button>
+              </div>
+              <span id="camera-error" role="alert"></span>
+            </details>
+            <span class="muted" id="camera-note" role="status"></span>
+          </div>
           <div class="cue-control">
             <label class="check"><input id="mesh" type="checkbox" checked disabled> Use 3D head and eye model</label>
             <label class="check"><input id="fit-eyes" type="checkbox" checked disabled> Fit eyes and filter motion for this clip</label>
@@ -160,7 +184,7 @@
           </details>
           <details id="return-list" hidden>
             <summary id="return-summary">Unconfirmed returns</summary>
-            <p class="muted panel-note">These intervals lacked a stable binocular look or sustained evidence. They stay uncertain and do not trigger another departure.</p>
+            <p class="muted panel-note">These intervals lacked a stable binocular look, sustained evidence or sufficient eye reopening after a downward look. They stay uncertain and do not trigger another departure.</p>
             <div class="interval-table"><table>
               <thead><tr><th>Start</th><th>End</th><th>Strong evidence</th></tr></thead>
               <tbody id="return-rows"></tbody>
@@ -194,9 +218,17 @@
 
         <section class="panel" aria-labelledby="compare-title">
           <div class="panel-head"><h2 id="compare-title">Compare with reference times</h2></div>
-          <p class="muted panel-note">Optional evaluation after detection. Enter the times when a look ends. They stay in this tab until you change clips or reload.</p>
+          <p class="muted panel-note">Enter reference times for each transition separately. They stay in this tab until you change clips or reload.</p>
           <form id="compare-form" class="compare-form" autocomplete="off">
-            <label>Reference disengagements
+            <label>Event to evaluate
+              <select id="score-target">
+                <option value="away">Disengagements · first away frame</option>
+                <option value="boundary">Disengagements · end of last toward interval</option>
+                <option value="observed">Observed look starts</option>
+                <option value="toward">All toward starts, including resumptions</option>
+              </select>
+            </label>
+            <label><span id="reference-label">Reference disengagements</span>
               <textarea id="reference-times" rows="2" spellcheck="false" placeholder="Seconds or mm:ss, separated by spaces or commas"></textarea>
             </label>
             <div class="button-row">
@@ -220,7 +252,7 @@
             </select></label>
             <div class="interval-table">
               <table>
-                <thead><tr><th>Reference</th><th>Detected</th><th>Error (ms)</th><th>Result</th><th>Toward start</th></tr></thead>
+                <thead><tr><th>Reference</th><th>Detected</th><th>Error (ms)</th><th>Result</th><th id="match-other">Toward start</th></tr></thead>
                 <tbody id="match-rows"></tbody>
               </table>
             </div>

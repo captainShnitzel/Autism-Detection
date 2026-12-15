@@ -152,3 +152,11 @@ h1 small { font-size: .72rem; color: var(--muted); letter-spacing: 0; }
 
 .legend-recovered { color: #6b429c; }
 .legend .legend-recovered::before { display: none; }
+
+.estimates { padding: .75rem; border-radius: .5rem; background: #f2f7f7; }
+.estimates summary { padding: 0; }
+.estimates p, .estimates .muted { font-size: .77rem; margin: 0; }
+.estimates details > * + * { margin-top: .5rem; }
+.estimates .button-row { margin-top: .6rem; }
+.estimates .muted:empty { display: none; }
+#camera-error { color: #8b410d; font-size: .8rem; }

@@ -4,7 +4,7 @@ import numpy as np
 from angular_filter import AngularFilter
 from camera_fit import camera_basis, camera_for, line_of_sight, sphere_ray
 from eye_fit import SIDES, decode, fit_eyes, geometry, lid_profiles
-from gaze_features import EYES, yaw_pitch
+from gaze_features import EYES, MIN_APERTURE, yaw_pitch
 from mesh3d import convergence, rotation, unit
 
 
@@ -71,13 +71,18 @@ def socket_offsets(rec, fitted, camera):
 
 def measure_pair(rec, fitted, camera, view, pose, use_lids):
     o = rec["obs"]
-    if (o.get("eyes") or {}).get("eyes_used") != 2:
+    # Use the two original eye measurements, never the 2D fusion decision.
+    # A failed pass reconciliation or an invalid eye is still off limits.
+    if (o.get("passes") in ("conflict", "head_conflict") or
+            o.get("reason") in ("pass_conflict", "subject_rejected", "invalid_transform", "steep_pose") or
+            not np.isfinite(rec["error"])):
         return None
     result = []
     for k, eye, (center, distance, _, neutral, _) in zip(SIDES,EYES,fitted):
         evidence = rec[k]
-        if (o[k]["status"] != "ok" or o[k]["opening"] < .14 or
-                (use_lids and (not evidence or evidence["visible"] < .23))):
+        sample = o.get(k) or {}
+        if (sample.get("status") != "ok" or not MIN_APERTURE <= (sample.get("opening") or 0) <= .8 or
+                (use_lids and (not evidence or not .23 <= evidence["visible"] <= 1))):
             return None
         anchor, pupil, width = geometry(rec,eye)
         if camera:
@@ -91,19 +96,53 @@ def measure_pair(rec, fitted, camera, view, pose, use_lids):
         if ray is None:
             return None
         local_ray = neutral.T @ pose.T @ ray
-        if local_ray[2] < .84:
+        if not np.isfinite(local_ray).all() or local_ray[2] < .84:
             return None
         visibility = evidence["visible"] if use_lids else .65
         sigma = 1. + 38*rec["error"] + 18*(o[k]["center_error"] or 0) + 5*max(0.,.65-visibility)
+        if not np.isfinite(sigma):
+            return None
         result.append((unit(local_ray), view @ origin * (width/rec["span"]), sigma))
     if result[0][0] @ result[1][0] < .955:
         return None
     return result
 
 
+def store_pair(dest, t, head, pair, filters, filtering):
+    """Update one stream. Never predict an eye direction during dropout."""
+    if pair is None:
+        for tracker in filters:
+            tracker.reset()
+        return
+    rays = []
+    for k, (local, _, sigma), tracker in zip(SIDES, pair, filters):
+        if filtering:
+            local = tracker.update(t, local, sigma)
+        ray = head @ local
+        dest[k] = ray.round(5).tolist()
+        dest[k+"Speed"] = rounded(tracker.speed)
+        rays.append(ray)
+    dest["gaze"] = [rounded(v) for v in yaw_pitch(unit(sum(rays)))]
+    dest["vergence"] = convergence(pair[0][1], pair[1][1], *rays)
+    dest["sigma"] = rounded(max(tracker.sigma for tracker in filters)) if filtering else None
+
+
+def independent_pair(rec, pair):
+    """Require two visible irises and a reliable pose even if the original track is absent."""
+    if pair is None or rec["error"] > .06 or rec["pose"][2, 2] < .55:
+        return None
+    for k in SIDES:
+        # With partial closure, require stronger ellipse support to avoid blinks.
+        minimum = .30 if rec["obs"][k]["opening"] < .14 else .23
+        if not rec[k] or rec[k]["visible"] < minimum:
+            return None
+    return pair
+
+
 def run_model(observations, gaze, scene, clouds, size, *, perspective=True, filtering=True, lids=True):
     """Keep the previous model unchanged for direct comparison on the same track."""
-    counts = dict(calibratedHeads=0, calibratedPairs=0, fitSamples=0)
+    counts = dict(calibratedHeads=0, calibratedPairs=0, fitSamples=0,
+                  independentPairs=0, independentOnly=0, independentRecovered=0)
     if "template" not in scene:
         return counts
     template = np.asarray(scene["template"])
@@ -124,10 +163,11 @@ def run_model(observations, gaze, scene, clouds, size, *, perspective=True, filt
     camera = camera_for(records, template, *size) if perspective else None
     scene["camera"] = camera
     head_filter = AngularFilter(head=True)
-    eyes = [AngularFilter(),AngularFilter()]
+    eyes = [AngularFilter(), AngularFilter()]
+    independent = [AngularFilter(), AngularFilter()]
     for rec, row in zip(records,gaze):
         if rec is None:
-            for tracker in (head_filter,*eyes):
+            for tracker in (head_filter, *eyes, *independent):
                 tracker.reset()
             continue
         t, o, xyz = rec["time"], rec["obs"], rec["xyz"]
@@ -143,21 +183,21 @@ def run_model(observations, gaze, scene, clouds, size, *, perspective=True, filt
         socket_offsets(rec,fitted,camera)
         # Use the instantaneous head pose for unprojection to avoid injecting
         # filter latency into the eye rotation. Apply the filtered pose afterwards.
-        pair = measure_pair(rec,fitted,camera,view,rec["pose"],lids) if len(row)==3 else None
-        if pair is None:
-            for tracker in eyes:
-                tracker.reset()
-            continue
-        rays = []
-        for k, (local, _, sigma), tracker in zip(SIDES,pair,eyes):
-            if filtering:
-                local = tracker.update(t,local,sigma)
-            ray = head @ local
-            model[k] = ray.round(5).tolist()
-            model[k+"Speed"] = rounded(tracker.speed)
-            rays.append(ray)
-        model["gaze"] = [rounded(v) for v in yaw_pitch(unit(sum(rays)))]
-        model["vergence"] = convergence(pair[0][1],pair[1][1],*rays)
-        model["sigma"] = rounded(max(tracker.sigma for tracker in eyes)) if filtering else None
-        counts["calibratedPairs"] += 1
+        pair = measure_pair(rec, fitted, camera, view, rec["pose"], lids)
+        # Preserve the original eligibility and Kalman state for exact v0.1.16 replay.
+        legacy = (pair if pair is not None and len(row) == 3 and (o.get("eyes") or {}).get("eyes_used") == 2
+                  and all(o[k]["opening"] >= .14 for k in SIDES) else None)
+        store_pair(model, t, head, legacy, eyes, filtering)
+        counts["calibratedPairs"] += int(legacy is not None)
+
+        selected = independent_pair(rec, pair)
+        candidate = {}
+        store_pair(candidate, t, head, selected, independent, filtering)
+        if selected is not None:
+            cosine = selected[0][0] @ selected[1][0]
+            candidate["spread"] = rounded(np.degrees(np.arccos(np.clip(cosine, -1, 1))))
+            model["candidate"] = candidate
+            counts["independentPairs"] += 1
+            counts["independentOnly"] += int(legacy is None)
+            counts["independentRecovered"] += int(len(row) != 3)
     return counts

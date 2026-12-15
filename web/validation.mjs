@@ -1,4 +1,5 @@
-// This module receives the detector's final events. It has no path back into inference.
+// Manual calibration intervals are distinct from reference event timestamps.
+// Only the latter are used in the one-to-one comparison after detection.
 export const tolerances = [500, 1000, 2000];
 
 export function parseTimes(text, durationMs) {
@@ -14,6 +15,45 @@ export function parseTimes(text, durationMs) {
   }).sort((a, b) => a - b);
   if (new Set(times).size !== times.length) throw new Error("Each reference time must be unique.");
   return times;
+}
+
+// Accept the same time formats as the comparison panel, paired as start-end.
+export function parseCameraIntervals(text, durationMs) {
+  if (!text.trim()) return [];
+  const ranges = text.trim().replace(/\s*[-–]\s*/g, "-").split(/[,;\s]+/).filter(Boolean);
+  if (!ranges.length) throw new Error("Enter a camera interval or clear the field.");
+  const intervals = ranges.map(range => {
+    const pair = range.split("-");
+    if (pair.length !== 2 || !pair.every(Boolean)) throw new Error("Enter camera intervals as start-end.");
+    const [start, end] = pair.map(token => parseTimes(token, durationMs)[0]);
+    if (start >= end) throw new Error("Each camera interval must end after it starts.");
+    return [start, end];
+  }).sort((a, b) => a[0] - b[0]);
+  if (intervals.some(([start], i) => i && start < intervals[i-1][1])) {
+    throw new Error("Camera intervals must not overlap.");
+  }
+  return intervals;
+}
+
+// Merge padded ranges so overlapping margins are deducted only once.
+export function exclusionMask(intervals, durationMs, toleranceMs) {
+  const ranges = [];
+  for (const [start, end] of [...intervals].sort((a, b) => a[0] - b[0])) {
+    const a = Math.max(0, start - toleranceMs), b = Math.min(durationMs, end + toleranceMs);
+    const last = ranges.at(-1);
+    if (last && last[1] >= a) last[1] = Math.max(last[1], b);
+    else ranges.push([a, b]);
+  }
+  const keep = ms => !ranges.some(([a, b]) => ms >= a && ms <= b);
+  const overlap = (start, end) => ranges.reduce((sum, [a, b]) =>
+    sum + Math.max(0, Math.min(end, b) - Math.max(start, a)), 0);
+  const scoredMs = durationMs - overlap(0, durationMs);
+  return {keep, overlap, scoredMs};
+}
+
+// Sensitivity analysis only. Preserve the reported event times and counts.
+export function lastTowardBoundaries(events) {
+  return events.map(e=>({startMs:e.startMs-(e.gapMs ?? 0)}));
 }
 
 // Ordered one-to-one assignment. Maximize matches, then minimize total absolute error.

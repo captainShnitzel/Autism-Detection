@@ -1,11 +1,14 @@
 import {timecode} from "./metrics.mjs";
 
 export const explanations = {
+  socket_down: "Both irises shifted down in head coordinates with sustained lid or pixel evidence",
+  model_conflict: "The original and independent eye directions conflict",
   visible_fixation: "Sustained toward angle with steady, visible irises",
-  unconfirmed_return: "Re-engagement lacked a stable pair or sustained strong evidence",
+  unconfirmed_return: "Re-engagement lacked stable binocular direction, sustained support or eye reopening",
   pixel_down: "Lowered lids and dark centers in both eyes support a downward shift",
   pixel_temporal: "Neighboring measurements and the temporal model agree through a brief angle tie",
   turn_agreement: "Both passes and head agree on a side turn despite different angles",
+  head_conflict: "Forward and reverse head directions disagree",
   pass_conflict: "Forward and reverse directions disagree",
   pitch_tie: "Estimated toward from stable centered irises despite borderline upward pitch",
   open_pair: "Two open eyes near the calibrated boundary",
@@ -63,6 +66,14 @@ const eyeKeys = ["status", "width_px", "opening", "horizontal", "vertical", "iri
 const bodyKeys = ["center_x", "center_y", "shoulder_span_px", "min_visibility",
   "nose_shift", "torso_px", "torso_roll_deg", "crop_basis"];
 
+export const methodColumns=["eye_estimator","socket_down_active","camera_calibrated",
+  "bias_yaw_deg","bias_pitch_deg","refined_motion_active"];
+
+export function methodValues(r) {
+  return [r.estimator ?? "legacy", Boolean(r.socket), Boolean(r.cameraBias?.active),
+    ...(r.cameraBias?.offset ?? [null,null]), Boolean(r.enhancedMotion)];
+}
+
 export function frameCsv(track, result, reference) {
   const headings = ["timecode", "time_ms", "end_ms", "reference", "downward_cue_active",
     "state", "decision", "instantaneous", "evidence", "support", "inferred", "measurement",
@@ -80,7 +91,9 @@ export function frameCsv(track, result, reference) {
     "mesh_active","mesh_weight","mesh_error","mesh_yaw","mesh_pitch","right_ray_x","right_ray_y","right_ray_z",
     "left_ray_x","left_ray_y","left_ray_z","vergence_spans","ray_miss_spans",
     "fusion_active","pixel_weight","corrected_yaw","corrected_pitch","target_x","target_y","target_below",
-    ...["left","right"].flatMap(s=>["x","y","quality"].map(k=>"pixel_"+s+"_"+k))];
+    ...["left","right"].flatMap(s=>["x","y","quality"].map(k=>"pixel_"+s+"_"+k)),
+    ...methodColumns,"direction_source","candidate_yaw","candidate_pitch","candidate_spread_deg",
+    "candidate_used","model_delta_deg","socket_downshift_l","socket_downshift_r","refined_motion"];
   const rows = result.frames.map((f, index) => {
     const o = f.obs;
     const head = o?.head;
@@ -109,7 +122,10 @@ export function frameCsv(track, result, reference) {
       ...(o?.mesh?.left ?? [null,null,null]),o?.mesh?.vergence?.distance,o?.mesh?.vergence?.miss,
       Boolean(result.fusion),f.pixelWeight,
       f.fusedAngles?.[1] ?? o?.meshAngles?.[1],f.fusedAngles?.[2] ?? o?.meshAngles?.[2],...(o?.pixels?.target ?? [null,null]),f.targetAligned,
-      ...["left","right"].flatMap(s=>["x","y","quality"].map(k=>o?.pixels?.[s]?.[k]))];
+      ...["left","right"].flatMap(s=>["x","y","quality"].map(k=>o?.pixels?.[s]?.[k])),
+      ...methodValues(result),o?.directionSource ?? (o?.meshWeight!=null ? "control" : yaw!=null ? "original" : "missing"),
+      ...(o?.fitted?.candidate?.gaze ?? [null,null]),o?.fitted?.candidate?.spread,Boolean(o?.candidateUsed),
+      o?.modelDelta,...(f.socket?.shift ?? [null,null]),f.motion.refined];
   });
   return [headings, rows];
 }
@@ -120,9 +136,10 @@ export function runCsv(summary) {
     ...Object.entries(timingsSeconds ?? {}).map(([name, seconds]) => [name + "_seconds", seconds])]];
 }
 
-export function comparisonCsv(scores, reference, downward, recover = true, pitchTie = false, fusion = false, mesh = false, fit = false, verify = false) {
+export function comparisonCsv(scores, reference, downward, recover = true, pitchTie = false, fusion = false, mesh = false, fit = false, verify = false, result = {}, intervals = []) {
   return [["gaze_reference", "downward_cue_active", "include_recovered", "tolerance_ms", "status", "expected_ms",
-    "detected_ms", "signed_error_ms", "tp", "fp", "fn", "precision", "recall", "f1", "mae_ms", "pitch_tie_active", "fusion_active", "mesh_active", "eye_fit_active", "verify_returns"],
+    "detected_ms", "signed_error_ms", "tp", "fp", "fn", "precision", "recall", "f1", "mae_ms", "pitch_tie_active", "fusion_active", "mesh_active", "eye_fit_active", "verify_returns", "event_type", "excluded_camera_windows_ms", ...methodColumns],
     scores.flatMap(s => s.rows.map(row => [reference, downward, recover, s.toleranceMs, row.status,
-      row.expectedMs, row.detectedMs, row.errorMs, s.tp, s.fp, s.fn, s.precision, s.recall, s.f1, s.maeMs, pitchTie, fusion, mesh, fit, verify]))];
+      row.expectedMs, row.detectedMs, row.errorMs, s.tp, s.fp, s.fn, s.precision, s.recall, s.f1, s.maeMs, pitchTie, fusion, mesh, fit, verify,
+      s.target ?? "away",JSON.stringify(intervals),...methodValues(result)]))];
 }

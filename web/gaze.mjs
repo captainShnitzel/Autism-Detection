@@ -1,5 +1,6 @@
+import {chooseDirection, cameraBias, removeBias, socketDescent} from "./directions.mjs";
 import {calibrate, resolve} from "./fusion.mjs";
-import {trackMotion, labelMotion, markDepartures, motionSettings} from "./motion.mjs";
+import {enhanceMotion, trackMotion, labelMotion, markDepartures, motionSettings} from "./motion.mjs";
 import {markBlinks, trackEngagement, confirmReturns} from "./engagement.mjs";
 export const references = {
   camera: {yaw: 0, pitch: 0, label: "Near camera"},
@@ -128,7 +129,7 @@ function recoverDownward(frames, baseline) {
 
 // A measured iris ellipse can remain visible even during partial lid closure.
 function visiblePair(o, baseline) {
-  return o?.eyes?.eyes_used===2 && ["left","right"].every(s=>{
+  return (o?.eyes?.eyes_used===2 || o?.candidateUsed) && ["left","right"].every(s=>{
     if (o[s]?.status!=="ok") return false;
     const v=o.fitActive ? o.mesh.lids?.[s]?.visible : undefined;
     return Number.isFinite(v) ? v>=.50 : o[s].opening >= (baseline?.[s].opening ?? .35)*.65;
@@ -322,7 +323,7 @@ function evidence(samples, observations, durationMs, reference, useDownward, use
         && time - before.time <= settings.medianRadiusMs && after.time - time <= settings.medianRadiusMs) {
       frame.filtered = [before.offset, frame.offset, after.offset].sort((a, b) => a - b)[1];
     }
-    const both = obs?.eyes?.eyes_used === 2;
+    const both = obs?.eyes?.eyes_used === 2 || obs?.candidateUsed === true;
     const narrow = obs?.right && obs?.left &&
       ![obs.right, obs.left].some(eye => eye.status === "ok" && eye.opening >= settings.minOpen);
     const toward = both && reference === references.camera ? settings.binocularCamera : settings.toward;
@@ -421,7 +422,7 @@ function confirmProfiles(frames, reference) {
   for (const [i, frame] of frames.entries()) {
     const {obs, time, end} = frame;
     const head = obs?.head;
-    if (frame.offset !== null || obs?.reason === "subject_rejected") {
+    if (frame.offset !== null || obs?.reason === "subject_rejected" || obs?.reason === "head_conflict") {
       side = 0;
       continue;
     }
@@ -456,8 +457,10 @@ function confirmProfiles(frames, reference) {
 }
 
 export function detectGaze(samples, durationMs, referenceId = "camera", observations = [], useDownward = true, allowRecovery = true, usePitchTie = true, useFusion = true, useMesh = true, options = {}) {
-  // Preserve the original track for instant A/B review. Never restore rejected eyes.
+  // Preserve the original measurements for instant A/B review.
   let meshHeads=0, meshPairs=0, fittedHeads=0;
+  const requested = ["adaptive","independent"].includes(options.estimator) ? options.estimator : "legacy";
+  let candidates=0, conflicts=0, recoveredDirections=0;
   if (useMesh) {
     observations = observations.map((o,i)=>{
       const fitActive=Boolean(options.fit!==false && o?.fitted);
@@ -470,6 +473,31 @@ export function detectGaze(samples, durationMs, referenceId = "camera", observat
     });
     samples = samples.map((row,i)=>{
       const o=observations[i], pair=o?.mesh?.gaze;
+      if (requested!=="legacy" && options.fit!==false &&
+          (o?.reason==="subject_rejected" || o?.passes==="head_conflict")) {
+        // A reverse head rejection can leave a stale forward vector. Drop
+        // both for this replay, without changing the control measurements.
+        observations[i]={...o,head:null,meshActive:false,fitActive:false,
+          reason:o.reason==="subject_rejected" ? o.reason : "head_conflict",
+          directionSource:"tracking_conflict"};
+        return [row[0]];
+      }
+      if (o?.fitActive && requested!=="legacy") {
+        const d=chooseDirection(row,o,requested);
+        o.directionSource=d.source;
+        o.modelDelta=d.delta;
+        if (d.source==="model_conflict") conflicts++;
+        if (d.weight!=null) {
+          candidates++;
+          meshPairs++;
+          if (row.length!==3) recoveredDirections++;
+          o.mesh={...o.mesh,...o.mesh.candidate};
+          o.meshWeight=d.weight;
+          o.meshAngles=d.row;
+          o.candidateUsed=true;
+        }
+        return d.row;
+      }
       if (!o?.meshActive || row.length!==3 || pair?.length!==2 || !pair.every(Number.isFinite)) return row;
       // Keep the 3D solution continuous as disagreement increases. Use half
       // the 12-degree cross-pass limit as a robust residual scale.
@@ -484,9 +512,19 @@ export function detectGaze(samples, durationMs, referenceId = "camera", observat
   }
   const data = useFusion && referenceId === "camera" ? calibrate(samples, observations) : null;
   if (data) samples = data.samples;
+  const bias = referenceId==="camera" && fittedHeads ? cameraBias(samples,observations,options.cameraIntervals) : null;
+  if (bias?.active) {
+    samples=samples.map((row,i)=>removeBias(row,observations[i],bias.offset));
+    if (data) data.samples=samples;
+  }
   const {frames, baseline, calibration} = evidence(samples, observations, durationMs, references[referenceId], useDownward, usePitchTie);
   const fusion = data ? resolve(frames, data, useDownward, (settings.binocularCamera + settings.away)/2) : null;
   if (fittedHeads && referenceId==="camera") confirmStablePair(frames,samples);
+  const socket = options.socketDown && fittedHeads && baseline ? socketDescent(frames, useFusion) : null;
+  for (const [i,f] of frames.entries()) {
+    if (f.obs?.directionSource==="model_conflict" && f.raw==="uncertain") f.reason="model_conflict";
+    if (bias?.active && samples[i].length===3) f.fusedAngles=samples[i];
+  }
   const spans = [];
   let kind = "uncertain";
   let spanStart = 0;
@@ -552,14 +590,21 @@ export function detectGaze(samples, durationMs, referenceId = "camera", observat
   }
 
   trackMotion(frames, samples);
-  const focus = focusIntervals(frames, samples, calibration);
+  let focus = focusIntervals(frames, samples, calibration);
   labelMotion(frames,samples);
   const returnCheck=options.confirmReturns ?? (fittedHeads>0);
-  const reviewed=returnCheck ? confirmReturns(spans,bySpan) : {spans,bySpan,rejected:[]};
+  const reviewed=returnCheck ? confirmReturns(spans,bySpan,Boolean(socket)) : {spans,bySpan,rejected:[]};
+  if (reviewed.rejected.length) {
+    focus=focus.filter(s=>gazeAt(reviewed.spans,s.startMs)?.kind==="toward");
+    for (const f of frames) if (f.kind!=="toward" && f.focused) f.focused=false;
+  }
   const result = trackEngagement(reviewed.spans, reviewed.bySpan, settings.maxTransitionGapMs, allowRecovery);
   markDepartures(result.events, frames);
+  if (options.enhancedMotion) enhanceMotion(frames);
   const observableMs = reviewed.spans.reduce((ms, s) => ms + (s.kind === "uncertain" ? 0 : s.endMs - s.startMs), 0);
   return {durationMs, meshHeads, meshPairs, fittedHeads, returnCheck, rejected:reviewed.rejected,
+    estimator:fittedHeads ? requested : "legacy", candidatesUsed:candidates, conflicts, recoveredDirections,
+    cameraBias:bias, socket, enhancedMotion:Boolean(options.enhancedMotion),
     fusion, pitchTieActive: Boolean(calibration && usePitchTie), spans:reviewed.spans, focus, ...result, frames, inferredMs, baseline,
     observableMs: observableMs - inferredMs};
 }
