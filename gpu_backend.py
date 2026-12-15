@@ -92,10 +92,10 @@ class WebTask:
                 for pose in result["world"]
             ])
 
-        # Preserve MediaPipe's original indices without allocating 478 objects.
+        # Preserve MediaPipe's original indices and relative depth for dense registration.
         points = [None] * result["count"]
-        for index, x, y in result["points"]:
-            points[index] = SimpleNamespace(x=x, y=y)
+        for index, x, y, z in result["points"]:
+            points[index] = SimpleNamespace(x=x, y=y, z=z)
         matrix = result.get("matrix")
         return SimpleNamespace(
             face_landmarks=[points] if points else [],

@@ -63,10 +63,9 @@ class Measurements(unittest.TestCase):
 
     def test_all_42_eye_points_are_sent_by_web_worker(self):
         worker = (Path(__file__).resolve().parents[1] / "gpu_worker.mjs").read_text()
-        ids = json.loads(worker.split("const required = ")[1].split(";")[0])
         self.assertEqual(len(EYE_INDICES), 42)
-        self.assertEqual(set(ids), EYE_INDICES | {1, 10, 152})
-        self.assertEqual(len(ids), len(set(ids)))
+        self.assertIn("points.map((_,i)=>i)", worker)
+        self.assertIn("points[i].x, points[i].y, points[i].z", worker)
 
     def test_iris_consensus_and_single_lid_outlier(self):
         points, matrix = frontal()
@@ -149,13 +148,14 @@ class Backend(unittest.TestCase):
         socket = Mock()
         _, matrix = frontal()
         socket.recv.side_effect = [
-            json.dumps(dict(points=[[1, 0.1, 0.2]], count=478, matrix=matrix.T.flatten().tolist(), ms=1)),
+            json.dumps(dict(points=[[1, 0.1, 0.2, -0.03]], count=478, matrix=matrix.T.flatten().tolist(), ms=1)),
             json.dumps(dict(poses=[[[0, 0, 0.8]]], world=[[[1, 2, 3]]], ms=2)),
         ]
         rgba = np.zeros((30, 40, 4), dtype=np.uint8)
         face, pose = WebTask(socket, 0), WebTask(socket, 1)
         result = face.detect_for_video(rgba, 80)
         self.assertEqual(result.face_landmarks[0][1].y, 0.2)
+        self.assertEqual(result.face_landmarks[0][1].z, -0.03)
         np.testing.assert_equal(matrix, result.facial_transformation_matrixes[0])
         result = pose.detect_for_video(rgba, 80)
         self.assertEqual(result.pose_world_landmarks[0][0].z, 3)

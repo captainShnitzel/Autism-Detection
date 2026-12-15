@@ -279,3 +279,47 @@ export function drawEyeOverlay(
   }
   return pose;
 }
+
+
+// Orthographic inspection of the same head-relative model used for fitting.
+export function drawModel(canvas, template, model, degrees) {
+  const ctx=canvas.getContext("2d");
+  ctx.fillStyle="#102233";
+  ctx.fillRect(0,0,520,330);
+  ctx.fillStyle="white";
+  ctx.font="15px system-ui";
+  if (!model?.rotation || !template) {
+    ctx.fillText("No 3D fit at this frame",18,32);
+    return;
+  }
+  const angle=degrees*Math.PI/180;
+  const pose=point=>model.rotation.map(row=>row.reduce((v,x,i)=>v+x*point[i],0));
+  const project=([x,y,z])=>[260+138*(x*Math.cos(angle)+z*Math.sin(angle)),165-138*y];
+  const line=(start,ray,color)=>{
+    const end=start.map((x,i)=>x+ray[i]*.83);
+    ctx.strokeStyle=color;
+    ctx.lineWidth=2;
+    ctx.beginPath();
+    ctx.moveTo(...project(start));
+    ctx.lineTo(...project(end));
+    ctx.stroke();
+    ctx.fillStyle=color;
+    ctx.beginPath();
+    ctx.arc(...project(end),3,0,2*Math.PI);
+    ctx.fill();
+  };
+  const points=template.map(pose);
+  ctx.fillStyle="#82cef5";
+  for (const point of points.slice(0,468)) {
+    const [x,y]=project(point);
+    ctx.fillRect(x-1.2,y-1.2,2.4,2.4);
+  }
+  line(points[1],[0,0,1],"#fbfcff");
+  line(points[1],pose([0,0,1]),"#31acff");
+  if (model.gaze) {
+    line(points[468],model.right,"#ff8bbe");
+    line(points[473],model.left,"#ff8bbe");
+  }
+  ctx.fillStyle="white";
+  ctx.fillText("View "+degrees+"°",12,22);
+}

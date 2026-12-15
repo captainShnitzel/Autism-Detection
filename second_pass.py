@@ -8,6 +8,7 @@ import cv2
 import mediapipe as mp
 import numpy as np
 
+from mesh3d import capture
 from gaze_features import EYE_INDICES, follow_subject, measure_frame
 
 
@@ -69,7 +70,8 @@ def crop_eyes(pixels, region, retry, landmarks, matrix, time):
     if len(points) <= max(EYE_INDICES) or any(points[i] is None for i in EYE_INDICES):
         return None
     for i in EYE_INDICES:
-        mapped[i] = SimpleNamespace(x=(points[i].x * cw + x0) / w, y=(points[i].y * ch + y0) / h)
+        mapped[i] = SimpleNamespace(x=(points[i].x * cw + x0) / w, y=(points[i].y * ch + y0) / h,
+                                    z=getattr(landmarks[i], "z", np.nan))
     obs, direction = measure_frame(time, mapped, matrix, w, h)
     if direction and obs.eyes and obs.eyes.eyes_used == 2:
         return mapped, obs, direction
@@ -138,6 +140,7 @@ def refine(path, samples, gaze, observations, indices, tracker, retry, gpu, prog
             counts["conflicts"] += 1
         if source == "reverse" or (not old_head and obs.head):
             observations[i] = {**asdict(obs), "body": forward.get("body")}
+            observations[i]["_cloud"] = capture(points, matrix, w, h)
             samples[i] = [t] + [v for k in indices for v in (round(points[k].x, 6), round(points[k].y, 6))]
             counts["reverseRecovered"] += int(source == "reverse")
         record = observations[i]

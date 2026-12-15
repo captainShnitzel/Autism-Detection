@@ -31,7 +31,7 @@ POSE_SHA256 = (
     "59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a"
 )
 
-GAZE_TRACK_VERSION = 9
+GAZE_TRACK_VERSION = 10
 
 # Corners, eyelids and iris points, plus the nose tip for visual orientation.
 LANDMARKS = (33, 133, 159, 145, 263, 362, 386, 374, 468, 469, 470, 471, 472,
@@ -136,6 +136,7 @@ def analyze_face(video_path, model_path, update_progress, use_gpu=False):
     passes = requested_passes()
     forward_percent = 48 if passes == 2 else 89
     import av
+    from mesh3d import capture, reconstruct
     import cv2
     import mediapipe as mp
     import numpy as np
@@ -245,6 +246,8 @@ def analyze_face(video_path, model_path, update_progress, use_gpu=False):
                 samples.append(sample)
                 gaze.append([timestamp_ms, *direction] if direction is not None else [timestamp_ms])
                 observations.append(asdict(observation))
+                if region is not None and observation.head is not None:
+                    observations[-1]["_cloud"] = capture(landmarks, matrix, width, height)
                 if timestamp_ms >= next_progress_ms:
                     update_progress(timestamp_ms, min(forward_percent, round(forward_percent * timestamp_ms / duration_ms))
                                     if duration_ms else None)
@@ -271,10 +274,15 @@ def analyze_face(video_path, model_path, update_progress, use_gpu=False):
     tick = perf_counter()
     counts.update(augment(video_path, samples, observations, LANDMARKS, update_progress))
     timings["imageEvidence"] = perf_counter() - tick
+    tick = perf_counter()
+    scene = {}
+    counts.update(reconstruct(observations, gaze, scene))
+    timings["geometry3d"] = perf_counter() - tick
     summary = {**counts, "passes": passes, "reverseRenderer": reverse_renderer, "processed": len(samples), "detected": detected, "gazeTrackVersion": GAZE_TRACK_VERSION,
                "backend": "WebGL GPU" if use_gpu else "CPU", "renderer": renderer,
                "mediaPipeVersion": mp.__version__, "modelSha256": model_hash}
     payload = {
+        "scene": scene,
         "indices": LANDMARKS,
         "samples": samples,
         "gaze": gaze,

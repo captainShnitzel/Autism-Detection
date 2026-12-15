@@ -411,7 +411,30 @@ function confirmProfiles(frames, reference) {
   }
 }
 
-export function detectGaze(samples, durationMs, referenceId = "camera", observations = [], useDownward = true, allowRecovery = true, usePitchTie = true, useFusion = true) {
+export function detectGaze(samples, durationMs, referenceId = "camera", observations = [], useDownward = true, allowRecovery = true, usePitchTie = true, useFusion = true, useMesh = true) {
+  // Preserve the original track for instant A/B review. Never restore rejected eyes.
+  let meshHeads=0, meshPairs=0;
+  if (useMesh) {
+    observations = observations.map((o,i)=>{
+      const model=o?.mesh;
+      if (!model || !o.head || o.timestamp_ms!==samples[i]?.[0] ||
+          !model.head?.every(Number.isFinite) || model.head.length!==2) return o;
+      meshHeads++;
+      return {...o,meshActive:true,head:{...o.head,yaw_deg:model.head[0],pitch_deg:model.head[1]}};
+    });
+    samples = samples.map((row,i)=>{
+      const o=observations[i], pair=o?.mesh?.gaze;
+      if (!o?.meshActive || row.length!==3 || pair?.length!==2 || !pair.every(Number.isFinite)) return row;
+      // Keep the 3D solution continuous as disagreement increases. Use half
+      // the 12-degree cross-pass limit as a robust residual scale.
+      const delta=Math.hypot(pair[0]-row[1],pair[1]-row[2]);
+      const weight=1/(1+(delta/6)**2+(o.mesh.error/.045)**2);
+      o.meshWeight=weight;
+      o.meshAngles=[row[0],...pair.map((x,k)=>row[k+1]+weight*(x-row[k+1]))];
+      meshPairs++;
+      return o.meshAngles;
+    });
+  }
   const data = useFusion && referenceId === "camera" ? calibrate(samples, observations) : null;
   if (data) samples = data.samples;
   const {frames, baseline, calibration} = evidence(samples, observations, durationMs, references[referenceId], useDownward, usePitchTie);
@@ -485,7 +508,7 @@ export function detectGaze(samples, durationMs, referenceId = "camera", observat
   const result = trackEngagement(spans, bySpan, settings.maxTransitionGapMs, allowRecovery);
   markDepartures(result.events, frames);
   const observableMs = spans.reduce((ms, s) => ms + (s.kind === "uncertain" ? 0 : s.endMs - s.startMs), 0);
-  return {durationMs, fusion, pitchTieActive: Boolean(calibration && usePitchTie), spans, focus, ...result, frames, inferredMs, baseline,
+  return {durationMs, meshHeads, meshPairs, fusion, pitchTieActive: Boolean(calibration && usePitchTie), spans, focus, ...result, frames, inferredMs, baseline,
     observableMs: observableMs - inferredMs};
 }
 
