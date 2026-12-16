@@ -1,3 +1,4 @@
+import {stabilize} from "./stabilize.mjs";
 import {bridgeTurns, pairedAway} from "./turns.mjs";
 import {reviewLids} from "./eyelids.mjs";
 import {chooseDirection, cameraBias, removeBias, socketDescent} from "./directions.mjs";
@@ -18,6 +19,7 @@ export const settings = Object.freeze({
   toward: 17, binocularCamera: 20, away: 27, margin: 1,
   minOpen: 0.14, meshProfile: 45, retryProfile: 55,
   transitionMs: 200, borderlineMs: 300, maxHoldMs: 250,
+  firmMs: 130, marginMs: 400, firmEyes: .70, firmHead: .75,
   openSample: 0.25, minSamples: 30, minShift: 0.035, maxOpenRatio: 0.7,
   maxTransitionGapMs: 150, profileGapMs: 100, medianRadiusMs: 70,
 });
@@ -302,13 +304,20 @@ function gradualDescent(frames, baseline) {
   }
 }
 
-function evidence(samples, observations, durationMs, reference, useDownward, usePitchTie) {
+function angularDistance(yaw,pitch,reference) {
+  const r=Math.PI/180;
+  const dot=Math.sin(pitch*r)*Math.sin(reference.pitch*r)+
+    Math.cos(pitch*r)*Math.cos(reference.pitch*r)*Math.cos((yaw-reference.yaw)*r);
+  return Math.acos(Math.max(-1,Math.min(1,dot)))/r;
+}
+
+function evidence(samples, observations, durationMs, reference, useDownward, usePitchTie, options, beforeFilter) {
   const frames = samples.map(([time, yaw, pitch], index) => {
     const measurement = observations[index];
     const obs = measurement?.timestamp_ms === time ? measurement : null;
     const end = Math.min(durationMs, samples[index + 1]?.[0] ?? durationMs, time + settings.maxHoldMs);
     const offset = Number.isFinite(yaw) && Number.isFinite(pitch)
-      ? Math.hypot(yaw - reference.yaw, pitch - reference.pitch) : null;
+      ? (options.spherical ? angularDistance(yaw,pitch,reference) : Math.hypot(yaw - reference.yaw, pitch - reference.pitch)) : null;
     return {time, end, obs, offset, filtered: offset, raw: "uncertain", kind: "uncertain",
       reason: obs?.reason ?? "no_direction", support: "none", inferred: false};
   });
@@ -326,10 +335,27 @@ function evidence(samples, observations, durationMs, reference, useDownward, use
       frame.filtered = [before.offset, frame.offset, after.offset].sort((a, b) => a - b)[1];
     }
     const both = obs?.eyes?.eyes_used === 2 || obs?.candidateUsed === true;
-    const narrow = obs?.right && obs?.left &&
-      ![obs.right, obs.left].some(eye => eye.status === "ok" && eye.opening >= settings.minOpen);
     const toward = both && reference === references.camera ? settings.binocularCamera : settings.toward;
     const midpoint = (toward + settings.away) / 2;
+    // Centered filters can erase a brief stable plateau between two turns.
+    // Preserve a local median at the decision boundary only when adjacent,
+    // well-tracked binocular measurements agree within the margin.
+    if (options.stabilize && both && obs?.reliability?.eyes >= .80
+        && obs.passes==="both" && reference===references.camera &&
+        Math.abs(frame.filtered-midpoint)<settings.margin &&
+        before?.offset!=null && after?.offset!=null &&
+        time-before.time<=settings.medianRadiusMs && after.time-time<=settings.medianRadiusMs) {
+      const nearby=beforeFilter.slice(i-1,i+2);
+      if (nearby.every(row=>row.length===3) && [before,after].every(f=>
+          f.obs?.eyes?.eyes_used===2 && f.obs?.passes==="both" && f.obs?.reliability?.eyes>=settings.firmEyes)) {
+        const angles=nearby.map(([,x,y])=>angularDistance(x,y,reference)).sort((a,b)=>a-b);
+        if (angles[2]-angles[0]<=settings.margin && Math.abs(angles[1]-frame.filtered)<settings.margin &&
+            Math.abs(angles[1]-midpoint)>=settings.margin)
+          frame.filtered=angles[1];
+      }
+    }
+    const narrow = obs?.right && obs?.left &&
+      ![obs.right, obs.left].some(eye => eye.status === "ok" && eye.opening >= settings.minOpen);
     // Wide, centered eyes can settle a small angular tie. Never infer a
     // camera look from head pose or lid opening alone.
     const openPair = calibration && both && obs.passes === "both" &&
@@ -339,14 +365,14 @@ function evidence(samples, observations, durationMs, reference, useDownward, use
         && Math.abs(obs[side].horizontal) <= 0.15);
     if (frame.filtered >= settings.away) {
       frame.raw = "away";
-    } else if (frame.filtered > toward && downwardCue(obs, baseline)) {
+    } else if (baseline && frame.filtered > toward && downwardCue(obs, baseline)) {
       // Treat a sustained bilateral shift with lowered lids as a weaker
       // estimate. This can be disabled independently for comparison.
       frame.raw = "away";
       frame.reason = "downward_proxy";
       frame.support = "borderline";
       continue;
-    } else if (downwardCue(obs, baseline)) {
+    } else if (baseline && downwardCue(obs, baseline)) {
       // Conflicting eye elevation and camera direction cannot establish a new look.
       frame.reason = "elevation_conflict";
       continue;
@@ -408,8 +434,10 @@ function evidence(samples, observations, durationMs, reference, useDownward, use
     if (agree) Object.assign(f, {raw:"away", support:"head", reason:"turn_agreement"});
   }
   markBlinks(frames, calibration);
-  recoverDownward(frames, baseline);
-  gradualDescent(frames, baseline);
+  if (baseline) { // Historical comparison arms only.
+    recoverDownward(frames, baseline);
+    gradualDescent(frames, baseline);
+  }
   return {frames, baseline, calibration};
 }
 
@@ -474,7 +502,7 @@ function confirmProfiles(frames, reference) {
   }
 }
 
-export function detectGaze(samples, durationMs, referenceId = "camera", observations = [], useDownward = true, allowRecovery = true, usePitchTie = true, useFusion = true, useMesh = true, options = {}) {
+export function detectGaze(samples, durationMs, referenceId = "camera", observations = [], useDownward = false, allowRecovery = true, usePitchTie = true, useFusion = true, useMesh = true, options = {}) {
   // A short 3D interpolation is for the overlay only. Keep it out of every
   // measurement, calibration, motion and event calculation, even with mesh off.
   observations = observations.map(o => {
@@ -549,21 +577,31 @@ export function detectGaze(samples, durationMs, referenceId = "camera", observat
       return o.meshAngles;
     });
   }
-  const data = useFusion && referenceId === "camera" ? calibrate(samples, observations) : null;
+  const data = useFusion && referenceId === "camera" ? calibrate(samples, observations, useDownward) : null;
   if (data) samples = data.samples;
   const bias = referenceId==="camera" && fittedHeads ? cameraBias(samples,observations,options.cameraIntervals) : null;
   if (bias?.active) {
     samples=samples.map((row,i)=>removeBias(row,observations[i],bias.offset));
     if (data) data.samples=samples;
   }
-  const {frames, baseline, calibration} = evidence(samples, observations, durationMs, references[referenceId], useDownward, usePitchTie);
+  const beforeFilter=samples;
+  if (options.stabilize) {
+    const smooth=stabilize(samples,observations,options.radiusMs ?? 100);
+    samples=smooth.samples;
+    observations=smooth.observations;
+    if (data) data.samples=samples;
+  }
+  const {frames, baseline, calibration} = evidence(samples, observations, durationMs, references[referenceId], useDownward, usePitchTie, options, beforeFilter);
   const fusion = data ? resolve(frames, data, useDownward, (settings.binocularCamera + settings.away)/2) : null;
   if (fittedHeads && referenceId==="camera") confirmStablePair(frames,samples);
   const socket = options.socketDown && fittedHeads && baseline ? socketDescent(frames, useFusion, options.partialDown ? baseline : null) : null;
   const lids=options.reviewLids && socket ? reviewLids(frames) : null;
   for (const [i,f] of frames.entries()) {
     if (f.obs?.directionSource==="model_conflict" && f.raw==="uncertain") f.reason="model_conflict";
-    if (bias?.active && samples[i].length===3) f.fusedAngles=samples[i];
+    if (options.stabilize || options.spherical) {
+      f.preFilter=beforeFilter[i];
+      if (samples[i].length===3) f.fusedAngles=samples[i];
+    } else if (bias?.active && samples[i].length===3) f.fusedAngles=samples[i];
   }
   const turns = options.sideTurns && fittedHeads && referenceId === "camera"
     ? bridgeTurns(frames, samples, settings) : null;
@@ -595,6 +633,10 @@ export function detectGaze(samples, durationMs, referenceId = "camera", observat
       Object.assign(frame,{reason:"lid_obscured",raw:"uncertain",support:"none"});
       lids.withheld++;
     }
+    if (options.hysteresis && frame.support==="borderline" && frame.reason==="binocular_margin" &&
+        frame.raw!==kind && kind!=="uncertain" && frame.filtered>settings.binocularCamera && frame.filtered<settings.away) {
+      frame.transitionMargin=true;
+    }
     const {raw,reason}=frame;
     if (raw === "uncertain") {
       pending = null;
@@ -613,14 +655,23 @@ export function detectGaze(samples, durationMs, referenceId = "camera", observat
       continue;
     }
     if (pending?.kind !== raw) pending = {kind: raw, start: time, count: 0, strongMs: 0, inferredMs: 0};
+    if (frame.transitionMargin) pending.margin=true;
     if (frame.inferred) {
       pending.inferredMs += end - time;
+      pending.firmMs=pending.firmFrames=0;
       continue;
     }
     pending.count++;
     if (frame.support !== "borderline") pending.strongMs += Math.min(100, end - time);
+    if (options.fastConfirm && frame.support==="two_eyes" && frame.obs?.reliability?.eyes>=settings.firmEyes &&
+        frame.obs?.reliability?.head>=settings.firmHead && frame.obs?.passes==="both" &&
+        (raw==="toward" ? frame.filtered<=16 : frame.filtered>=32)) {
+      pending.firmMs=(pending.firmMs??0)+Math.min(70,end-time);
+      pending.firmFrames=(pending.firmFrames??0)+1;
+    } else pending.firmMs=pending.firmFrames=0;
     if (pending.count >= 2 && (pending.strongMs >= settings.transitionMs
-        || end - pending.start - pending.inferredMs >= settings.borderlineMs)) {
+        || (pending.firmFrames>=3 && pending.firmMs>=settings.firmMs)
+        || end - pending.start - pending.inferredMs >= (pending.margin ? settings.marginMs : settings.borderlineMs))) {
       change(pending.start, raw);
     }
   }
@@ -674,7 +725,7 @@ export function detectGaze(samples, durationMs, referenceId = "camera", observat
   markDepartures(result.events, frames);
   if (options.enhancedMotion) enhanceMotion(frames);
   const observableMs = reviewed.spans.reduce((ms, s) => ms + (s.kind === "uncertain" ? 0 : s.endMs - s.startMs), 0);
-  return {durationMs, gapPolicy, meshHeads, meshPairs, fittedHeads, returnCheck, rejected:reviewed.rejected,
+  return {durationMs, stabilized:Boolean(options.stabilize), gapPolicy, meshHeads, meshPairs, fittedHeads, returnCheck, rejected:reviewed.rejected,
     estimator:fittedHeads ? requested : "legacy", candidatesUsed:candidates, conflicts, recoveredDirections,
     cameraBias:bias, socket, lids, turns, enhancedMotion:Boolean(options.enhancedMotion),
     fusion, pitchTieActive: Boolean(calibration && usePitchTie), spans:reviewed.spans, focus, ...result, frames, inferredMs, baseline,

@@ -10,6 +10,7 @@ import numpy as np
 
 from expressions import combine_expressions, expression_scores
 from mesh3d import capture
+from frame_pipeline import prepared
 from gaze_features import EYE_INDICES, follow_subject, measure_frame
 
 
@@ -89,11 +90,16 @@ def reconcile(forward, backward):
 
 
 def refine(path, samples, gaze, observations, indices, tracker, retry, gpu, progress):
+    with prepared(reverse_frames(path, samples, gpu)) as frames:
+        return _reconcile_frames(frames, samples, gaze, observations, indices, tracker, retry, progress)
+
+
+def _reconcile_frames(frames, samples, gaze, observations, indices, tracker, retry, progress):
     counts = dict(reverseFrames=0, cropChecks=0, cropFits=0, conflicts=0, reverseRecovered=0)
     subject = None
     last = None
     end = samples[-1][0]
-    for i, rgb in reverse_frames(path, samples, gpu):
+    for i, rgb in frames:
         t = samples[i][0]
         if i % 15 == 0:
             progress(t, min(99, 55 + round(44 * (1 - i / len(samples)))))

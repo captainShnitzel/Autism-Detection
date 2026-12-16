@@ -8,6 +8,33 @@ const tasks = [];
 const expressionChannels = new Set([
   "mouthSmileLeft", "mouthSmileRight", "cheekSquintLeft", "cheekSquintRight", "eyeBlinkLeft", "eyeBlinkRight",
 ]);
+
+function sendFace(result, task, time, ms) {
+  const points = result.faceLandmarks[0];
+  const matrix = result.facialTransformationMatrixes[0]?.data;
+  const scores = new Map(result.faceBlendshapes?.[0]?.categories
+    ?.filter(c => expressionChannels.has(c.categoryName)).map(c => [c.categoryName, c.score]));
+  // Preserve small, sparse and no-face replies in the original JSON format.
+  if (points?.length !== 478 || matrix && matrix.length !== 16) {
+    send({count:points?.length ?? 0, points:points?.map((p,i)=>[i,p.x,p.y,p.z]) ?? [],
+      matrix:matrix && Array.from(matrix), blendshapes:[...scores], ms});
+    return;
+  }
+  // GRF1, little endian. Dense landmark indices are implicit. See gpu_backend.py.
+  const nMatrix = matrix?.length ?? 0;
+  const nScores = scores.size===expressionChannels.size ? scores.size : 0;
+  const data = new ArrayBuffer(32+4*(3*points.length+nMatrix+nScores));
+  const view = new DataView(data);
+  [0x31465247,task,time,points.length,nMatrix,nScores].forEach((n,i)=>view.setUint32(i*4,n,true));
+  view.setFloat64(24,ms,true);
+  let at = 32;
+  const put = x => {view.setFloat32(at,x,true); at+=4;};
+  for (const p of points) { put(p.x); put(p.y); put(p.z); }
+  if (matrix) for (const x of matrix) put(x);
+  if (nScores) for (const name of expressionChannels) put(scores.get(name));
+  socket.send(data);
+}
+
 const retain = task => {
   if (socket.readyState !== WebSocket.OPEN) {
     task.close();
@@ -70,17 +97,21 @@ socket.onopen = async () => {
         }
         const result = task === 0 ? primary.detectForVideo(image, time)
           : task === 3 ? full.detect(image) : retry.detect(image);
-        const points = result.faceLandmarks[0];
-        const matrix = result.facialTransformationMatrixes[0]?.data;
-        const ids = points ? points.map((_,i)=>i) : [];
-        send({
-          count: points?.length ?? 0,
-          points: points ? ids.map(i => [i, points[i].x, points[i].y, points[i].z]) : [],
-          matrix: matrix && Array.from(matrix),
-          blendshapes: result.faceBlendshapes?.[0]?.categories
-            ?.filter(c => expressionChannels.has(c.categoryName)).map(c => [c.categoryName, c.score]),
-          ms: performance.now() - start,
-        });
+        sendFace(result, task, time, performance.now()-start);
+        // A recovery attempt always evaluates both views at a given scale.
+        // Reflect RGBA pixels locally, preserving the original task order.
+        if (task === 4) {
+          const mirror = new Uint32Array(width*height);
+          const pixels = new Uint32Array(data, 16);
+          for (let y=0; y<height; y++) {
+            const row=y*width;
+            for (let x=0; x<width; x++) mirror[row+x] = pixels[row+width-1-x];
+          }
+          const flipped = new ImageData(new Uint8ClampedArray(mirror.buffer),width,height);
+          const tick = performance.now();
+          const other = retry.detect(flipped);
+          sendFace(other, task, time, performance.now()-tick);
+        }
       } catch (error) {
         fail(error);
       }

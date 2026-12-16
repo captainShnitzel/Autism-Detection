@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Gaze Review v0.1.25</title>
+  <title>Gaze Review</title>
   <link rel="stylesheet" href="/style.css">
   <script type="module" src="/app.mjs"></script>
 </head>
 <body>
   <header class="page-header">
-    <h1>Gaze Review <small>v0.1.25</small></h1>
+    <h1>Gaze Review <small id="release"></small></h1>
     <div class="open-actions">
       <form id="path-form" class="path-form">
         <input id="source-path" aria-label="Local video path" placeholder="Paste a local video path" autocomplete="off" spellcheck="false" required>
@@ -69,12 +69,12 @@
             <p id="tracking-stats"></p>
             <details id="scene-panel"><summary>Inspect 3D model</summary>
               <p id="fit-detail" class="muted"></p>
-              <p>Head template in blue, fitted spheres in mint, eye rays in pink and camera axis in white. Eye rays precede pixel correction, camera calibration and downward inference.</p>
+              <p>Head template in blue, fitted spheres in mint, eye rays in pink and camera axis in white. Eye rays precede pixel correction, camera calibration and stabilization.</p>
               <canvas id="scene" width="520" height="330" aria-label="Rotatable face and eye model"></canvas>
               <label>Rotate view <input id="orbit" type="range" min="-100" max="100" value="45"></label>
             </details>
             <details><summary>Gaze direction heatmap</summary>
-              <p>Camera at center. Yaw ±60°, pitch ±45°, up is positive. Each square covers 2° × 2°. Yellow indicates the longest dwell, cyan shorter. Uncertain and simulated directions are excluded.</p>
+              <p>Camera at center. Yaw ±60°, pitch ±45°, up is positive. Each square covers 2° × 2°. Yellow indicates the longest dwell, cyan shorter. Uncertain and inferred directions are excluded.</p>
               <canvas width="360" height="270" id="density" aria-label="Time spent by estimated gaze angle"></canvas>
             </details>
             <p id="timing-stats" class="muted"></p>
@@ -154,23 +154,19 @@
           </form>
           <div class="compare-form estimates">
             <div class="button-row">
-              <button type="button" class="primary" id="try-turns" disabled>v0.1.24 review</button>
-              <button type="button" class="secondary" id="try-lids" disabled>v0.1.19</button>
-              <button type="button" class="secondary" id="try-review" disabled>v0.1.18</button>
-              <button type="button" class="secondary" id="restore-control" disabled>v0.1.17 defaults</button>
+              <button type="button" class="primary" id="restore-defaults" disabled>Restore recommended settings</button>
             </div>
-            <span class="muted" id="preset-note">Compare near-camera estimates on the same measurements. Presets keep your calibration windows.</span>
+            <span class="muted" id="preset-note" role="status"></span>
+            <label class="check"><input id="stabilize" type="checkbox" checked disabled> Stabilize head and gaze</label>
+            <span class="muted">Head and eye measurements are weighted separately. The filter eases during rapid turns. Gaps remain unscored.</span>
             <label>Eye direction
               <select id="estimator" disabled>
-                <option value="legacy">v0.1.16 blend</option>
-                <option value="geometry">3D geometry without ray correction</option>
+                <option value="legacy">Blended eye direction</option>
+                <option value="geometry" selected>3D head fit with original eye direction</option>
                 <option value="adaptive">Adaptive 3D blend</option>
                 <option value="independent">3D first</option>
               </select>
             </label>
-            <label class="check"><input id="socket-down" type="checkbox" disabled> Use head-relative downward tracking</label>
-            <label class="check"><input id="partial-down" type="checkbox" disabled> Continue downward looks with partial iris visibility</label>
-            <label class="check"><input id="review-lids" type="checkbox" disabled> Check upper and lower eyelids during downward looks and returns</label>
             <label class="check"><input id="side-turns" type="checkbox" disabled> Connect brief gaps in eye tracking during side turns</label>
             <label>Departures after gaps over 150 ms
               <select id="recover" disabled>
@@ -198,13 +194,9 @@
             <label class="check"><input id="mesh" type="checkbox" checked disabled> Use 3D head and eye model</label>
             <label class="check"><input id="fit-eyes" type="checkbox" checked disabled> Fit eyes and filter motion for this clip</label>
             <label class="check"><input id="confirm-returns" type="checkbox" checked disabled> Verify re-engagement after looking away</label>
-            <span class="muted" id="fit-note">Experimental. Clear both options above to compare with v0.1.11.</span>
+            <span class="muted" id="fit-note"></span>
             <label class="check"><input id="fusion" type="checkbox" checked disabled> Combine eye pixels and landmarks</label>
-            <label class="check"><input id="pitch-tie" type="checkbox" checked disabled> Use stable eyes for borderline upward gaze</label>
-            <span class="muted">Experimental. A steady look above the lens may count as toward. Clear to compare.</span>
-            <label class="check"><input id="downward" type="checkbox" checked disabled> Estimate downward looks from both eyes, with or without a head dip</label>
-            <span class="muted">A dashed pink arrow simulates a downward look. Its length is illustrative. Solid pink shows the geometric estimate.</span>
-            <span id="cue-note" class="muted"></span>
+            <span class="muted">Horizontal and vertical angles contribute to one 3D gaze direction.</span>
           </div>
           <dl class="metrics" id="metrics">
             <div><dt>Gaze time</dt><dd id="gaze-time">—</dd></div>
@@ -239,7 +231,7 @@
           </details>
           <details id="return-list" hidden>
             <summary id="return-summary">Unconfirmed returns</summary>
-            <p class="muted panel-note">These intervals lacked a stable binocular look, sustained evidence or sufficient eye reopening after a downward look. They stay uncertain and do not trigger another departure.</p>
+            <p class="muted panel-note">These intervals lacked a stable binocular look, sustained evidence or sufficient evidence of eye reopening. They stay uncertain and do not trigger another departure.</p>
             <div class="interval-table"><table>
               <thead><tr><th>Start</th><th>End</th><th>Strong evidence</th></tr></thead>
               <tbody id="return-rows"></tbody>
@@ -322,10 +314,10 @@
           </div>
           <details class="inspection" id="label-check">
             <summary>Compare individual frames</summary>
-            <p>Paste one label per timestamp in milliseconds. Use down, toward, away for other directions, closed or uncertain. These labels stay in this tab and never change detection.</p>
+            <p>Paste one label per timestamp in milliseconds. Use toward, away, closed or uncertain. These labels stay in this tab and never change detection.</p>
             <form id="label-form" class="compare-form" autocomplete="off">
               <label>Frame labels in CSV format
-                <textarea rows="4" id="label-data" spellcheck="false" placeholder="time_ms,label&#10;250,toward&#10;800,down"></textarea>
+                <textarea rows="4" id="label-data" spellcheck="false" placeholder="time_ms,label&#10;250,toward&#10;800,away"></textarea>
               </label>
               <div class="button-row">
                 <button type="submit" id="score-labels" disabled class="primary">Compare frames</button>
@@ -334,10 +326,10 @@
             </form>
             <p role="status" id="label-status"></p>
             <div id="label-results" hidden>
-              <p>Rows show reference labels. Columns show predictions. Down means the simulated arrow. Unknown includes inferred time.</p>
+              <p>Rows show reference labels. Columns show predictions. Unknown includes inferred time.</p>
               <div class="interval-table">
                 <table>
-                  <thead><tr><th>Label</th><th>Down</th><th>Toward</th><th>Away</th><th>Unknown</th></tr></thead>
+                  <thead><tr><th>Label</th><th>Toward</th><th>Away</th><th>Unknown</th></tr></thead>
                   <tbody id="label-counts"></tbody>
                 </table>
               </div>

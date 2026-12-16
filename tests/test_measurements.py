@@ -62,10 +62,15 @@ class Measurements(unittest.TestCase):
         self.assertEqual(frame.reason, "eyes_unusable")
 
     def test_all_42_eye_points_are_sent_by_web_worker(self):
-        worker = (Path(__file__).resolve().parents[1] / "gpu_worker.mjs").read_text()
+        # Exercise the received binary data instead of matching source text.
         self.assertEqual(len(EYE_INDICES), 42)
-        self.assertIn("points.map((_,i)=>i)", worker)
-        self.assertIn("points[i].x, points[i].y, points[i].z", worker)
+        sock = Mock()
+        xyz = np.arange(478*3, dtype="<f4").reshape(478, 3)
+        sock.recv.return_value = struct.pack("<4s5Id", b"GRF1", 0, 80, 478, 0, 0, 1) + xyz.tobytes()
+        face = WebTask(sock, 0).detect_for_video(np.zeros((1, 1, 4), dtype=np.uint8), 80)
+        for i in EYE_INDICES:
+            point = face.face_landmarks[0][i]
+            np.testing.assert_array_equal([point.x, point.y, point.z], xyz[i])
 
     def test_iris_consensus_and_single_lid_outlier(self):
         points, matrix = frontal()

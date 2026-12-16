@@ -180,16 +180,16 @@ def recover_head(crop, retry, diagnostic=None, *, accepted_views=None):
 
         view = crop if scale == 1.0 else cv2.warpAffine(crop, transform, (256, 256))
 
-        for mirrored in (False, True):
-
-            data = cv2.flip(view, 1) if mirrored else view
-
-            image = data if data.shape[2] == 4 else mp.Image(
-                image_format=mp.ImageFormat.SRGB,
-                data=data
-            )
-
-            result = retry.detect(image)
+        # In the browser both detections use a single crop upload.
+        if view.shape[2] == 4 and callable(getattr(type(retry), "detect_pair", None)):
+            results = retry.detect_pair(view)
+        else:
+            results = []
+            for data in (view, cv2.flip(view, 1)):
+                image = data if data.shape[2] == 4 else mp.Image(
+                    image_format=mp.ImageFormat.SRGB, data=data)
+                results.append(retry.detect(image))
+        for mirrored, result in zip((False, True), results, strict=True):
             counts["attempts"] += 1
 
             if not result.face_landmarks or len(result.face_landmarks[0]) < 2:

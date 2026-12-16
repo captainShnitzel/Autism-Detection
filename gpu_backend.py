@@ -16,6 +16,10 @@ from pathlib import Path
 from queue import Empty, Queue
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
+from time import perf_counter
+from math import isfinite
+
+from expressions import CHANNELS
 
 VERSION = "1.4.0"
 BUNDLE = f"tasks-vision-{VERSION}.tgz"
@@ -72,35 +76,88 @@ def assets(model_path):
 
 
 def receive(connection, timeout):
-    result = json.loads(connection.recv(timeout=timeout))
+    return _json_reply(connection.recv(timeout=timeout))
+
+
+def _json_reply(payload):
+    result = json.loads(payload)
     if "error" in result:
         raise RuntimeError(result["error"])
     return result
+
+
+_FACE_HEADER = struct.Struct("<4s5Id")
+
+
+def unpack_face(payload, task, timestamp):
+    """Validate a dense WebGL response before exposing any coordinates."""
+    import numpy as np
+
+    if len(payload) < _FACE_HEADER.size:
+        raise RuntimeError("Incomplete face header")
+    magic, sent_task, stamp, count, matrix_n, scores_n, elapsed = _FACE_HEADER.unpack_from(payload)
+    if (magic != b"GRF1" or task not in (0, 2, 3, 4) or sent_task != task or stamp != timestamp
+            or count != 478 or matrix_n not in (0, 16) or scores_n not in (0, len(CHANNELS))
+            or len(payload) != _FACE_HEADER.size + 4 * (3 * count + matrix_n + scores_n)
+            or not isfinite(elapsed) or elapsed < 0):
+        raise RuntimeError("Invalid or out-of-order GPU face reply")
+    values = np.frombuffer(payload, dtype="<f4", offset=_FACE_HEADER.size)
+    if not np.isfinite(values).all():
+        raise RuntimeError("Non-finite GPU face reply")
+    points = values[:3*count].reshape(count, 3).tolist()
+    matrix = values[3*count:3*count+matrix_n].tolist()
+    scores = values[3*count+matrix_n:].tolist()
+    return {"dense": points, "matrix": matrix, "ms": elapsed,
+            "blendshapes": list(zip(CHANNELS, scores))}
 
 
 class WebTask:
     def __init__(self, connection, task):
         self.connection = connection
         self.task = task
-        self.pixel_bytes = 0
-        self.web_ms = 0.0
+        self.pixel_bytes = self.result_bytes = self.calls = self.exchanges = 0
+        self.web_ms = self.exchange_ms = 0.0
 
     def detect_for_video(self, rgba, timestamp_ms):
+        return self._exchange(rgba, timestamp_ms, self.task)[0]
+
+    def detect_pair(self, rgba):
+        """One crop upload and two ordered detections, original then mirror."""
+        if self.task != 2:
+            raise ValueError("Only crop retries accept mirrored pairs.")
+        return self._exchange(rgba, 0, 4)
+
+    def _exchange(self, rgba, timestamp_ms, task):
         import numpy as np
 
         height, width, channels = rgba.shape
         if channels != 4 or rgba.dtype != np.uint8:
             raise ValueError("The GPU worker expects an RGBA frame.")
-        header = struct.pack("<4I", self.task, width, height, timestamp_ms)
-        if self.task in (1, 3):
-            # Pose and fresh face detection follow a primary miss. Reuse that exact image in the worker.
+        start = perf_counter()
+        header = struct.pack("<4I", task, width, height, timestamp_ms)
+        if task in (1, 3):
+            # Pose and fresh face detection reuse the current frame in the worker.
             self.connection.send(header)
         else:
             pixels = memoryview(np.ascontiguousarray(rgba)).cast("B")
             self.connection.send([header, pixels])
             self.pixel_bytes += len(pixels)
-        result = receive(self.connection, 30)
-        self.web_ms += result["ms"]
+        results = []
+        for _ in range(2 if task == 4 else 1):
+            payload = self.connection.recv(timeout=30)
+            self.result_bytes += len(payload)
+            result = (unpack_face(payload, task, timestamp_ms) if isinstance(payload, bytes)
+                      else _json_reply(payload))
+            self.web_ms += result["ms"]
+            results.append(self._convert(result))
+        self.exchange_ms += (perf_counter() - start) * 1000
+        self.exchanges += 1
+        self.calls += len(results)
+        return results
+
+    def _convert(self, result):
+        import numpy as np
+
         if self.task == 1:
             return SimpleNamespace(pose_landmarks=[
                 [SimpleNamespace(x=x, y=y, visibility=v) for x, y, v in pose]
@@ -110,10 +167,12 @@ class WebTask:
                 for pose in result["world"]
             ])
 
-        # Preserve MediaPipe's original indices and relative depth for dense registration.
-        points = [None] * result["count"]
-        for index, x, y, z in result["points"]:
-            points[index] = SimpleNamespace(x=x, y=y, z=z)
+        if "dense" in result:
+            points = [SimpleNamespace(x=x, y=y, z=z) for x, y, z in result["dense"]]
+        else:
+            points = [None] * result["count"]
+            for index, x, y, z in result["points"]:
+                points[index] = SimpleNamespace(x=x, y=y, z=z)
         matrix = result.get("matrix")
         return SimpleNamespace(
             face_landmarks=[points] if points else [],

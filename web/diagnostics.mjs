@@ -145,11 +145,12 @@ const bodyKeys = ["center_x", "center_y", "shoulder_span_px", "min_visibility",
   "nose_shift", "torso_px", "torso_roll_deg", "crop_basis"];
 
 export const methodColumns=["eye_estimator","socket_down_active","camera_calibrated",
-  "bias_yaw_deg","bias_pitch_deg","refined_motion_active","partial_down_active","gap_policy","lid_review_active","side_turns_active"];
+  "bias_yaw_deg","bias_pitch_deg","refined_motion_active","partial_down_active","gap_policy","lid_review_active","side_turns_active",
+  "review_version","stabilization_active"];
 
 export function methodValues(r) {
   return [r.estimator ?? "legacy", Boolean(r.socket), Boolean(r.cameraBias?.active),
-    ...(r.cameraBias?.offset ?? [null,null]), Boolean(r.enhancedMotion), r.socket?.extended!=null, r.gapPolicy, Boolean(r.lids), Boolean(r.turns)];
+    ...(r.cameraBias?.offset ?? [null,null]), Boolean(r.enhancedMotion), r.socket?.extended!=null, r.gapPolicy, Boolean(r.lids), Boolean(r.turns), r.reviewVersion, Boolean(r.stabilized)];
 }
 
 export function frameCsv(track, result, reference) {
@@ -179,7 +180,9 @@ export function frameCsv(track, result, reference) {
     "crop_invalid_transform","crop_no_face","crop_yaws_deg","crop_pitches_deg",
     "temporal_before_ms","temporal_after_ms","temporal_anchor_source","temporal_angle_deg",
     "temporal_yaw_deg","temporal_pitch_deg","temporal_roll_deg",
-    "reverse_head_yaw_deg","turn_link","unconfirmed_away_reading"];
+    "reverse_head_yaw_deg","turn_link","unconfirmed_away_reading",
+    "head_reliability","eye_reliability","before_filter_head_yaw_deg","before_filter_head_pitch_deg",
+    "before_filter_gaze_yaw_deg","before_filter_gaze_pitch_deg","final_gaze_yaw_deg","final_gaze_pitch_deg"];
   const rows = result.frames.map((f, index) => {
     const o = f.obs;
     const status = trackingState(o);
@@ -221,7 +224,9 @@ export function frameCsv(track, result, reference) {
       crop?.no_face,JSON.stringify(crop?.yaws),JSON.stringify(crop?.pitches),
       temporal?.before_ms,temporal?.after_ms,temporal?.anchor_source,temporal?.angle_deg,
       inferred?.yaw_deg,inferred?.pitch_deg,inferred?.roll_deg,
-      o?.reverse_yaw,f.turnLink,Boolean(f.awayReading)];
+      o?.reverse_yaw,f.turnLink,Boolean(f.awayReading),
+      o?.reliability?.head,o?.reliability?.eyes,o?.rawHead?.yaw_deg,o?.rawHead?.pitch_deg,
+      f.preFilter?.[1],f.preFilter?.[2],f.fusedAngles?.[1],f.fusedAngles?.[2]];
   });
   return [headings, rows];
 }

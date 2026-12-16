@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from time import perf_counter
+from time import perf_counter, process_time
 from urllib.request import urlopen
 
 import gpu_backend
@@ -135,13 +135,14 @@ def requested_passes():
 
 def analyze_face(video_path, model_path, update_progress, use_gpu=False):
     started = perf_counter()
+    cpu_start = process_time()
     passes = requested_passes()
     forward_percent = 48 if passes == 2 else 89
     import av
     from mesh3d import capture, reconstruct
     from crop_evidence import paired_view, apply_crop_evidence
     from tracking import describe_tracking, full_frame_model, redetect
-    import cv2
+    from frame_pipeline import prepared, converted, enabled
     import mediapipe as mp
     import numpy as np
     from gaze_features import follow_subject, measure_frame
@@ -153,7 +154,6 @@ def analyze_face(video_path, model_path, update_progress, use_gpu=False):
     observations = []
     head_centers = []
     detected = 0
-    previous_ms = -1
     next_progress_ms = 0
     subject = None
     last_subject_ms = None
@@ -163,8 +163,6 @@ def analyze_face(video_path, model_path, update_progress, use_gpu=False):
     pose_frames = 0
     crop_frames = 0
     pose_profiles = 0
-    rotations = {90: cv2.ROTATE_90_COUNTERCLOCKWISE, 180: cv2.ROTATE_180,
-                 270: cv2.ROTATE_90_CLOCKWISE}
     with av.open(str(video_path)) as source:
         if not source.streams.video:
             raise ValueError("The file has no video stream.")
@@ -176,23 +174,15 @@ def analyze_face(video_path, model_path, update_progress, use_gpu=False):
         with (
             analysis_models(model_path, use_gpu) as (landmarker, pose, retry, renderer),
             full_frame_model(model_path, landmarker, use_gpu) as detector,
+            prepared(converted(source, origin_seconds, use_gpu)) as frames,
         ):
             tick = perf_counter()
             timings["initialization"] = tick - started
-            for frame in source.decode(video=0):
+            for timestamp_ms, rgb in frames:
                 now = perf_counter()
+                # Wall time blocked on decoding and rotation after overlap.
                 timings["decode"] += now - tick
                 tick = now
-                if frame.time is None:
-                    continue
-                timestamp_ms = round((frame.time - origin_seconds) * 1000)
-                if timestamp_ms <= previous_ms:
-                    continue
-                previous_ms = timestamp_ms
-                rgb = frame.to_ndarray(format="rgba" if use_gpu else "rgb24")
-                rotation = frame.rotation % 360
-                if rotation in rotations:
-                    rgb = cv2.rotate(rgb, rotations[rotation])
                 image = rgb if use_gpu else mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
                 now = perf_counter()
                 timings["pixels"] += now - tick
@@ -357,6 +347,8 @@ def analyze_face(video_path, model_path, update_progress, use_gpu=False):
     ).encode(), compresslevel=4)
     timings["compression"] = perf_counter() - tick
     summary.update({
+        "prefetch": enabled(),
+        "workerCpuSeconds": round(process_time() - cpu_start, 3),
         "timingsSeconds": {name: round(value, 4) for name, value in timings.items()},
         "poseFrames": pose_frames, "cropFrames": crop_frames, "poseProfiles": pose_profiles,
         "poseSha256": hashlib.sha256(model_path.with_name(POSE_PATH.name).read_bytes()).hexdigest(),
@@ -365,6 +357,10 @@ def analyze_face(video_path, model_path, update_progress, use_gpu=False):
     if use_gpu:
         summary["gpuRuntime"] = gpu_backend.VERSION
         summary["pixelBytes"] = sum(task.pixel_bytes for task in tasks)
+        summary["resultBytes"] = sum(task.result_bytes for task in tasks)
+        summary["gpuCalls"] = sum(task.calls for task in tasks)
+        summary["gpuExchanges"] = sum(task.exchanges for task in tasks)
+        summary["roundTripMs"] = round(sum(task.exchange_ms for task in tasks), 2)
         summary["webTaskMs"] = round(sum(task.web_ms for task in tasks), 2)
     return summary, compressed
 

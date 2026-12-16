@@ -16,7 +16,7 @@ function valid(o, row) {
     });
 }
 
-export function calibrate(rows, observations) {
+export function calibrate(rows, observations, legacyElevation=true) {
   const anchors = observations.filter((o,i) => valid(o,rows[i]) &&
     Math.abs(o.head.yaw_deg)<18 && sides.every(s=>o[s].opening>=.25 && o.pixels[s].quality>=.45));
   if (anchors.length < 30 || anchors.at(-1).timestamp_ms-anchors[0].timestamp_ms < 1000) return null;
@@ -25,8 +25,8 @@ export function calibrate(rows, observations) {
     base[s] = {
       x: median(anchors.map(o=>o.pixels[s].x-o[s].horizontal)),
       y: median(anchors.map(o=>o.pixels[s].y-o[s].iris_y)),
-      center: median(anchors.map(o=>o.pixels[s].y)),
-      opening: median(anchors.map(o=>o[s].opening))
+      center: legacyElevation && median(anchors.map(o=>o.pixels[s].y)),
+      opening: legacyElevation && median(anchors.map(o=>o[s].opening))
     };
   }
   const details = [];
@@ -36,7 +36,7 @@ export function calibrate(rows, observations) {
     const [l,r] = sides.map(s=>({
       x:o.pixels[s].x-o[s].horizontal-base[s].x,
       y:o.pixels[s].y-o[s].iris_y-base[s].y,
-      down:o.pixels[s].y-base[s].center
+      down:legacyElevation && o.pixels[s].y-base[s].center
     }));
     const agreement = Math.max(0,1-Math.hypot(l.x-r.x,l.y-r.y)/.16);
     const weight = .5*agreement*Math.min(o.pixels.left.quality,o.pixels.right.quality)*
@@ -47,7 +47,7 @@ export function calibrate(rows, observations) {
     const dx = (l.x+r.x)*180/Math.PI, dy = -(l.y+r.y)*.85*180/Math.PI;
     const bearing = o.pixels.bearing;
     const aligned = Boolean(bearing && bearing[0]*s+bearing[1]*c > .85);
-    const down = Math.min(l.down,r.down) > (aligned ? .035 : .05) && weight >= .18 &&
+    const down = legacyElevation && Math.min(l.down,r.down) > (aligned ? .035 : .05) && weight >= .18 &&
       sides.every(k=>o[k].opening < base[k].opening*.85);
     details[i] = {weight,aligned,down};
     return [row[0],row[1]+bound(weight*(dx*c-dy*s),5),row[2]+bound(weight*(dx*s+dy*c),5)];

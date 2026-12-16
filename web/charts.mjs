@@ -278,10 +278,7 @@ export function drawEyeOverlay(
   const a = point(468), b = point(473);
   if (showGaze && !inferred && a && b) {
     const origin = [(a[0]+b[0])/2, (a[1]+b[1])/2];
-    const simulated = frame.motion.simulatedVector;
-    // Fixed display length for a qualitative eye-relative direction.
-    const vector = simulated ? simulated.map(x => x*0.5) : frame.motion.gazeVector;
-    arrow(origin, vector, "#ff74bc", Boolean(simulated));
+    arrow(origin, frame.motion.gazeVector, "#ff74bc", false);
   }
   return pose;
 }

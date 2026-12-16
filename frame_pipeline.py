@@ -1,0 +1,54 @@
+"""Overlap decoding with inference without advancing the model out of PTS order."""
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+import os
+
+
+def enabled():
+    return os.environ.get("GAZE_PREFETCH", "1") != "0"
+
+
+@contextmanager
+def prepared(source):
+    """The tracker stays on the caller thread. There is at most one read in flight."""
+    items = iter(source)
+    if not enabled():
+        try:
+            yield items
+        finally:
+            if hasattr(items, "close"):
+                items.close()
+        return
+
+    end = object()
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="video-decode") as worker:
+        def stream():
+            pending = worker.submit(next, items, end)
+            while (item := pending.result()) is not end:
+                pending = worker.submit(next, items, end)
+                yield item
+
+        try:
+            yield stream()
+        finally:
+            # Closing a decoder that is still producing frames can crash PyAV.
+            # Queue the close behind the last read, even on worker cancellation.
+            if hasattr(items, "close"):
+                worker.submit(items.close).result()
+
+
+def converted(source, origin, gpu):
+    import cv2
+    rotations = {90: cv2.ROTATE_90_COUNTERCLOCKWISE, 180: cv2.ROTATE_180,
+                 270: cv2.ROTATE_90_CLOCKWISE}
+    previous = -1
+    for frame in source.decode(video=0):
+        if frame.time is None:
+            continue
+        time = round((frame.time - origin) * 1000)
+        if time <= previous:
+            continue
+        previous = time
+        rgb = frame.to_ndarray(format="rgba" if gpu else "rgb24")
+        rotation = rotations.get(frame.rotation % 360)
+        yield time, cv2.rotate(rgb, rotation) if rotation is not None else rgb

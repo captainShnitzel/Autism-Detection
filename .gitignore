@@ -24,3 +24,15 @@ projects/
 .pytest_cache/
 *.log
 private/
+# Local scoring inputs, extracted frames, and benchmark outputs
+*.json
+*.jsonl
+*.tsv
+*.webp
+*.jpg
+*.jpeg
+*.png
+*.wav
+*.m4a
+*.zip
+*_reference.txt

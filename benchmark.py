@@ -1,5 +1,6 @@
 """Compare complete CPU and WebGL worker runs without changing project data."""
 import argparse
+from contextlib import nullcontext
 import gzip
 import json
 import statistics
@@ -7,10 +8,11 @@ import sys
 from pathlib import Path
 from time import perf_counter
 
+from load_monitor import LoadMonitor
 from face_analysis import MODEL_PATH, run_attempt, setup_available
 
 
-def benchmark(video, device):
+def benchmark(video, device, monitor=False):
     last = -1
 
     def progress(position, percent):
@@ -20,9 +22,12 @@ def benchmark(video, device):
             print(f"{device.upper()} {percent}% at {position / 1000:.1f} s", file=sys.stderr)
 
     mode = "--track" if device == "cpu" else "--gpu"
-    started = perf_counter()
-    summary, compressed = run_attempt(video, MODEL_PATH, progress, mode)
-    elapsed = perf_counter() - started
+    with (LoadMonitor() if monitor else nullcontext()) as load:
+        started = perf_counter()
+        summary, compressed = run_attempt(video, MODEL_PATH, progress, mode)
+        elapsed = perf_counter() - started
+    if load is not None:
+        summary["systemLoad"] = load.report()
     track = json.loads(gzip.decompress(compressed))
     if summary["processed"] != len(track["gaze"]) or not track["gaze"]:
         raise RuntimeError("Worker returned an incomplete track")
@@ -53,6 +58,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("video", type=Path)
     parser.add_argument("--device", choices=("cpu", "gpu", "both"), default="both")
+    parser.add_argument("--monitor", action="store_true",
+                        help="Sample machine-wide CPU and available NVIDIA counters locally.")
     args = parser.parse_args()
     if not args.video.is_file() or not setup_available(MODEL_PATH):
         parser.error("Check the video path and run Setup-Face-Analysis.cmd first.")
@@ -62,7 +69,7 @@ def main():
     for device in (("cpu", "gpu") if args.device == "both" else (args.device,)):
         try:
             # Request each backend explicitly. Never report a CPU retry as a GPU result.
-            results[device], gaze[device] = benchmark(args.video, device)
+            results[device], gaze[device] = benchmark(args.video, device, args.monitor)
         except RuntimeError as error:
             results[device] = {"error": str(error)}
             success = False

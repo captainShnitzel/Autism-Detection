@@ -136,28 +136,23 @@ class PixelTracker:
 def augment(path, samples, observations, indices, progress):
     """Use the final reconciled landmarks, including reverse-only recoveries."""
     import av
+    from frame_pipeline import prepared, converted
     tracker = PixelTracker(indices)
     slots = {s[0]:i for i,s in enumerate(samples)}
-    turns = {90:cv2.ROTATE_90_COUNTERCLOCKWISE,180:cv2.ROTATE_180,270:cv2.ROTATE_90_CLOCKWISE}
     paired = targets = processed = 0
     with av.open(str(path)) as video:
         video.streams.video[0].cctx.thread_count = 4
         origin = (video.start_time or 0)/av.time_base
-        for frame in video.decode(video=0):
-            if frame.time is None:
-                continue
-            t = round((frame.time-origin)*1000)
-            i = slots.pop(t,None)
-            if i is None:
-                continue
-            if i%30 == 0:
-                progress(t,90+int(9*i/len(samples)))
-            rgb = frame.to_ndarray(format="rgb24")
-            if frame.rotation%360 in turns:
-                rgb = cv2.rotate(rgb,turns[frame.rotation%360])
-            data = tracker.measure(rgb,samples[i])
-            observations[i]["pixels"] = data
-            processed += 1
-            paired += int(bool(data.get("left") and data.get("right")))
-            targets += int("target" in data)
+        with prepared(converted(video, origin, False)) as frames:
+            for t, rgb in frames:
+                i = slots.pop(t, None)
+                if i is None:
+                    continue
+                if i % 30 == 0:
+                    progress(t, 90+int(9*i/len(samples)))
+                data = tracker.measure(rgb, samples[i])
+                observations[i]["pixels"] = data
+                processed += 1
+                paired += int(bool(data.get("left") and data.get("right")))
+                targets += int("target" in data)
     return dict(pixelFrames=processed, pixelPairs=paired, targetFrames=targets)

@@ -17,17 +17,19 @@ test("browser reports named channels from primary and fresh face fits, including
       const channels = ["eyeBlinkLeft","mouthSmileRight","jawOpen","cheekSquintLeft",
         "mouthSmileLeft","eyeBlinkRight","cheekSquintRight"];
       const categories = channels.map((categoryName,i) => ({categoryName,score:i/10}));
-      const detect = () => ({faceLandmarks:[[{x:0,y:0,z:0}]],facialTransformationMatrixes:[],
+      const detect = image => ({faceLandmarks:[image.width===3 ?
+        Array.from({length:478},(_,i)=>({x:i,y:image.data[0],z:-i})) : [{x:0,y:0,z:0}]],
+        facialTransformationMatrixes:[{data:Array.from({length:16},(_,i)=>i)}],
         faceBlendshapes:options.outputFaceBlendshapes ? [{categories}] : []});
       return {detect, detectForVideo:detect};
     }};
   `);
   const replies = [];
-  const socket = {readyState: 1, send: message => replies.push(JSON.parse(message))};
+  const socket = {readyState: 1, send: message => replies.push(typeof message==="string" ? JSON.parse(message) : message)};
   const browser = {
     location: {href:"http://127.0.0.1/"},
     WebSocket: class { static OPEN = 1; constructor() {return socket;} },
-    ImageData: class {constructor(_, width, height) {Object.assign(this,{width,height});}},
+    ImageData: class {constructor(data, width, height) {Object.assign(this,{data,width,height});}},
     document: {
       getElementById: () => ({}),
       createElement: () => ({getContext: () => ({getExtension: () => ({}), getParameter: () => "synthetic"})}),
@@ -50,4 +52,22 @@ test("browser reports named channels from primary and fresh face fits, including
       ["mouthSmileLeft",.4], ["eyeBlinkRight",.5], ["cheekSquintRight",.6],
     ]);
   }
+
+  // Exercise the actual encoder, both mirror views, and every landmark index.
+  for (const id of [0,3,2,4]) {
+    socket.onmessage({data: new Uint32Array([id,3,1,12,21,22,23]).buffer});
+    for (const y of id===4 ? [21,23] : [21]) {
+      const packet = replies.shift();
+      assert.equal(packet.byteLength,5856);
+      const view = new DataView(packet);
+      assert.deepEqual(Array.from({length:6},(_,i)=>view.getUint32(i*4,true)),
+        [0x31465247,id,12,478,16,6]);
+      assert.ok(view.getFloat64(24,true)>=0);
+      const values = new Float32Array(packet,32);
+      for (let i=0;i<478;i++) assert.deepEqual([...values.slice(3*i,3*i+3)],[i,y,-i]);
+      assert.deepEqual([...values.slice(1434,1450)],Array.from({length:16},(_,i)=>i));
+      assert.deepEqual([...values.slice(-6)],[.4,.1,.3,.6,0,.5].map(Math.fround));
+    }
+  }
+  assert.equal(replies.length,0);
 });

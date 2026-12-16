@@ -2,7 +2,7 @@
 // parsed by the Python reader and arrive on stdin, after measurement.
 import {readFileSync} from "node:fs";
 import {gunzipSync} from "node:zlib";
-import {detectGaze} from "../web/gaze.mjs";
+import {reviewGaze,version,defaults} from "../web/review.mjs";
 import {clinicalReview,scoreReview} from "../web/clinical.mjs";
 
 try {
@@ -14,15 +14,14 @@ try {
   if (!track.gaze?.length || track.gaze.length!==track.observations?.length ||
       track.gaze.some(([t],i)=>t!==track.observations[i].timestamp_ms || !Number.isSafeInteger(t) ||
         t<0 || t>=ms || (i>0 && t<=track.gaze[i-1][0]))) throw Error("Check timestamps and clip duration.");
-  const result=detectGaze(track.gaze,ms,"camera",track.observations,true,true,true,true,true,
-    {fit:true,confirmReturns:true,estimator:"legacy",sideTurns:true,enhancedMotion:true});
+  const result=reviewGaze(track,ms);
   const arms=armFile ? JSON.parse(readFileSync(armFile)) : null;
   if (arms && (arms.frames!==track.gaze.length || Math.abs(arms.durationMs-ms)>100))
     throw Error("Movement results do not match the track length.");
   const review=clinicalReview(track,result,arms);
   const labels=JSON.parse(readFileSync(0,"utf8").replace(/^\uFEFF/,""));
   const {events,coverage,expressions}=review;
-  console.log(JSON.stringify({durationMs:ms,method:expressions.method,events,coverage,
+  console.log(JSON.stringify({version,defaults,durationMs:ms,method:expressions.method,events,coverage,
     departures:result.events,scores:scoreReview(review,labels)},null,2));
 } catch (error) {
   console.error(error.message);

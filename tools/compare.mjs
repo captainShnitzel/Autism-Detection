@@ -5,13 +5,14 @@ import {pathToFileURL} from "node:url";
 import {parseArgs} from "node:util";
 import {compareIntervals,parseIntervals} from "../web/intervals.mjs";
 import {parseFrameLabels,scoreFrames} from "../web/framescore.mjs";
+import {reviewGaze,defaults} from "../web/review.mjs";
 import {detectGaze} from "../web/gaze.mjs";
 import {compareEvents, lastTowardBoundaries, exclusionMask, parseCameraIntervals, parseTimes} from "../web/validation.mjs";
 
 const usage = 'node tools/compare.mjs track.json.gz duration-ms ("departure times" | --intervals away.txt) ' +
-  '[--camera "start-end,start-end"] [--starts "onset times"] [--tolerance-ms 1000] [--frames labels.csv]';
+  '[--camera "start-end,start-end"] [--starts "onset times"] [--tolerance-ms 1000] [--frames labels.csv] [--history]';
 
-export function benchmark(track, {durationMs, departures, awayIntervals, starts, frameLabels, cameraIntervals = [], toleranceMs = 1000}) {
+export function benchmark(track, {durationMs, departures, awayIntervals, starts, frameLabels, cameraIntervals = [], toleranceMs = 1000, history=true}) {
   const {gaze, observations} = track;
   if (awayIntervals) {
     if (departures != null) throw new Error("Choose departure times or an interval file.");
@@ -44,11 +45,18 @@ export function benchmark(track, {durationMs, departures, awayIntervals, starts,
   const review = {...partial, supportedGapsOnly: true, enhancedMotion: true};
   const lids = {...review, reviewLids:true};
   const turns = {...lids,sideTurns:true};
-  const opening = {...control, enhancedMotion:true, sideTurns:true};
-  const arms = {control, opening, independent: {...control, estimator: "independent"},
-    adaptive, socketDown: {...control, socketDown: true}, combined, full, geometry, geometryDown, partial, review, lids, turns};
+  const previous = {...control, enhancedMotion:true, sideTurns:true};
+  const opening = {...defaults};
+  // The programmatic benchmark keeps old variants available for regression
+  // tests. The CLI only includes those arms on an explicit --history request.
+  const arms = {opening, unstabilized:{...opening,stabilize:false}};
+  if (history) Object.assign(arms, {previous, control, independent: {...control, estimator: "independent"},
+    adaptive, socketDown: {...control, socketDown: true}, combined, full, geometry, geometryDown, partial, review, lids, turns});
   if (cameraIntervals.length) {
     arms.openingCalibrated = {...opening, cameraIntervals};
+    arms.unstabilizedCalibrated = {...arms.unstabilized, cameraIntervals};
+  }
+  if (history && cameraIntervals.length) {
     arms.calibrated = {...full, cameraIntervals};
     arms.turnsCalibrated = {...turns, cameraIntervals};
     arms.lidsCalibrated = {...lids, cameraIntervals};
@@ -59,7 +67,9 @@ export function benchmark(track, {durationMs, departures, awayIntervals, starts,
   const variants = {};
   for (const [name, options] of Object.entries(arms)) {
     const start = performance.now();
-    const r = detectGaze(gaze, durationMs, "camera", observations, true, true, true, true, true, options);
+    const r = Object.hasOwn(options, "stabilize")
+      ? reviewGaze(track, durationMs, "camera", options)
+      : detectGaze(gaze, durationMs, "camera", observations, true, true, true, true, true, options);
     const elapsedMs = performance.now() - start;
     // Match the app's scorable-time definition, including its exclusion of inferred away time.
     let observableMs = r.observableMs;
@@ -106,7 +116,7 @@ export function benchmark(track, {durationMs, departures, awayIntervals, starts,
 
 function main() {
   const {values, positionals} = parseArgs({allowPositionals: true, options: {
-    intervals: {type:"string"}, frames: {type:"string"}, starts: {type: "string"}, camera: {type: "string", default: ""},
+    history:{type:"boolean", default:false}, intervals: {type:"string"}, frames: {type:"string"}, starts: {type: "string"}, camera: {type: "string", default: ""},
     "tolerance-ms": {type: "string", default: "1000"}, help: {type: "boolean"},
   }});
   if (values.help) return console.log(usage + "\nEnter reference and camera times in seconds or mm:ss.sss.");
@@ -115,7 +125,7 @@ function main() {
   const durationMs = Number(duration);
   const track = JSON.parse(gunzipSync(readFileSync(path)));
   const output = benchmark(track, {
-    durationMs, toleranceMs: Number(values["tolerance-ms"]),
+    history:values.history, durationMs, toleranceMs: Number(values["tolerance-ms"]),
     ...(values.intervals == null ? {departures: parseTimes(times, durationMs)} :
       {awayIntervals: parseIntervals(readFileSync(values.intervals,"utf8"), durationMs)}),
     frameLabels: values.frames == null ? undefined : parseFrameLabels(readFileSync(values.frames,"utf8"),durationMs),
