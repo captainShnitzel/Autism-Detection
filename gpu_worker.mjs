@@ -13,9 +13,11 @@ function sendFace(result, task, time, ms) {
   const points = result.faceLandmarks[0];
   const matrix = result.facialTransformationMatrixes[0]?.data;
   const scores = new Map(result.faceBlendshapes?.[0]?.categories
-    ?.filter(c => expressionChannels.has(c.categoryName)).map(c => [c.categoryName, c.score]));
+    ?.filter(c => expressionChannels.has(c.categoryName) && Number.isFinite(c.score))
+    .map(c => [c.categoryName, c.score]));
   // Preserve small, sparse and no-face replies in the original JSON format.
-  if (points?.length !== 478 || matrix && matrix.length !== 16) {
+  if (points?.length !== 478 || matrix && matrix.length !== 16 ||
+      (scores.size > 0 && scores.size !== expressionChannels.size)) {
     send({count:points?.length ?? 0, points:points?.map((p,i)=>[i,p.x,p.y,p.z]) ?? [],
       matrix:matrix && Array.from(matrix), blendshapes:[...scores], ms});
     return;

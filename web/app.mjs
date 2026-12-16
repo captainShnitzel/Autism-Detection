@@ -1,7 +1,9 @@
+import {SmileAnalysis} from "./parallel.mjs";
+import {reviewLabels, frameAt} from "./overlay.mjs";
 import {exportMP4} from "./export.mjs";
 import {installClinicalPanel} from "./clinical-panel.mjs";
 import {endReasons, rollingRate, summarize, timecode} from "./metrics.mjs";
-import {drawEyeOverlay, drawTimeline, gazeBadge, timeAtPointer} from "./charts.mjs";
+import {drawEyeOverlay, drawTimeline, drawReviewLanes, timeAtPointer} from "./charts.mjs";
 import {parseFrameLabels, scoreFrames, prediction} from "./framescore.mjs";
 import {frameText, frameCsv, runCsv, comparisonCsv, methodColumns, methodValues, trackingState} from "./diagnostics.mjs";
 import {parseIntervals, compareIntervals} from "./intervals.mjs";
@@ -9,7 +11,7 @@ import {parseCameraIntervals, lastTowardBoundaries, exclusionMask, parseTimes, t
 import {drawModel} from "./charts.mjs";
 import {drawDensity} from "./fusion.mjs";
 import {defaults, reviewGaze, reviewColumns, version} from "./review.mjs";
-import {gazeAt, references} from "./gaze.mjs";
+import {references} from "./gaze.mjs";
 
 const field = id => document.getElementById(id);
 field("release").textContent = "v" + version;
@@ -26,6 +28,9 @@ const state = {
   run: null, scores: null, durationMs: 0, track: null, result: null, ratePoints: [],
 };
 
+const smiles = new SmileAnalysis();
+const lanes = field("review-lanes");
+let renderVersion = 0;
 const clinic = installClinicalPanel({field, state, reference, request, seekButton, exportCsv, syncControls});
 const currentMs = () => Math.round((video.currentTime || 0) * 1000);
 const seconds = ms => (ms / 1000).toFixed(3);
@@ -81,7 +86,7 @@ function syncControls() {
   for (const id of exports) field(id).disabled = !state.result || state.busy;
 }
 
-function overlayOptions() {
+function plotOptions() {
   return {
     showHead: field("head-vector").checked,
     showGaze: field("gaze-vector").checked,
@@ -93,28 +98,37 @@ function overlayOptions() {
 
 function drawOverlay(time = video.currentTime) {
 
-  const visible =
-    state.durationMs && field("show-overlay").checked;
-
-  const span = visible && state.result
-    ? gazeAt(state.result.spans, Math.round(time * 1000))
-    : null;
-
-  const tracking = drawEyeOverlay(
-    field("overlay"),
-    video,
-    state.track,
-    time,
-    span?.kind,
-    {
-      visible,
-      frames: state.result?.frames,
-      ...overlayOptions(),
+  const ms = Math.round(time * 1000);
+  const result = state.result;
+  const visible = result && field("show-overlay").checked;
+  field("review-labels").hidden = !visible;
+  if (visible) {
+    const labels = reviewLabels(result, ms);
+    for (const [i, id] of ["gaze-label","smile-status"].entries()) {
+      const node = field(id);
+      if (node.dataset.kind !== labels[i].kind) {
+        node.dataset.kind = labels[i].kind;
+        node.textContent = labels[i].text;
+      }
     }
-  );
-
-  const frame = state.result?.frames[tracking?.index];
-  if (field("diagnostics").open) {
+  }
+  if (result && field("diagnostics").open) {
+    const tracking = drawEyeOverlay(field("position-plot"), video, state.track, time,
+      frameAt(result.frames, ms)?.kind, {frames:result.frames, ...plotOptions()});
+    const frame = result.frames[tracking?.index];
+    const expression = frameAt(result.expressions.frames, ms);
+    const angles = frame?.motion?.gazeVector
+      ? frame.fusedAngles ?? frame.obs?.meshAngles ?? state.track.gaze[tracking.index] : null;
+    const degrees = n => Number.isFinite(n) ? n.toFixed(1)+"°" : "—";
+    const reading = n => Number.isFinite(n) ? n.toFixed(3) : "—";
+    field("position-info").textContent = [
+      "Gaze yaw " + degrees(angles?.[1]) + " / pitch " + degrees(angles?.[2]),
+      "Mouth intensity " + reading(expression?.mouthIntensity),
+      "Eye region (" + result.expressions.method + ") " +
+        reading(result.expressions.method==="cheekSquint" ? expression?.cheek : expression?.lift),
+      "Quality (mouth / eye region) " + reading(expression?.mouthQuality) + " / " + reading(expression?.cheekQuality),
+      "Smile analysis · " + result.expressions.mode,
+    ].join(" · ");
     const [evidence, quality, signals, recovery] = frameText(frame);
     field("frame-evidence").textContent = evidence;
     field("frame-tracking").textContent = signals;
@@ -151,7 +165,7 @@ function drawOverlay(time = video.currentTime) {
         frame?.obs?.head ? "Original pose" : "No head orientation",
       model?.gaze ? "Right " + vector(model.right) + " · Left " + vector(model.left) : "No 3D eye pair",
       model?.vergence ? "Closest approach " + fmt(model.vergence.distance," spans") + " · miss " + fmt(model.vergence.miss," spans") : "Range unavailable",
-      temporal ? "Dashed blue arrow for inferred head direction" : "Head " + vector(m?.headVector),
+      temporal ? "Dashed blue arrow in position plot for inferred head direction" : "Head " + vector(m?.headVector),
       "Gaze " + vector(m?.gazeVector),
       "Pixel weight " + fmt(frame?.pixelWeight, ""),
       ...(frame?.obs?.reliability ? [
@@ -166,13 +180,6 @@ function drawOverlay(time = video.currentTime) {
         m.fixation.departing ? "Moving off fixation" : "Fixation unconfirmed",
     ].join(" · ");
   }
-  const label = field("gaze-label");
-  label.hidden = !span;
-  if (span) {
-    const {kind, text} = gazeBadge(span, frame, tracking, state.track);
-    label.dataset.kind = kind;
-    if (label.textContent !== text) label.textContent = text;
-  }
 }
 
 function drawChart() {
@@ -181,6 +188,7 @@ function drawChart() {
 
 function refreshPlayhead() {
   field("seek").value = String(currentMs());
+  field("lane-position").style.left = (state.durationMs ? 100*currentMs()/state.durationMs : 0) + "%";
   field("clock").textContent = timecode(currentMs());
   field("play").textContent = video.paused ? "Play" : "Pause";
   drawChart();
@@ -202,11 +210,29 @@ function seekButton(ms) {
   return button;
 }
 
-function renderResults() {
-  const result = state.track && state.durationMs
-    ? reviewGaze(state.track, state.durationMs, reference.value,
-      {...readControls(), cameraIntervals:state.cameraIntervals}) : null;
+async function renderResults() {
+  const revision = ++renderVersion;
+  const {track, durationMs} = state;
+  let result = null;
+  if (track && durationMs) {
+    try {
+      const expressions = smiles.start(track, durationMs);
+      result = reviewGaze(track, durationMs, reference.value,
+        {...readControls(), cameraIntervals:state.cameraIntervals});
+      result.expressions = smiles.result ?? await expressions;
+      if (revision !== renderVersion) return;
+    } catch (error) {
+      if (revision !== renderVersion) return;
+      result = null;
+      smiles.clear();
+      analysisFailed(state.project, error);
+    }
+  } else {
+    smiles.clear();
+  }
   state.result = result;
+  field("review-strip").hidden = !result;
+  if (result) drawReviewLanes(lanes, result);
   clinic.render();
   const eventRows = field("event-rows");
   const intervalRows = field("interval-rows");
@@ -281,6 +307,8 @@ function renderResults() {
       "Stable binocular time toward reference " + seconds(result.focus.reduce((n,s)=>n+s.endMs-s.startMs,0)) + " s",
       "Eye geometry uses 21 points per eye",
       (run.pairedCropFrames ?? 0) + " binocular estimates recovered from matching crops",
+      run.cropMouthFrames == null ? "Reanalyze to enable independent mouth recovery" :
+        run.cropMouthFrames + " additional mouth measurements from matching crops",
       "Head measurements " + percentage(headed, run.processed),
       states.filter(s => s === "redetected").length + " heads recovered by full-frame retry",
       inferredHeads + " interpolated head poses for display only",
@@ -391,7 +419,7 @@ function analysisFailed(project, error) {
   state.phase = "error";
   syncGpuWorker(null);
   field("face-progress").hidden = true;
-  field("face-status").textContent = "Gaze analysis could not finish.";
+  field("face-status").textContent = "Gaze and smile analysis could not finish.";
   notice(error.message);
   syncControls();
 }
@@ -433,7 +461,7 @@ async function updateAnalysis(start = false, force = false) {
       state.run = status.summary;
       const {processed, backend, renderer, elapsedSeconds, gpuFallback} = status.summary;
       const device = gpuFallback ? "CPU fallback" : backend;
-      description.textContent = `Analysis complete · ${processed.toLocaleString()} frames · ${device} · ${elapsedSeconds} s`
+      description.textContent = `Gaze and smile · ${processed.toLocaleString()} frames · ${device} · ${elapsedSeconds} s`
         + (status.summary.reverseMissing ? " · " + status.summary.reverseMissing + " reverse frames unavailable" : "")
         + (gpuFallback ? " · See Frame evidence for GPU details" : "");
       description.title = gpuFallback || renderer || "";
@@ -501,7 +529,7 @@ function showProject(project) {
   field("clip-length").textContent = "";
   field("empty-video").hidden = false;
   field("empty-video").textContent = project.available ? "Opening video…" : "Open the original video to reconnect it.";
-  field("face-status").textContent = project.available ? "Preparing analysis…" : "Original recording required.";
+  field("face-status").textContent = project.available ? "Preparing gaze and smile analysis…" : "Original recording required.";
   field("face-progress").hidden = true;
   notice();
 
@@ -840,7 +868,7 @@ field("export-mp4").onclick = async () => {
   status.textContent = "Choose where to save the video with overlay and audio…";
   cancel.onclick = () => controller.abort();
   try {
-    const saved = await exportMP4(request, project.id, track, result, overlayOptions(),
+    const saved = await exportMP4(request, project.id, track, result,
       controller.signal, (count, total) => {
         progress.hidden = false;
         progress.max = total;
@@ -966,6 +994,14 @@ field("export-summary").onclick = () => {
 field("export-rate").onclick = () => exportCsv("gaze-rolling-rate.csv",
   ["window_start_ms", "window_end_ms", "gaze_s", "estimated_disengagements", "disengagements_per_minute_of_gaze", "gaze_reference", ...methodColumns],
   state.ratePoints.map(point => [point.startMs, point.endMs, seconds(point.gazeMs), point.interruptions, point.rate, reference.value, ...methodValues(state.result)]));
+
+lanes.onclick = event => {
+  const bounds = lanes.getBoundingClientRect();
+  jump(state.durationMs * (event.clientX - bounds.left) / bounds.width);
+};
+new ResizeObserver(() => {
+  if (state.result) drawReviewLanes(lanes, state.result);
+}).observe(lanes);
 
 timeline.onclick = event => {
   if (state.durationMs) jump(timeAtPointer(timeline, event.clientX, state.durationMs));

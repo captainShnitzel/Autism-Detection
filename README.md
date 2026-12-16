@@ -1,6 +1,14 @@
-# Gaze Review v0.1.26
+# Gaze Review v0.2.0
 
-Gaze Review estimates when a person looks toward or away from a chosen reference. It reads the full recording in presentation order and overlays results on the original video. This is an experimental research aid. The output cannot establish eye contact with a specific person or provide a diagnosis.
+Gaze Review estimates looks toward a selected target and possible smiles throughout a recording. The video player and MP4 export show only the two estimates. This research tool cannot establish eye contact, determine emotion or provide a diagnosis.
+
+## Gaze and smile review
+
+- Open a recording once. The face analysis collects expression scores and eye geometry on the same frames. A local browser worker classifies expressions while the player calculates gaze. Both use source timestamps. Changing the gaze reference, calibration or filters reuses the smile result. If a browser cannot run the worker, the page uses the same algorithm locally and reports the fallback in **Frame evidence and performance**.
+- The gaze label shows toward target, away or uncertain. The target is the selected reference. For parent-filmed footage, select **Near camera** only when the caregiver’s face is close to the lens. The program tracks one subject and does not follow a second, moving caregiver face. If the target position cannot be approximated, avoid interpreting these values as caregiver-directed gaze.
+- The smile label shows **Possible smile** when confirmed mouth and cheek activity overlap, **No smile detected** when both regions are usable without overlap, and **Smile uncertain** when either region is unscorable. Gaze can remain uncertain throughout a smile. Click either timeline lane to seek. Expand **Frame evidence and performance** below the player for the separate position plot, angles, vectors, components and tracking quality.
+- **Export MP4…** opens a native Save As window. Choose a new file. The app encodes the entire clip with both labels and the source audio when present. The preview visibility switch and diagnostic controls have no effect on the MP4. Protect exported video just like the original.
+- For an upgrade from v0.1.25 or v0.1.26, restart the server and hard-refresh the page. Existing format 14 tracks support the new classification. **Reanalyze clip** once to add the new mouth-only recovery data and retain independent channel pairs on partial fits. Older incompatible tracks are remeasured automatically. No new dependencies are required.
 
 ## Start on Windows
 
@@ -10,20 +18,18 @@ Gaze Review estimates when a person looks toward or away from a chosen reference
 4. Open the original recording. Compatible cached measurements can be reused. Incompatible tracks are analyzed again. Subsequent opens reuse its measurements. **Reanalyze clip** forces a full new run and overwrites the saved track on success.
 5. Use **Near camera** when the target is near the lens. Other presets are approximate fixed offsets. The selected target and rolling window are saved with the project. Changing either does not require a new video pass.
 
-The 15-second window affects the rolling chart only. Click a marker or a timestamp to inspect the recording. Dot size, opacity and the overlay switch affect only the player.
+The 15-second window affects the rolling chart only. Click a marker or a timestamp to inspect the recording. Dot size and opacity apply only to the diagnostic plot.
 
-## Stable gaze in v0.1.26
-
-Already using v0.1.25? Restart the local server and refresh the page. The existing format 14 measurements work immediately. Use **Reanalyze clip** to measure the new decoding and GPU exchange timings. There are no new model downloads or package requirements for this update.
+## Gaze settings
 
 **Keep private reviews offline.** Install dependencies first, then disconnect before opening private recordings. A native dependency attempted an external connection during earlier testing. The app and worker use loopback. Store your project, source files, annotations, tracks and exports in a local folder outside any cloud sync. Never commit them to source control.
 
 Opening a clip and **Restore recommended settings** use the same configuration in `web/review.mjs`. Resetting preserves the selected target, chart window and calibration. The title and side panel use the same version. The panel marks manual settings as custom. These defaults were selected on development recordings and need independent validation.
 
-- The 3D fit supplies head pose and eye geometry. The original eye direction receives native-resolution pixel correction when available. Both yaw and pitch contribute to one angular distance on the unit sphere. A missing direction never creates a synthetic gaze arrow. The blue arrow shows head direction. The pink arrow shows the estimated gaze.
+- The 3D fit supplies head pose and eye geometry. The original eye direction receives native-resolution pixel correction when available. Both yaw and pitch contribute to one angular distance on the unit sphere. A missing direction never creates a synthetic gaze arrow. The separate position plot uses blue for head direction and pink for gaze.
 - **Stabilize head and gaze** uses separate head and eye reliability weights. Weight inputs include source, cross-pass agreement, eye size, lid visibility and binocular consistency. These are heuristic weights. They do not represent calibrated probabilities. The offline filter looks at most 100 ms to either side, reduces isolated spikes, and reduces smoothing during rapid motion. It preserves sharp, well-supported readings close to the decision boundary. Gaps in usable eye measurements break the gaze filter. A visible head can still be tracked independently.
 - High-quality binocular evidence can confirm a turn after 130 ms and at least three consecutive readings. Ordinary strong evidence requires 200 ms. Borderline evidence requires 300 ms, extended to 400 ms for marginal reversals. Confirmation assigns the first supported frame retrospectively. Verification of returns and side-turn recovery are enabled. The default gap policy counts confirmed toward → uncertain → away transitions.
-- A brief uncertain gap up to 150 ms bracketed by the same state may keep the badge color. The badge explicitly says **unscored**. The timeline, duration and exported state remain uncertain. Conflicting fits and unconfirmed returns block this display behavior.
+- The player and MP4 label uncertain gaps and inferred turn frames as uncertain. The full-clip rates exclude both. Gaze returns require a confirmed preceding away state and a sustained return. An initial look, a blink or a resumption after missing data alone cannot establish a new return.
 - Compare with stabilization off on the same track. The Frame CSV includes release, weights, angles before filtering and final angles. Imported historical frame labels for down count as away. For new labels use toward, away, closed or uncertain.
 
 ## Clinician review
@@ -32,20 +38,31 @@ Opening a clip and **Restore recommended settings** use the same configuration i
 2. Open **Clinician review** below the player. Use **Load coding sheet** to read the first worksheet of a local .xlsx file. Select the matching video if the filename differs. The sheet is parsed in memory by the local Python server and clears on clip change or reload.
 3. To evaluate a human-coded smile as a whole, add an **Overall smile** or **חיוך** column, or paste intervals into **Overall smile times** and choose **Compare**. Keep these judgments independent of the estimated component actions. A missing whole-smile label leaves that score blank even if both component labels are present.
 4. Select any measure to review start, end and span. Select a time to seek. Use **Analyze arm movement** for the optional full-length CPU pose pass after face analysis. Its windows flag movement for review. Visibility of one arm does not establish what happened with the other. Crawling, balance and occlusion can mimic gestures or obscure a reach. This pass assumes one subject. Results are cached with the clip until reanalysis.
-5. Export **Clinical intervals CSV** for timings, source, onset lag and movement windows. **Expression frames CSV** includes raw bilateral scores and estimates with blanks for unavailable signals. Times in both files are milliseconds. Clinical exports can include manual labels.
+5. Use **Clinical summary CSV** for duration, scorable time, return rates, each action’s events per valid minute, and the coactivation counts and proportion. Export **Clinical intervals CSV** for timings, source, per-mouth-event overlap, onset lag and movement windows. **Expression frames CSV** includes raw bilateral scores and estimates with blanks for unavailable signals. Columns ending in `_ms` use milliseconds. Clinical exports can include manual labels.
 
 ### Coding and comparison
 
 The first row contains headings. Each subsequent row describes one uniquely named clip. Original Hebrew headings and their English equivalents are supported. A minimal sheet can contain just **Video name** and **Overall smile**. Other available columns are **Gaze toward face**, **AU12**, **AU6**, **Synchrony**, **Reach** and **Gesture**. Use start-end pairs in seconds separated by commas, for example `0.2-1.8, 4-5.2`. Enter `na` for observed absence and leave unscored cells blank. A timestamp without an end is a point. Duration scoring stops at the first such point in that measure. A point alone has no duration score. A nearby reach peak or event start is reported only for inspection.
 
-Time IoU divides the shared positive duration by the union of positive durations, using half-open intervals. Unobserved reference-positive time reduces agreement. Missing or unavailable channels are left unscored. Coverage is shown separately. A strict interval match requires overlap and start and end each within 250 ms, one to one. This tolerance is an engineering choice. Full-clip gaze comparison pauses when camera calibration intervals are entered. Reference labels never drive tracking or set thresholds. Assess generalization on unseen children with labels independently coded before seeing the software output.
+Time IoU divides the shared positive duration by the union of positive durations, using half-open intervals. Unobserved reference-positive time reduces agreement. Missing or unavailable channels are left unscored. Coverage is shown separately. A strict interval match requires overlap and start and end each within 250 ms, one to one. This tolerance is an engineering choice. Full-clip gaze comparison pauses when camera calibration intervals are entered. The analysis never reads reference labels. The pilot defaults were selected using development clips, so scores on those clips are descriptive. Assess generalization on unseen children with labels independently coded before seeing the software output.
 
 ### What the estimates mean
 
-- **Gaze recovery.** After full-frame detection, reverse tracking, and 3D fitting, an otherwise missing direction can come from a pose-localized face. Require accepted head consensus, a normal and a mirrored view, body visibility of at least 0.65, binocular geometry, eye width of at least 8 original pixels, and corrected gaze disagreement of at most 10°. The two views share pixels. They check consistency and cannot count as two independent observations. The new evidence is marked `crop_pair` in the frame CSV. The overlay maps coordinates back to the original image. Scoring follows the current review settings.
-- **Mouth action.** Mean bilateral mouthSmile scores estimate AU12. The default on and release thresholds are 0.20 and 0.10. A large paired-pass disagreement withholds the estimate. A mouth action alone does not generate a combined smile.
-- **Eye-region action.** AU6 is a proxy. When cheekSquint scores have insufficient variation, the fallback uses both fitted lower eyelids relative to the eye corners. It screens blinks and compares their rise and eye opening with per-clip upper-quartile baselines. At least 30 usable samples spanning a second are required for this fallback. Squinting, head pose and eyelid movement can create false signals. The interface reports the selected method. Neither proxy measures muscle activation directly.
-- **Timing.** Each action must last at least 150 ms over three or more frames with no missing measurements. Synchrony lists intersections of the action intervals and the signed onset difference (AU6 minus AU12). A combined smile candidate requires 150 ms of actual overlap. No missing gap adds smile time. A single visible smile can fragment into multiple candidates. These experimental defaults live in `web/smiles.mjs`. The app does not provide a diagnosis or a validated clinical score.
+- **Gaze recovery.** After full-frame detection, reverse tracking, and 3D fitting, an otherwise missing direction can come from a pose-localized face. Require accepted head consensus, a normal and a mirrored view, body visibility of at least 0.65, binocular geometry, eye width of at least 8 original pixels, and corrected gaze disagreement of at most 10°. The two views share pixels. They check consistency and cannot count as two independent observations. The new evidence is marked `crop_pair` in the frame CSV. The diagnostic plot maps coordinates back to the original image. Scoring follows the current review settings.
+- **Gaze rates.** Divide observed returns and cumulative seconds toward the selected target by the valid gaze minutes. The older interruption chart has a different denominator, minutes spent looking toward the target.
+- **Mouth action (AU12).** The estimate weights the stronger lip-corner score at 70% and the other at 30% to allow asymmetric smiles with an open or closed mouth. It can use agreeing mouth landmarks in two accepted crop views even if the gaze fit failed. Such mouth-only frames supply no cheek evidence.
+- **Cheek and eye action (AU6).** The estimate uses bilateral cheekSquint when informative. A flat, low response triggers a lower-lid proxy if at least 30 usable frames span a second. The proxy checks bilateral lower-lid rise and a reduced opening against upper-quartile baselines. Blinks, severe closure and tracking gaps interrupt evidence. Head pose and squinting can confound this proxy.
+- **Timing.** The detector uses a three-frame median within a continuous run. Each action needs at least three frames and its own sustained onset. After confirmation the onset can extend back at most 600 ms along the continuous rise above the midpoint between the thresholds. A gap closes the event. Quality weights reflect fit agreement and measurement quality. They are uncalibrated. The defaults in `web/smiles.mjs` require independent validation.
+
+| Action | Onset | Release | Minimum quality | Minimum duration |
+| --- | ---: | ---: | ---: | ---: |
+| AU12 | 0.50 | 0.10 | 0.65 | 150 ms |
+| AU6, cheek score | 0.20 | 0.10 | 0.60 | 200 ms |
+| AU6, lower-lid rise in eye widths | 0.045 | 0.015 | 0.60 | 200 ms |
+
+Each action rate divides its event count by its own usable minutes. Any positive intersection of confirmed actions contributes its exact duration to possible smile time. Touching endpoints contribute zero. The **Possible smile** and **AU12 + AU6 overlap** rows use the same estimates with different manual comparison columns. Do not sum them. Lag is the AU6 start minus the AU12 start.
+
+For the coactivation proportion, count each AU12 event once. A positive intersection qualifies even when AU6 begins earlier or ends later. Count a negative only if cheek measurements cover the entire mouth event. Otherwise mark it unknown. Divide the number with overlap by the number with or without overlap. Unknown events stay outside the denominator. Empty denominators appear as dashes or blank CSV cells.
 
 ### Reproduce a comparison
 

@@ -17,10 +17,10 @@ test("browser reports named channels from primary and fresh face fits, including
       const channels = ["eyeBlinkLeft","mouthSmileRight","jawOpen","cheekSquintLeft",
         "mouthSmileLeft","eyeBlinkRight","cheekSquintRight"];
       const categories = channels.map((categoryName,i) => ({categoryName,score:i/10}));
-      const detect = image => ({faceLandmarks:[image.width===3 ?
+      const detect = image => ({faceLandmarks:[image.width>=3 ?
         Array.from({length:478},(_,i)=>({x:i,y:image.data[0],z:-i})) : [{x:0,y:0,z:0}]],
         facialTransformationMatrixes:[{data:Array.from({length:16},(_,i)=>i)}],
-        faceBlendshapes:options.outputFaceBlendshapes ? [{categories}] : []});
+        faceBlendshapes:options.outputFaceBlendshapes ? [{categories:image.width===4 ? categories.slice(1) : categories}] : []});
       return {detect, detectForVideo:detect};
     }};
   `);
@@ -52,6 +52,14 @@ test("browser reports named channels from primary and fresh face fits, including
       ["mouthSmileLeft",.4], ["eyeBlinkRight",.5], ["cheekSquintRight",.6],
     ]);
   }
+
+  // A sparse channel set must retain its names, with all landmarks intact.
+  socket.onmessage({data:new Uint32Array([0,4,1,11,0,0,0,0]).buffer});
+  const partial = replies.shift();
+  assert.equal(partial.count,478);
+  assert.equal(partial.points.length,478);
+  assert.deepEqual(partial.blendshapes,[["mouthSmileRight",.1],["cheekSquintLeft",.3],
+    ["mouthSmileLeft",.4],["eyeBlinkRight",.5],["cheekSquintRight",.6]]);
 
   // Exercise the actual encoder, both mirror views, and every landmark index.
   for (const id of [0,3,2,4]) {

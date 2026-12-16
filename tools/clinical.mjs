@@ -20,8 +20,8 @@ try {
     throw Error("Movement results do not match the track length.");
   const review=clinicalReview(track,result,arms);
   const labels=JSON.parse(readFileSync(0,"utf8").replace(/^\uFEFF/,""));
-  const {events,coverage,expressions}=review;
-  console.log(JSON.stringify({version,defaults,durationMs:ms,method:expressions.method,events,coverage,
+  const {events,coverage,expressions,summary}=review;
+  console.log(JSON.stringify({version,defaults,durationMs:ms,method:expressions.method,events,coverage,summary,
     departures:result.events,scores:scoreReview(review,labels)},null,2));
 } catch (error) {
   console.error(error.message);

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {gazeBadge} from "../web/charts.mjs";
+import {reviewLabels} from "../web/overlay.mjs";
 import {exportMP4, overlayRenderer} from "../web/export.mjs";
 
 const samples = Array.from({length: 19}, (_, i) => [i * 35]);
@@ -25,21 +25,39 @@ function canvasStub(t) {
   return {strokes, labels};
 }
 
-test("export uses the preview vectors, labels and visibility settings on a portrait clip", t => {
+test("portrait and landscape MP4s share exactly the two preview labels, with no raw positions", t => {
   const {strokes, labels} = canvasStub(t);
-  const track = {samples:[[0,.5,.4,.45,.4,.55,.4]], indices:[1,468,473], gaze:[[0,35,4]]};
-  const frame = {time:0, motion:{headVector:[.7,.1], gazeVector:[.5,.3]}};
-  const review = {...result, frames:[frame]};
-  const draw = showHead => overlayRenderer([576,1024], track, review, {showHead,showGaze:true})(0);
-  const [ms, [left, top], [, y]] = draw(true);
-  assert.equal(ms, 0);
-  assert.ok(left < 260 && top < 410 && y > 900);
-  assert.deepEqual(strokes, ["#122034","#48caff","#122034","#ff74bc"]);
-  assert.equal(labels.join(" · "), gazeBadge(result.spans[0], frame, {index:0}, track).text);
-  strokes.length = 0;
-  draw(false);
-  assert.deepEqual(strokes, ["#122034","#ff74bc"]);
-  assert.match(gazeBadge({kind:"uncertain", displayContext:"toward"}).text, /unscored/);
+  const frame = {time:0, end:100, motion:{headVector:[.7,.1], gazeVector:[.5,.3]},
+    obs:{head:{yaw_deg:35,pitch_deg:4}}, fusedAngles:[0,33,15]};
+  const review = {...result, frames:[frame], expressions:{frames:[{time:0,end:100,smile:true}]}};
+  for (const size of [[576,1024],[1920,1080],[160,90]]) {
+    labels.length = 0;
+    const draw = overlayRenderer(size, review);
+    const [ms, [x, y], extra] = draw(0);
+    assert.equal(ms, 0);
+    assert.ok(x>=0 && y>size[1]*.85);
+    assert.equal(extra, undefined);
+    assert.deepEqual(labels, reviewLabels(review, 0).map(label=>label.text));
+    assert.deepEqual(labels, ["Gaze uncertain","Possible smile"]);
+    assert.deepEqual(strokes, []);
+  }
+});
+
+test("smile and gaze change independently at timestamps, gaps stay uncertain", () => {
+  const review = {
+    spans:[{startMs:0,endMs:300,kind:"toward"},{startMs:300,endMs:500,kind:"away"}],
+    frames:[{time:300,end:350,inferred:true}],
+    expressions:{frames:[{time:0,end:40,smile:false},{time:40,end:80,smile:true},
+      {time:300,end:375,smile:true},{time:375,end:400,smile:null}]},
+  };
+  const at = ms => reviewLabels(review, ms).map(label=>label.kind);
+  assert.deepEqual(at(39), ["toward","absent"]);
+  assert.deepEqual(at(40), ["toward","smiling"]);
+  assert.deepEqual(at(80), ["toward","uncertain"]);
+  assert.deepEqual(at(300), ["uncertain","smiling"]);
+  assert.deepEqual(at(350), ["away","smiling"]);
+  assert.deepEqual(at(375), ["away","uncertain"]);
+  assert.deepEqual(at(500), ["uncertain","uncertain"]);
 });
 
 test("export batches every sample in order and waits for final confirmation", async t => {
@@ -53,7 +71,7 @@ test("export batches every sample in order and waits for final confirmation", as
     seen.push(...data.frames.map(([time]) => time));
     return seen.length === samples.length ? {saved:"copy.mp4"} : {received:seen.length};
   };
-  const saved = await exportMP4(request, "clip", {samples}, result, {}, {}, () => {});
+  const saved = await exportMP4(request, "clip", {samples}, result, {}, () => {});
   assert.equal(saved, "copy.mp4");
   assert.deepEqual(seen, samples.flat());
 });

@@ -2,7 +2,7 @@
 import {detectGaze, settings} from "./gaze.mjs";
 import {markDisplayGaps} from "./stabilize.mjs";
 
-export const version = "0.1.26";
+export const version = "0.2.0";
 export const defaults = Object.freeze({
   estimator: "geometry", recover: "all", stabilize: true, sideTurns: true,
   mesh: true, fit: true, confirmReturns: true, fusion: true,

@@ -1,21 +1,31 @@
 import {compareIntervals} from "./intervals.mjs";
+import {gazeSummary} from "./gaze-summary.mjs";
 import {estimateSmiles} from "./smiles.mjs";
 
 export const measures = {
-  gaze:"Gaze toward reference", smile:"Combined smile candidate", au12:"AU12 · mouth estimate",
+  gaze:"Gaze toward reference", smile:"Possible smile", au12:"AU12 · mouth estimate",
   au6:"AU6 · eye-region estimate", synchrony:"AU12 + AU6 overlap",
   reach:"Possible reach", gesture:"Possible gesture",
 };
 export const totalMs = events => events.reduce((n,e)=>n+e.endMs-e.startMs,0);
 
 export function clinicalReview(track, gazeResult, limbs=track.limbs) {
-  const expressions=estimateSmiles(track.observations, gazeResult.durationMs);
+  const expressions=gazeResult.expressions ?? estimateSmiles(track.observations, gazeResult.durationMs);
   const {mouthMs,cheekMs,jointMs,au12,au6,synchrony,smile}=expressions;
   const events={gaze:gazeResult.intervals, smile, au12, au6, synchrony,
     reach:limbs?.reach ?? null, gesture:limbs?.gesture ?? null};
   const coverage={gaze:gazeResult.observableMs,au12:mouthMs,au6:cheekMs,
     smile:jointMs,synchrony:jointMs,reach:limbs?.trackedMs,gesture:limbs?.trackedMs};
-  return {durationMs:gazeResult.durationMs, expressions, events, coverage};
+  const action = (events, validMs) => ({
+    count:validMs ? events.length : null, validMs,
+    perMinute:validMs ? events.length * 60000 / validMs : null,
+  });
+  const summary = {
+    gaze:gazeSummary(gazeResult), au12:action(au12, mouthMs), au6:action(au6, cheekMs),
+    smileMs:jointMs ? totalMs(smile) : null, jointMs,
+    coactivation:expressions.coactivation,
+  };
+  return {durationMs:gazeResult.durationMs, expressions, events, coverage, summary};
 }
 
 function merge(events, stop) {
@@ -82,8 +92,12 @@ export function scoreReview(review, references, calibrated=false) {
 export function eventCsv(review,scores,reference) {
   const rows=[];
   for (const key of Object.keys(measures)) {
-    for (const e of review.events[key]??[]) rows.push([key,"estimate",e.startMs,e.endMs,e.endMs-e.startMs,
-      e.lagMs,e.side,e.peakMs,e.unobservedMs,review.coverage[key],review.expressions.method,reference]);
+    for (const [i,e] of (review.events[key]??[]).entries()) {
+      const overlap = key === "au12" ? review.summary.coactivation.events[i].withAU6 : undefined;
+      rows.push([key,"estimate",e.startMs,e.endMs,e.endMs-e.startMs,
+        e.lagMs,e.side,e.peakMs,e.unobservedMs,review.coverage[key],review.expressions.method,reference,
+        overlap === null ? "unknown" : overlap]);
+    }
     const score=scores[key];
     if (!score) continue;
     if (!score.labels.length) rows.push([key,"manual_na"]);
@@ -91,20 +105,38 @@ export function eventCsv(review,scores,reference) {
       e.endMs==null?null:e.endMs-e.startMs]);
   }
   return [["measure","source","start_ms","end_ms","span_ms","au6_minus_au12_onset_ms",
-    "arm","peak_ms","unobserved_within_window_ms","coverage_ms","au6_method","gaze_reference"],
-    rows.map(row=>Array.from({length:12},(_,i)=>row[i]??null))];
+    "arm","peak_ms","unobserved_within_window_ms","coverage_ms","au6_method","gaze_reference","au12_with_au6"],
+    rows.map(row=>Array.from({length:13},(_,i)=>row[i]??null))];
 }
 
 export function expressionCsv(track,review) {
   const cols=["smileLeft","smileRight","cheekLeft","cheekRight","blinkLeft","blinkRight"];
   return [["time_ms","end_ms","fit_source",...cols,"mouth_mean","bilateral_lid_lift_eye_widths",
-    "au6_method","au12_estimate","au6_estimate","overlap","combined_candidate"],
+    "au6_method","au12_estimate","au6_estimate","overlap","combined_candidate",
+    "au12_intensity","au12_quality","au6_quality"],
     review.expressions.frames.map((f,i)=>{
       const e=track.observations[i].expression;
       const a=f.mouth==null?null:f.au12;
       const b=(review.expressions.method==="cheekSquint" ? f.cheek : f.lift)==null?null:f.au6;
       const ok=a!=null && b!=null;
       return [f.time,f.end,e?.source,...cols.map(k=>e?.[k]),f.mouth,f.lift,review.expressions.method,
-        a,b,ok?a&&b:null,ok?review.events.smile.some(s=>s.startMs<=f.time&&f.time<s.endMs):null];
+        a,b,ok?a&&b:null,f.smile,f.mouthIntensity,f.mouthQuality,f.cheekQuality];
     })];
+}
+
+export function clinicalSummaryCsv(review, reference, version) {
+  const {gaze, au12, au6, jointMs, smileMs, coactivation:c} = review.summary;
+  return [[
+    "review_version","duration_ms","gaze_reference","valid_gaze_ms","toward_ms","gaze_returns",
+    "toward_seconds_per_valid_minute","returns_per_valid_minute",
+    "au12_valid_ms","au12_events","au12_per_valid_minute",
+    "au6_valid_ms","au6_events","au6_per_valid_minute","au6_method",
+    "joint_valid_ms","possible_smile_ms","au12_with_au6","au12_without_au6",
+    "au12_overlap_unknown","au12_evaluable","coactivation_proportion",
+  ], [[
+    version,review.durationMs,reference,gaze.validMs,gaze.validMs ? gaze.towardMs : null,
+    gaze.validMs ? gaze.returns : null,gaze.towardSecondsPerMinute,gaze.returnsPerMinute,
+    au12.validMs,au12.count,au12.perMinute,au6.validMs,au6.count,au6.perMinute,review.expressions.method,
+    jointMs,smileMs,c.withAU6,c.withoutAU6,c.unknown,c.valid,c.proportion,
+  ]]];
 }

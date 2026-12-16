@@ -1,98 +1,59 @@
-import {drawEyeOverlay, gazeBadge} from "./charts.mjs";
-import {gazeAt} from "./gaze.mjs";
+import {reviewLabels} from "./overlay.mjs";
 
-const backgrounds = {toward: "#0b514b", away: "#8b410d", uncertain: "#273447"};
+const backgrounds = {
+  toward:"#0b514b", away:"#8b410d", uncertain:"#37465c", smiling:"#604194", absent:"#273447",
+};
 
-function png(canvas) {
-  const url = canvas.toDataURL("image/png");
-  if (!url.startsWith("data:image/png;base64,")) throw new Error("Could not render the overlay.");
-  return url.slice(url.indexOf(",") + 1);
-}
-
-// Wrap the exact player label inside the recording, including on portrait clips.
-function drawBadge(canvas, width, height, badge) {
-  const size = Math.min(width, height) / 40;
-  const pad = Math.ceil(size * .65);
-  const font = '600 ' + size + 'px "Segoe UI", Arial, "DejaVu Sans", sans-serif';
+// Render only the two clinical labels. There are at most nine combinations,
+// so even a long export only needs a handful of tiny transparent PNGs.
+function drawLabels(canvas, width, height, labels) {
+  const unit = Math.min(width, height);
+  const margin = Math.floor(unit * .022);
+  const pad = Math.floor(unit * .018);
+  const gap = Math.floor(unit * .012);
   const ctx = canvas.getContext("2d");
+  const font = '600 ' + unit * .036 + 'px "Segoe UI", Arial, sans-serif';
   ctx.font = font;
-  const lines = [];
-  let line = "";
-  for (const phrase of badge.text.split(" · ")) {
-    const next = line ? line + " · " + phrase : phrase;
-    if (line && ctx.measureText(next).width > width - 4 * pad) {
-      lines.push(line);
-      line = phrase;
-    } else line = next;
-  }
-  lines.push(line);
-  const leading = size * 1.35;
-  canvas.width = width < height ? width - 2 * pad :
-    Math.ceil(Math.max(...lines.map(s => ctx.measureText(s).width))) + 2 * pad;
-  canvas.height = Math.ceil(leading * lines.length + pad);
-  ctx.fillStyle = backgrounds[badge.kind];
-  ctx.beginPath();
-  ctx.roundRect(0, 0, canvas.width, canvas.height, size * .4);
-  ctx.fill();
+  const maxWidth = Math.floor((width - margin * 2 - gap) / 2);
+  const widths = labels.map(({text}) => Math.min(maxWidth, Math.ceil(ctx.measureText(text).width) + 2*pad));
+  canvas.width = widths[0] + widths[1] + gap;
+  canvas.height = Math.ceil(unit * .073);
   ctx.font = font;
   ctx.textBaseline = "middle";
-  ctx.fillStyle = "white";
-  lines.forEach((text, i) => ctx.fillText(text, pad, pad / 2 + (i + .5) * leading));
-  return [pad, height - pad - canvas.height, png(canvas)];
+  let x = 0;
+  labels.forEach(({kind, text}, i) => {
+    ctx.fillStyle = backgrounds[kind];
+    ctx.beginPath();
+    ctx.roundRect(x, 0, widths[i], canvas.height, unit * .015);
+    ctx.fill();
+    ctx.fillStyle = "#fff";
+    ctx.fillText(text, x+pad, canvas.height / 2, widths[i]-2*pad);
+    x += widths[i] + gap;
+  });
+  const url = canvas.toDataURL("image/png");
+  if (!url.startsWith("data:image/png;base64,")) throw new Error("Could not render the overlay.");
+  return [margin, height - margin - canvas.height, url.slice(url.indexOf(",") + 1)];
 }
 
-// Render from analysis timestamps. Only the cropped graphics travel back to the local encoder.
-export function overlayRenderer([w, h], track, result, options) {
-  const layer = document.createElement("canvas");
-  const crop = document.createElement("canvas");
-  const badge = document.createElement("canvas");
-  layer.width = w;
-  layer.height = h;
-  const context = layer.getContext("2d", {willReadFrequently: true});
-  const scale = Math.min(w, h) / 500;
-  context.scale(scale, scale);
-  const video = {videoWidth: w, videoHeight: h};
+export function overlayRenderer([width, height], result) {
+  const canvas = document.createElement("canvas");
+  const cache = new Map();
   return ms => {
-    let left = w, top = h, right = 0, bottom = 0;
-    const surface = {
-      context, width: w / scale, height: h / scale,
-      // Ten logical pixels cover the largest arrow cap, stroke or marker.
-      include(x, y) {
-        left = Math.min(left, Math.floor((x - 10) * scale));
-        top = Math.min(top, Math.floor((y - 10) * scale));
-        right = Math.max(right, Math.ceil((x + 10) * scale));
-        bottom = Math.max(bottom, Math.ceil((y + 10) * scale));
-      },
-    };
-    context.clearRect(0, 0, surface.width, surface.height);
-    const span = gazeAt(result.spans, ms);
-    const pose = drawEyeOverlay(layer, video, track, ms / 1000, span.kind,
-      {...options, surface, frames: result.frames});
-    const row = [ms];
-    left = Math.max(0, left);
-    top = Math.max(0, top);
-    right = Math.min(w, right);
-    bottom = Math.min(h, bottom);
-    if (right > left && bottom > top) {
-      crop.width = right - left;
-      crop.height = bottom - top;
-      crop.getContext("2d").drawImage(layer, -left, -top);
-      row.push([left, top, png(crop)]);
-    }
-    const label = gazeBadge(span, result.frames[pose?.index], pose, track);
-    row.push(drawBadge(badge, w, h, label));
-    return row;
+    const labels = reviewLabels(result, ms);
+    const key = labels.map(item => item.kind).join("/");
+    if (!cache.has(key)) cache.set(key, drawLabels(canvas, width, height, labels));
+    return [ms, cache.get(key)];
   };
 }
 
-export async function exportMP4(request, id, track, result, options, signal, progress) {
+export async function exportMP4(request, id, track, result, signal, progress) {
   const url = "/api/export?id=" + id;
   const {token, size, total, cancelled} = await request(url, {});
   if (cancelled) return null;
   let saved;
   try {
     if (total !== track.samples.length) throw new Error("Analysis changed. Reopen the video.");
-    const render = overlayRenderer(size, track, result, options);
+    const render = overlayRenderer(size, result);
     progress(0, total);
     for (let i = 0; i < total;) {
       if (signal.aborted) return null;

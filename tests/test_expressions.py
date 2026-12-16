@@ -31,11 +31,26 @@ class ExpressionMeasurements(unittest.TestCase):
 
     def test_unusable_channels_do_not_generate_scores(self):
         for value in (None, -1., 1.1, float("nan"), float("inf")):
-            self.assertIsNone(expression_scores(face(value), "forward"))
+            scores = expression_scores(face(value), "forward")
+            self.assertNotIn("smileLeft", scores)
+            self.assertNotIn("smileRight", scores)
+            self.assertEqual(scores["cheekRight"], .4)
         missing = face()
         missing.face_blendshapes[0].pop()
-        self.assertIsNone(expression_scores(missing, "forward"))
+        self.assertNotIn("smileLeft", expression_scores(missing, "forward"))
         self.assertIsNone(expression_scores(NS(), "forward"))
+
+    def test_partial_passes_preserve_independent_regions(self):
+        partial = face(.5)
+        partial.face_blendshapes[0] = partial.face_blendshapes[0][:1] + partial.face_blendshapes[0][-1:]
+        mouth = expression_scores(partial, "forward")
+        cheeks = expression_scores(face(None), "reverse")
+        record = {}
+        combine_expressions(record, mouth, cheeks)
+        self.assertEqual(record["expression"]["smileLeft"], .5)
+        self.assertEqual(record["expression"]["cheekLeft"], .3)
+        self.assertNotIn("cheekLeft", record["expression_passes"]["forward"])
+        self.assertNotIn("smileRight", record["expression_passes"]["reverse"])
 
     def test_webgl_payload_same_contract_as_cpu(self):
         response = face()

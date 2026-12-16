@@ -1,4 +1,4 @@
-import {clinicalReview, scoreReview, eventCsv, expressionCsv, measures, totalMs} from "./clinical.mjs";
+import {clinicalReview, scoreReview, eventCsv, expressionCsv, clinicalSummaryCsv, measures, totalMs} from "./clinical.mjs";
 import {parseIntervals} from "./intervals.mjs";
 
 const seconds = ms => ms == null ? "—" : (ms/1000).toFixed(3)+" s";
@@ -96,7 +96,8 @@ export function installClinicalPanel({field,state,reference,request,seekButton,e
     field("detail-heading").textContent=measures[selected];
     const score=scores[selected], body=field("clinical-rows");
     body.replaceChildren();
-    const items=[...(review.events[selected]??[]).map(e=>({...e,source:"Estimate"})),
+    const items=[...(review.events[selected]??[]).map((e,i)=>({...e,source:"Estimate",
+        overlap:selected==="au12" ? review.summary.coactivation.events[i].withAU6 : undefined})),
       ...(score?.labels??[]).map(e=>({...e,source:"Manual"}))];
     for (const e of items.sort((a,b)=>a.startMs-b.startMs)) {
       const row=body.insertRow();
@@ -105,12 +106,15 @@ export function installClinicalPanel({field,state,reference,request,seekButton,e
       row.insertCell().append(e.endMs==null ? "—" : seekButton(e.endMs));
       row.insertCell().textContent=e.endMs==null ? "—" : seconds(e.endMs-e.startMs);
       row.insertCell().textContent=e.endMs==null ? "Point only" :
+        e.overlap!==undefined ? (e.overlap===null ? "AU6 unknown" : e.overlap ? "With AU6" : "Without AU6") :
         e.lagMs!=null ? "AU6 lag "+seconds(e.lagMs) :
         e.side ? e.side+" arm"+(e.peakMs!=null ? " · peak "+seconds(e.peakMs) : "") : "—";
     }
     const notes=[];
     if (!review.coverage[selected]) notes.push("No usable observations. This measure is unscored.");
     if (selected==="gaze" && state.cameraIntervals.length) notes.push("Clear calibration windows for an independent full-clip comparison.");
+    if (selected==="synchrony" || selected==="smile")
+      notes.push("Smile and AU overlap use the same estimated times with separate manual labels.");
     if (selected==="smile" && labels.smile==null) notes.push("An independent overall smile annotation is needed to score this estimate.");
     if (movement(selected)) notes.push("Review wrist motion in the video. The windows cannot establish intent. Coverage requires at least one visible arm.");
     if (score?.matches) notes.push(score.matches.tp+" matched, "+score.matches.fp+" extra and "+
@@ -125,14 +129,33 @@ export function installClinicalPanel({field,state,reference,request,seekButton,e
       "Duration comparison stops at "+seconds(score.stop)+".");
     field("clinical-detail").textContent=notes.join(" ");
   }
+  function renderSummary({gaze,au12,au6,smileMs,jointMs,coactivation:c}) {
+    const rate = n => n == null ? "—" : n.toFixed(2);
+    field("toward-per-minute").textContent = gaze.validMs ? rate(gaze.towardSecondsPerMinute)+" s" : "—";
+    field("returns-per-minute").textContent = rate(gaze.returnsPerMinute);
+    field("smile-duration").textContent = seconds(smileMs);
+    field("smile-coverage").textContent = percent(jointMs/review.durationMs);
+    const actions=field("action-rates");
+    actions.replaceChildren();
+    for (const [name,s] of [["Mouth · AU12",au12],["Cheeks · AU6",au6]]) {
+      const row=actions.insertRow();
+      for (const value of [name,s.count??"—",seconds(s.validMs),rate(s.perMinute)])
+        row.insertCell().textContent=value;
+    }
+    field("overlap-summary").textContent=(c.valid
+      ? "Cheek activity overlapped "+c.withAU6+" of "+c.valid+" evaluable mouth events ("+percent(c.proportion)+")."
+      : "No evaluable mouth events for overlap.")+
+      (c.unknown ? " Incomplete cheek measurements left "+c.unknown+" unclassified." : "");
+  }
   function render() {
-    field("clinical").hidden=!state.result;
+    field("observation-summary").hidden=field("clinical").hidden=!state.result;
     if (!state.result) return;
     review=clinicalReview(state.track,state.result,state.run?.limbs);
+    renderSummary(review.summary);
     analyze.hidden=Boolean(state.run?.limbs);
     const method=review.expressions.method;
-    field("expression-note").textContent="Smile candidates require at least 150 ms of simultaneous mouth and eye-region evidence. "+
-      "AU6 method · "+method+". These signals are estimates. Positive lag means AU6 began later.";
+    field("expression-note").textContent="A possible smile marks the time when confirmed mouth and cheek actions overlap. "+
+      "Missing evidence stays uncertain. AU6 method · "+method+". Positive lag means AU6 began later.";
     try { scores=scoreReview(review,labels,state.cameraIntervals.length>0); }
     catch(e) { scores={}; status(e.message+" This row was excluded from comparison.",true); }
     const body=field("measure-rows");
@@ -159,6 +182,8 @@ export function installClinicalPanel({field,state,reference,request,seekButton,e
     }
     detail();
   }
+  field("clinical-summary").onclick=()=>exportCsv("clinical-summary.csv",
+    ...clinicalSummaryCsv(review,reference.value,state.result.reviewVersion));
   field("clinical-export").onclick=()=>exportCsv("clinical-intervals.csv",...eventCsv(review,scores,reference.value));
   field("expression-export").onclick=()=>exportCsv("expression-frames.csv",...expressionCsv(state.track,review));
   return {render,reset(){clear(); review=null; selected="smile";}};

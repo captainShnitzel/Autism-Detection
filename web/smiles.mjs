@@ -1,68 +1,145 @@
-// Research proxies. Never pass annotations into these functions.
-// Distances use eye widths, times use presentation timestamps in milliseconds.
-const sides = ["left", "right"];
+// Independent research estimates. No reference labels or gaze states enter
+// either detector. Distances are in eye widths and times are in milliseconds.
 export const expressionSettings = Object.freeze({
-  mouthOn: .20, mouthOff: .10, cheekOn: .20, cheekOff: .10,
-  liftOn: .025, liftOff: .015, maxBlink: .45, maxStepMs: 100,
-  sustainMs: 150, maxPassDelta: .35, minBaseline: 30,
+  mouthOn: .50, mouthOff: .10, mouthQuality: .65, mouthMs: 150,
+  cheekOn: .20, cheekOff: .10, cheekQuality: .60, cheekMs: 200,
+  liftOn: .045, liftOff: .015, maxBlink: .45, maxStepMs: 100,
+  maxPassDelta: .35, minBaseline: 30, maxRiseMs: 600,
 });
 
 const mean = (a, b) => (a+b)/2;
+const score = n => Number.isFinite(n) && n>=0 && n<=1;
 function quantile(values, q) {
   const xs = values.slice().sort((a,b) => a-b);
   return xs[Math.floor(q*(xs.length-1))];
 }
 
+// These are quality weights, not calibrated probabilities. Screen each
+// measurement separately so a weak mouth fit cannot veto cheek activity.
 function pair(o, channel, settings) {
-  const e = o?.expression;
-  if (!e || !["Left","Right"].every(side => Number.isFinite(e[channel+side]))) return null;
-  const passes = o.expression_passes;
-  if (passes && ["Left","Right"].some(side =>
-      Math.abs(passes.forward[channel+side]-passes.reverse[channel+side]) > settings.maxPassDelta)) return null;
-  return mean(e[channel+"Left"], e[channel+"Right"]);
+  const e=o.expression;
+  const left=e?.[channel+"Left"], right=e?.[channel+"Right"];
+  if (!score(left) || !score(right)) return null;
+  const passes=o.expression_passes;
+  let quality=.75; // A single fit has less support than two agreeing passes.
+  // If only one pass supplied this pair, retain its single-fit quality.
+  const supplied = view => ["Left","Right"].some(side => view?.[channel+side] != null);
+  if (passes && supplied(passes.forward) && supplied(passes.reverse)) {
+    const differences=["Left","Right"].map(side=>{
+      const a=passes.forward?.[channel+side], b=passes.reverse?.[channel+side];
+      return score(a) && score(b) ? Math.abs(a-b) : Infinity;
+    });
+    const delta=Math.max(...differences);
+    if (delta>settings.maxPassDelta) return null;
+    quality=1-delta;
+  }
+  return {average:mean(left,right), maximum:Math.max(left,right), quality};
+}
+
+function lid(o, side) {
+  const eye=o[side];
+  if (!eye || !Number.isFinite(eye.width_px) || eye.width_px<10) return null;
+  // Prefer contours fitted at the eye midpoint, independent of iris position.
+  // Crop-only observations instead carry the fitted edges at the iris x.
+  const fit=o.fitted?.lids?.[side];
+  let lower, opening;
+  if (Number.isFinite(fit?.lower) && Number.isFinite(fit?.upper)) {
+    lower=fit.lower;
+    opening=lower-fit.upper;
+  } else if (eye.status==="ok" && [eye.iris_y,eye.vertical,eye.opening].every(Number.isFinite)) {
+    opening=eye.opening;
+    lower=eye.iris_y-eye.vertical+opening/2;
+  }
+  if (!(opening>=.15 && opening<=.8)) return null;
+  const quality=Math.min(1,eye.width_px/15,1-10*(eye.lid_error??0));
+  return {lower,opening,quality};
 }
 
 function frame(o, next, durationMs, settings) {
-  const time = o.timestamp_ms;
-  const end = Math.min(next?.timestamp_ms ?? durationMs, durationMs, time + settings.maxStepMs);
-  const head = o.head;
-  const usable = Boolean(head) && o.reason !== "subject_rejected" && o.passes !== "head_conflict" &&
-    (head?.source === "face_mesh" || o.tracking?.paired_crop === true) && Math.abs(head.yaw_deg) <= 40 && Math.abs(head.pitch_deg) <= 35;
-  const e = o.expression;
-  const mouth = usable ? pair(o,"smile",settings) : null;
-  const blink = e && Math.max(e.blinkLeft, e.blinkRight);
-  const eyes = usable && Number.isFinite(blink) && blink < settings.maxBlink &&
-    sides.every(s => {
-      const eye = o[s];
-      return eye?.status === "ok" && eye.width_px >= 10 && eye.opening >= .15 &&
-        [eye.iris_y,eye.vertical,eye.opening].every(Number.isFinite);
-    });
-  // Invert measure_eye's vertical offset. Both fitted contours use seven
-  // landmarks in the roll-corrected eye coordinate system at the iris x.
-  const lower = eyes ? sides.map(s => o[s].iris_y-o[s].vertical+o[s].opening/2) : null;
-  const opening = eyes ? mean(o.left.opening, o.right.opening) : null;
-  return {time, end, mouth, cheek: eyes ? pair(o,"cheek",settings) : null,
-    lower, opening, blink, lift: null, au12: false, au6: false};
+  const time=o.timestamp_ms;
+  const end=Math.min(next?.timestamp_ms ?? durationMs, durationMs, time + settings.maxStepMs);
+  const head=o.head;
+  const mouthOnly=head?.source==="profile_retry" && o.expression?.source==="crop_mouth";
+  const usable=end>time && o.reason!=="subject_rejected" && o.passes!=="head_conflict" &&
+    (head?.source==="face_mesh" || o.tracking?.paired_crop===true || mouthOnly) &&
+    Number.isFinite(head?.yaw_deg) && Number.isFinite(head?.pitch_deg) &&
+    Math.abs(head.yaw_deg)<=40 && Math.abs(head.pitch_deg)<=35;
+  const f={time,end,mouth:null,mouthIntensity:null,mouthQuality:null,cheek:null,cheekQuality:null,
+    lower:null,opening:null,blink:null,lift:null,lidQuality:null,au12:false,au6:false,smile:null};
+  if (!usable) return f;
+
+  const mouth=pair(o,"smile",settings);
+  if (mouth) {
+    f.mouthQuality=mouth.quality;
+    if (mouth.quality>=settings.mouthQuality) {
+      f.mouth=mouth.average;
+      // Allow asymmetric corner pulls with either an open or a closed mouth.
+      f.mouthIntensity=.6*mouth.average+.4*mouth.maximum;
+    }
+  }
+  // A paired mouth-only crop establishes no eye-region evidence.
+  if (mouthOnly) return f;
+  const blink=pair(o,"blink",settings);
+  if (!blink) return f;
+  f.blink=blink.maximum;
+  if (f.blink>=settings.maxBlink) return f;
+  if ([o.left,o.right].some(eye=>["narrow","off_frame","small","missing"].includes(eye?.status))) return f;
+
+  // Direct cheek scores do not need an iris position or a gaze vector.
+  const cheeks=pair(o,"cheek",settings);
+  if (cheeks) {
+    f.cheekQuality=Math.min(cheeks.quality,blink.quality);
+    if (f.cheekQuality>=settings.cheekQuality) f.cheek=cheeks.average;
+  }
+  const left=lid(o,"left"), right=lid(o,"right");
+  if (left && right) {
+    f.lidQuality=Math.min(left.quality,right.quality,blink.quality);
+    if (f.lidQuality>=settings.cheekQuality) {
+      f.lower=[left.lower,right.lower];
+      f.opening=mean(left.opening,right.opening);
+    }
+  }
+  return f;
 }
 
-// Hysteresis only within a continuous sequence of valid measurements.
-// A gap closes the interval. Never count missing samples as observed smiling.
-function episodes(frames, field, flag, on, off, settings) {
-  const intervals = [];
-  let first = null;
+// Suppress isolated excursions within a continuous run. No smoothing across
+// blinks, gaps or unusable frames. Preserve the source measurements for CSV.
+function filtered(frames,i,key) {
+  const a=frames[i-1], b=frames[i], c=frames[i+1];
+  if (a?.end!==b.time || b.end!==c?.time ||
+      ![a[key],b[key],c[key]].every(Number.isFinite)) return b[key];
+  return quantile([a[key],b[key],c[key]],.5);
+}
+
+// Require sustained intensity, then include the continuous rise above the
+// midpoint leading into that event. Bound the lookback on long plateaus.
+function episodes(frames, field, flag, on, off, minMs, maxRiseMs) {
+  const intervals=[];
+  let first=null, trigger=null, confirmed=false;
   function close(j) {
-    if (first == null) return;
+    if (first==null) return;
     const startMs=frames[first].time, endMs=frames[j-1].end;
-    if (j-first>=3 && endMs-startMs >= settings.sustainMs) {
+    if (confirmed) {
       intervals.push({startMs,endMs});
       for (let k=first;k<j;k++) frames[k][flag]=true;
     }
-    first=null;
+    first=trigger=null;
+    confirmed=false;
   }
   for (const [i,f] of frames.entries()) {
-    if (first!=null && frames[i-1].end !== f.time) close(i);
-    if (f.end<=f.time || !Number.isFinite(f[field]) || f[field]<off) close(i);
-    else if (first==null && f[field]>=on) first=i;
+    if (first!=null && frames[i-1].end!==f.time) close(i);
+    const value=filtered(frames,i,field);
+    if (f.end<=f.time || !Number.isFinite(value) || value<(confirmed ? off : mean(on,off))) close(i);
+    else if (!confirmed) {
+      if (first==null) first=i;
+      if (value>=on) {
+        trigger??=i;
+        confirmed=i-trigger>=2 && f.end-frames[trigger].time>=minMs;
+        if (confirmed) {
+          while (frames[trigger].time-frames[first].time>maxRiseMs && first<trigger) first++;
+        }
+      } else trigger=null;
+    }
   }
   close(frames.length);
   return intervals;
@@ -82,16 +159,39 @@ export function overlapActions(mouth, cheeks) {
   return events;
 }
 
-export function estimateSmiles(observations, durationMs, settings=expressionSettings) {
-  const frames=observations.map((o,i) => frame(o,observations[i+1],durationMs,settings));
-  const eligible=frames.filter(f=>f.lower && f.end>f.time);
-  // Some model bundles return effectively constant zero cheekSquint.
-  // Report an alternative explicitly. Never derive AU6 from a mouth smile.
-  const channels=eligible.map(f=>f.cheek).filter(Number.isFinite);
-  const dynamic=channels.length>=settings.minBaseline &&
-    quantile(channels,.95)-quantile(channels,.05)>.01;
+// Count each mouth event once, even when several cheek events intersect it.
+// A positive overlap is sufficient. An incomplete view cannot prove absence.
+function classify(au12, frames) {
+  let i=0, withAU6=0, withoutAU6=0;
+  const events=au12.map(({startMs,endMs})=>{
+    while (i<frames.length && frames[i].time<startMs) i++;
+    let observed=true, active=false;
+    while (i<frames.length && frames[i].time<endMs) {
+      const {smile}=frames[i++];
+      if (smile===null) observed=false;
+      if (smile) active=true;
+    }
+    if (active) withAU6++;
+    else if (observed) withoutAU6++;
+    return {startMs,endMs,withAU6:active || observed ? active : null};
+  });
+  const valid=withAU6+withoutAU6;
+  return {events,withAU6,withoutAU6,valid,unknown:events.length-valid,
+    proportion:valid ? withAU6/valid : null};
+}
+
+export function estimateSmiles(observations, durationMs, options={}) {
+  const settings={...expressionSettings,...options};
+  const frames=observations.map((o,i)=>frame(o,observations[i+1],durationMs,settings));
+  const eligible=frames.filter(f=>f.lower);
+  // Some model bundles emit constant zero cheekSquint. A rare but sustained
+  // response can cover less than 5% of a long clip, so use three samples.
+  const channels=frames.map(f=>f.cheek).filter(Number.isFinite).sort((a,b)=>a-b);
+  const dynamic=channels.length>=3 && (channels.at(-3)>=settings.cheekOn ||
+    (channels.length>=6 && channels.at(-3)-channels[2]>.01));
   const ready=eligible.length>=settings.minBaseline && eligible.at(-1).time-eligible[0].time>=1000;
   const method=dynamic ? "cheekSquint" : ready ? "lower-lid proxy" : "unavailable";
+  if (!dynamic) for (const f of frames) f.cheekQuality=ready ? f.lidQuality : null;
   if (!dynamic && ready) {
     const lower=[0,1].map(i=>quantile(eligible.map(f=>f.lower[i]),.75));
     const open=quantile(eligible.map(f=>f.opening),.75);
@@ -102,14 +202,23 @@ export function estimateSmiles(observations, durationMs, settings=expressionSett
         mean(...lift) : 0;
     }
   }
-  const au12=episodes(frames,"mouth","au12",settings.mouthOn,settings.mouthOff,settings);
-  const cheekField=dynamic?"cheek":"lift";
+  const au12=episodes(frames,"mouthIntensity","au12",settings.mouthOn,settings.mouthOff,
+    settings.mouthMs,settings.maxRiseMs);
+  const cheekField=dynamic ? "cheek" : "lift";
   const au6=episodes(frames,cheekField,"au6",dynamic?settings.cheekOn:settings.liftOn,
-    dynamic?settings.cheekOff:settings.liftOff,settings);
+    dynamic?settings.cheekOff:settings.liftOff,settings.cheekMs,settings.maxRiseMs);
   const synchrony=overlapActions(au12,au6);
-  const smile=synchrony.filter(s=>s.endMs-s.startMs>=settings.sustainMs);
-  const coverage=key=>frames.reduce((n,f)=>n+(Number.isFinite(f[key]) ? Math.max(0,f.end-f.time) : 0),0);
-  return {frames,method,au12,au6,synchrony,smile,mouthMs:coverage("mouth"),cheekMs:coverage(cheekField),
-    jointMs:frames.reduce((n,f)=>n+(Number.isFinite(f.mouth) && Number.isFinite(f[cheekField]) ?
-      Math.max(0,f.end-f.time):0),0)};
+  let mouthMs=0, cheekMs=0, jointMs=0;
+  for (const f of frames) {
+    const mouth=Number.isFinite(f.mouth), cheek=Number.isFinite(f[cheekField]);
+    const ms=f.end-f.time;
+    if (mouth) mouthMs+=ms;
+    if (cheek) cheekMs+=ms;
+    if (mouth && cheek) {
+      jointMs+=ms;
+      f.smile=f.au12 && f.au6;
+    }
+  }
+  return {frames,method,au12,au6,synchrony,smile:synchrony,mouthMs,cheekMs,jointMs,
+    coactivation:classify(au12,frames)};
 }

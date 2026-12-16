@@ -140,7 +140,7 @@ def analyze_face(video_path, model_path, update_progress, use_gpu=False):
     forward_percent = 48 if passes == 2 else 89
     import av
     from mesh3d import capture, reconstruct
-    from crop_evidence import paired_view, apply_crop_evidence
+    from crop_evidence import paired_view, paired_mouth, apply_crop_evidence
     from tracking import describe_tracking, full_frame_model, redetect
     from frame_pipeline import prepared, converted, enabled
     import mediapipe as mp
@@ -236,7 +236,7 @@ def analyze_face(video_path, model_path, update_progress, use_gpu=False):
                 now = perf_counter()
                 timings["features"] += now - tick
                 center = None
-                paired = None
+                paired = mouth = None
                 if landmarks is None:
                     body = locate_body(pose_result.pose_landmarks, width, height)
                     tick = perf_counter()
@@ -255,6 +255,8 @@ def analyze_face(video_path, model_path, update_progress, use_gpu=False):
                             head = recover_head(crop, retry, tracking["crop"], accepted_views=views)
                             if views:
                                 paired = paired_view(views, body, width, height, LANDMARKS)
+                                if not paired and abs(head.yaw_deg) <= 40 and abs(head.pitch_deg) <= 35:
+                                    mouth = paired_mouth(views, body, width, height)
                     reason = ("pose_profile" if head and head.source == "pose_profile" else
                               "profile_consensus" if head is not None else
                               "no_pose" if body is None else
@@ -268,6 +270,8 @@ def analyze_face(video_path, model_path, update_progress, use_gpu=False):
                 observations.append({**asdict(observation), "tracking": tracking, "expression": None})
                 if paired:
                     observations[-1]["_paired"] = paired
+                elif mouth:
+                    observations[-1]["_crop_mouth"] = mouth
                 if region is not None and observation.head is not None:
                     source_fit = "redetected" if tracking["full_frame"] == "accepted" else "forward"
                     observations[-1]["expression"] = expression_scores(result, source_fit)
@@ -329,6 +333,8 @@ def analyze_face(video_path, model_path, update_progress, use_gpu=False):
         describe_tracking(record, row)
     timings["tracking"] = perf_counter() - tick
     counts["expressionFrames"] = sum(o["expression"] is not None for o in observations)
+    counts["cropMouthFrames"] = sum((o.get("expression") or {}).get("source") == "crop_mouth"
+                                    for o in observations)
     counts["pairedExpressionFrames"] = sum("expression_passes" in o for o in observations)
     summary = {**counts, "passes": passes, "reverseRenderer": reverse_renderer, "processed": len(samples), "detected": detected, "gazeTrackVersion": GAZE_TRACK_VERSION,
                "backend": "WebGL GPU" if use_gpu else "CPU", "renderer": renderer,

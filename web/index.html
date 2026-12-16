@@ -31,7 +31,7 @@
             <h2 id="filename">Recording</h2>
             <span id="clip-length" class="muted"></span>
             <button id="export-mp4" class="primary" type="button" disabled
-                    title="Save the full recording with the overlay and original audio">Export MP4…</button>
+                    title="Save the full recording with gaze and smile labels and original audio">Export MP4…</button>
           </div>
           <div id="export-feedback" class="button-row" hidden>
             <span id="export-status" class="muted" role="status"></span>
@@ -40,8 +40,10 @@
           </div>
           <div id="stage" class="stage">
             <video id="video" playsinline preload="metadata"></video>
-            <canvas id="overlay" aria-hidden="true"></canvas>
-            <output id="gaze-label" class="gaze-label" hidden></output>
+            <div id="review-labels" class="review-labels" hidden>
+              <output id="gaze-label" aria-live="off"></output>
+              <output id="smile-status" aria-live="off"></output>
+            </div>
             <p id="empty-video" class="empty-video">Open a local video to start a review.</p>
           </div>
           <div class="player-controls">
@@ -52,21 +54,39 @@
             <output id="clock" for="seek">00:00.000</output>
             <button id="mute" type="button" class="secondary" aria-pressed="false" disabled>Mute</button>
           </div>
+          <div id="review-strip" hidden>
+            <div class="lane-grid">
+              <div class="lane-names"><span>Gaze</span><span>Smile</span></div>
+              <div class="lane-plot">
+                <canvas id="review-lanes" aria-label="Gaze and smile timeline. Click to seek or use the playhead slider."></canvas>
+                <span id="lane-position"></span>
+              </div>
+            </div>
+            <div class="legend muted">
+              <span class="legend-toward">Toward target</span><span class="legend-away">Away</span>
+              <span class="legend-smile">Possible smile</span><span class="legend-absent">No smile detected</span>
+              <span class="legend-uncertain">Uncertain</span>
+            </div>
+          </div>
           <div class="face-controls">
             <button id="rerun" type="button" class="secondary" hidden>Reanalyze clip</button>
             <button id="analyze" type="button" class="secondary" hidden>Retry analysis</button>
-            <label class="check"><input id="show-overlay" type="checkbox" checked disabled> Show overlay</label>
-            <label>Dot size<input id="marker-size" type="range" min="0.5" max="3" step="0.1" value="1.2"></label>
-            <label>Dot opacity<input id="marker-opacity" type="range" min="0" max="100" step="5" value="50"></label>
-            <label class="check"><input id="head-vector" type="checkbox" checked> Head vector (blue)</label>
-            <label class="check"><input id="gaze-vector" type="checkbox" checked> Gaze vector (pink)</label>
-            <label>Vector scale<input id="vector-scale" type="range" min="0.5" max="2" step="0.1" value="1"></label>
+            <label class="check"><input id="show-overlay" type="checkbox" checked disabled> Show labels in preview</label>
             <span id="face-status" class="muted" role="status">Open a video to analyze the full clip.</span>
-            <progress id="face-progress" max="100" hidden aria-label="Gaze analysis progress"></progress>
+            <progress id="face-progress" max="100" hidden aria-label="Gaze and smile analysis progress"></progress>
           </div>
           <div id="gpu-worker-panel" class="gpu-worker-panel" hidden></div>
           <details id="diagnostics" class="inspection" hidden>
             <summary>Frame evidence and performance</summary>
+            <p id="position-info"></p>
+            <canvas id="position-plot" aria-label="Landmarks and direction vectors in frame coordinates"></canvas>
+            <div class="face-controls">
+              <label>Dot size<input id="marker-size" type="range" min="0.5" max="3" step="0.1" value="1.2"></label>
+              <label>Dot opacity<input id="marker-opacity" type="range" min="0" max="100" step="5" value="85"></label>
+              <label class="check"><input id="head-vector" type="checkbox" checked> Head vector (blue)</label>
+              <label class="check"><input id="gaze-vector" type="checkbox" checked> Gaze vector (pink)</label>
+              <label>Vector scale<input id="vector-scale" type="range" min="0.5" max="2" step="0.1" value="1"></label>
+            </div>
             <p id="frame-evidence" class="evidence"></p>
             <p id="frame-tracking"></p>
             <p id="frame-recovery" class="muted" hidden></p>
@@ -118,13 +138,14 @@
             <tbody id="measure-rows"></tbody>
           </table></div>
           <p class="muted panel-note">Select a measure to inspect times. Time IoU divides shared positive time by all positive time from either source. A dash indicates unavailable or unscored data.</p>
-          <div class="panel-head"><h2 id="detail-heading">Combined smile candidate</h2></div>
+          <div class="panel-head"><h2 id="detail-heading">Possible smile</h2></div>
           <div class="interval-table"><table>
             <thead><tr><th>Source</th><th>Start</th><th>End</th><th>Span</th><th>Detail</th></tr></thead>
             <tbody id="clinical-rows"></tbody>
           </table></div>
           <p class="panel-note muted" id="clinical-detail"></p>
           <div class="button-row export-actions">
+            <button type="button" class="secondary" id="clinical-summary">Clinical summary CSV</button>
             <button type="button" class="secondary" id="clinical-export">Clinical intervals CSV</button>
             <button type="button" class="secondary" id="expression-export">Expression frames CSV</button>
           </div>
@@ -154,11 +175,13 @@
 
       <div class="right-column">
         <section class="panel review-panel" aria-labelledby="summary-title">
-          <div class="panel-head"><h2 id="summary-title">Full clip</h2></div>
+          <div class="panel-head"><h2 id="summary-title">Full clip</h2><span class="muted">Research estimates</span></div>
           <form id="settings-form" class="fields">
             <label>Gaze reference<select id="reference" disabled></select></label>
             <label>Rolling rate window (s)<input id="rolling" type="number" min="1" max="600" step="0.001" value="15" required disabled></label>
           </form>
+          <details id="gaze-settings">
+            <summary>Gaze analysis settings</summary>
           <div class="compare-form estimates">
             <div class="button-row">
               <button type="button" class="primary" id="restore-defaults" disabled>Restore recommended settings</button>
@@ -204,6 +227,23 @@
             <span class="muted" id="fit-note"></span>
             <label class="check"><input id="fusion" type="checkbox" checked disabled> Combine eye pixels and landmarks</label>
             <span class="muted">Horizontal and vertical angles contribute to one 3D gaze direction.</span>
+          </div>
+          </details>
+          <div id="observation-summary" hidden>
+            <dl class="metrics behavior-metrics">
+              <div><dt>Toward target / valid min</dt><dd id="toward-per-minute">—</dd></div>
+              <div><dt>Returns / valid min</dt><dd id="returns-per-minute">—</dd></div>
+              <div><dt>Possible smile time</dt><dd id="smile-duration">—</dd></div>
+              <div><dt>Scorable for smile</dt><dd id="smile-coverage">—</dd></div>
+            </dl>
+            <div class="action-stats">
+              <h3>Smile components</h3>
+              <table>
+                <thead><tr><th>Action</th><th>Events</th><th>Valid time</th><th>Events / min</th></tr></thead>
+                <tbody id="action-rates"></tbody>
+              </table>
+              <p id="overlap-summary"></p>
+            </div>
           </div>
           <dl class="metrics" id="metrics">
             <div><dt>Gaze time</dt><dd id="gaze-time">—</dd></div>
