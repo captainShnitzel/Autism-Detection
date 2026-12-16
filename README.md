@@ -1,14 +1,16 @@
-# Gaze Review v0.2.0
+# Gaze Review v0.2.1
 
-Gaze Review estimates looks toward a selected target and possible smiles throughout a recording. The video player and MP4 export show only the two estimates. This research tool cannot establish eye contact, determine emotion or provide a diagnosis.
+Gaze Review estimates looks toward a selected target and possible smiles throughout a recording. The player and MP4 show gaze above smile in fixed positions. This research tool cannot establish eye contact, determine emotion or provide a diagnosis.
 
 ## Gaze and smile review
 
 - Open a recording once. The face analysis collects expression scores and eye geometry on the same frames. A local browser worker classifies expressions while the player calculates gaze. Both use source timestamps. Changing the gaze reference, calibration or filters reuses the smile result. If a browser cannot run the worker, the page uses the same algorithm locally and reports the fallback in **Frame evidence and performance**.
 - The gaze label shows toward target, away or uncertain. The target is the selected reference. For parent-filmed footage, select **Near camera** only when the caregiver’s face is close to the lens. The program tracks one subject and does not follow a second, moving caregiver face. If the target position cannot be approximated, avoid interpreting these values as caregiver-directed gaze.
 - The smile label shows **Possible smile** when confirmed mouth and cheek activity overlap, **No smile detected** when both regions are usable without overlap, and **Smile uncertain** when either region is unscorable. Gaze can remain uncertain throughout a smile. Click either timeline lane to seek. Expand **Frame evidence and performance** below the player for the separate position plot, angles, vectors, components and tracking quality.
-- **Export MP4…** opens a native Save As window. Choose a new file. The app encodes the entire clip with both labels and the source audio when present. The preview visibility switch and diagnostic controls have no effect on the MP4. Protect exported video just like the original.
-- For an upgrade from v0.1.25 or v0.1.26, restart the server and hard-refresh the page. Existing format 14 tracks support the new classification. **Reanalyze clip** once to add the new mouth-only recovery data and retain independent channel pairs on partial fits. Older incompatible tracks are remeasured automatically. No new dependencies are required.
+- **Preview tracking** starts on. Blue shows head direction and pink shows gaze. A dashed blue arrow marks an inferred head direction. The mouth has up to 40 fitted points. Orange follows the outer lip, ivory follows the inner lip and gold marks the two corners. Dots can appear even if the corresponding action is unscorable. Turn off **Preview tracking** and **Preview labels** for an unobstructed view.
+- To inspect a missed smile, pause and expand **Frame evidence and performance**. Check the left and right mouth scores, mouth activity (AU12) and eye-region activity (AU6), including whether the lower-lid proxy was used. You can hide each set of dots and each vector separately. The dots show the face fit. The smile classifier still uses expression scores and eye-region evidence, with the same thresholds as v0.2.0.
+- **Export MP4…** opens a native Save As window. Choose a new file. Both labels and any source audio are included for the entire clip. Leave **Include tracking in MP4** off for the clinician copy. Turn it on to include the selected dots and vectors. Preview visibility is independent of export. Protect exported video just like the original.
+- When upgrading, restart the server and hard-refresh the page. Old tracks lack lip positions, so opening each clip triggers a one-time reanalysis. Format 15 stores the lip points from the existing face pass in source frame order. No additional model or dependencies are required.
 
 ## Start on Windows
 
@@ -18,7 +20,7 @@ Gaze Review estimates looks toward a selected target and possible smiles through
 4. Open the original recording. Compatible cached measurements can be reused. Incompatible tracks are analyzed again. Subsequent opens reuse its measurements. **Reanalyze clip** forces a full new run and overwrites the saved track on success.
 5. Use **Near camera** when the target is near the lens. Other presets are approximate fixed offsets. The selected target and rolling window are saved with the project. Changing either does not require a new video pass.
 
-The 15-second window affects the rolling chart only. Click a marker or a timestamp to inspect the recording. Dot size and opacity apply only to the diagnostic plot.
+The 15-second window affects the rolling chart only. Click a marker or a timestamp to inspect the recording. Dot size, opacity and vector scale apply to the preview, position plot and optional MP4 tracking layer.
 
 ## Gaze settings
 

@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from crop_evidence import paired_view, apply_crop_evidence
+from crop_evidence import paired_view, apply_crop_evidence, crop_lip_points
 from observations import EyeSample, EyeObservation, FrameObservation, BodyObservation
 
 
@@ -29,6 +29,26 @@ class CropEvidence(unittest.TestCase):
         self.assertEqual(s["coordinates"],[.5,.5])
         self.assertEqual(s["left"]["width_px"],10)
 
+    def test_lip_dots_invert_the_normal_crop_at_its_own_zoom(self):
+        views = [(1., True, self.face), (2., False, self.face)]
+        dots = crop_lip_points(views, self.body, 320, 160)
+        self.assertEqual(dots, [(.45, .5)]*40)
+        self.assertIsNone(crop_lip_points(views[:1], self.body, 320, 160))
+        self.assertIsNone(crop_lip_points(views, self.body, 16, 16))
+
+    def test_mouth_only_dots_follow_crop_acceptance_without_replacing_eye_samples(self):
+        for reason in ("profile_consensus", "subject_rejected", "crop_rejected"):
+            lips = [(.45, .5)]*40
+            row = {"_crop_lips": lips, "_crop_mouth": {"source": "crop_mouth"},
+                   "reason": reason, "head": {"source": "profile_retry", "yaw_deg": 0},
+                   "tracking": {"crop": {"status": "accepted"}}}
+            samples, gaze = [[42]], [[42]]
+            apply_crop_evidence([row], gaze, samples)
+            self.assertEqual(samples, [[42]])
+            self.assertEqual(gaze, [[42]])
+            self.assertNotIn("_crop_lips", row)
+            self.assertEqual(row.get("_lips"), lips if reason == "profile_consensus" else None)
+
     def test_rejects_small_eyes_one_view_and_conflicting_angles(self):
         self.assertIsNone(self.signal(width=14))
         self.assertIsNone(self.signal(other=10))
@@ -38,10 +58,12 @@ class CropEvidence(unittest.TestCase):
         for mode,angles,original in [("missing",[],False),("forward",[5,2],True),
                                      ("conflict",[],True),("head_conflict",[],True)]:
             with self.subTest(mode=mode):
-                o={"_paired":self.signal(),"head":{"source":"profile_retry","yaw_deg":0},
+                o={"_paired":self.signal(),"_crop_lips":[(.5,.5)],"head":{"source":"profile_retry","yaw_deg":0},
                    "reason":"profile_consensus","passes":mode,"tracking":{"crop":{"status":"accepted"}}}
                 gaze=[[42,*angles]]
                 count=apply_crop_evidence([o],gaze,[[42]])
                 self.assertNotIn("_paired",o)
+                self.assertNotIn("_crop_lips",o)
+                self.assertEqual(o.get("_lips"),None if original else [(.5,.5)])
                 self.assertEqual(count,0 if original else 1)
                 self.assertEqual(gaze[0],[42,*angles] if original else [42,9,2])

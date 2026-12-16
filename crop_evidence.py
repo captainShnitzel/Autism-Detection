@@ -4,15 +4,29 @@ from math import hypot, isfinite
 
 import numpy as np
 
-from expressions import expression_scores
+from expressions import expression_scores, lip_points
 from gaze_features import measure_frame
+
+
+def crop_span(body):
+    return body.torso_px * .7 if body.crop_basis == "torso" and body.torso_px else body.shoulder_span_px
+
+
+def crop_lip_points(views, body, width, height):
+    """Invert both crop transforms for the same unmirrored view as the eye dots."""
+    for scale, mirrored, result in views:
+        if not mirrored:
+            side = 2 * crop_span(body) / scale
+            return lip_points(result.face_landmarks[0], (body.center_x, body.center_y),
+                              (side / width, side / height))
+    return None
 
 
 def paired_mouth(views, body, width, height):
     """Use only already accepted, agreeing crops when binocular gaze failed."""
     if not body or not .65 <= (body.min_visibility or 0) <= 1:
         return None
-    span = body.torso_px * .7 if body.crop_basis == "torso" and body.torso_px else body.shoulder_span_px
+    span = crop_span(body)
     center = np.array([body.center_x * width, body.center_y * height])
     candidates = []
     for flip in (False, True):
@@ -59,7 +73,7 @@ def paired_view(views, body, width, height, indices):
     mirror = next(((s, r) for s, flip, r in views if flip), None)
     if normal is None or mirror is None:
         return None
-    span = body.torso_px * .7 if body.crop_basis == "torso" and body.torso_px else body.shoulder_span_px
+    span = crop_span(body)
     signals = []
     for scale, result in (normal, mirror):
         pts = result.face_landmarks[0]
@@ -109,6 +123,7 @@ def apply_crop_evidence(observations, gaze, samples):
     for o, row, points in zip(observations, gaze, samples):
         signal = o.pop("_paired", None)
         mouth = o.pop("_crop_mouth", None)
+        lips = o.pop("_crop_lips", None)
         if not signal and not mouth:
             continue
         if (len(row) != 1 or len(points) != 1 or
@@ -121,7 +136,9 @@ def apply_crop_evidence(observations, gaze, samples):
         if not signal:
             if mouth and not o.get("expression"):
                 o["expression"] = mouth
+                o["_lips"] = lips
             continue
+        o["_lips"] = lips
         row.extend(signal["direction"])
         points.extend(signal["coordinates"])
         for key in ("eyes", "left", "right"):

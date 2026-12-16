@@ -40,6 +40,7 @@
           </div>
           <div id="stage" class="stage">
             <video id="video" playsinline preload="metadata"></video>
+            <canvas id="overlay" aria-hidden="true" hidden></canvas>
             <div id="review-labels" class="review-labels" hidden>
               <output id="gaze-label" aria-live="off"></output>
               <output id="smile-status" aria-live="off"></output>
@@ -71,7 +72,9 @@
           <div class="face-controls">
             <button id="rerun" type="button" class="secondary" hidden>Reanalyze clip</button>
             <button id="analyze" type="button" class="secondary" hidden>Retry analysis</button>
-            <label class="check"><input id="show-overlay" type="checkbox" checked disabled> Show labels in preview</label>
+            <label class="check"><input id="show-overlay" type="checkbox" checked disabled> Preview labels</label>
+            <label class="check"><input id="show-tracking" type="checkbox" checked disabled> Preview tracking</label>
+            <label class="check"><input id="export-tracking" type="checkbox" disabled> Include tracking in MP4</label>
             <span id="face-status" class="muted" role="status">Open a video to analyze the full clip.</span>
             <progress id="face-progress" max="100" hidden aria-label="Gaze and smile analysis progress"></progress>
           </div>
@@ -83,6 +86,8 @@
             <div class="face-controls">
               <label>Dot size<input id="marker-size" type="range" min="0.5" max="3" step="0.1" value="1.2"></label>
               <label>Dot opacity<input id="marker-opacity" type="range" min="0" max="100" step="5" value="85"></label>
+              <label class="check"><input id="eye-dots" type="checkbox" checked> Eye and nose dots</label>
+              <label class="check"><input id="mouth-dots" type="checkbox" checked> Mouth dots (gold corners)</label>
               <label class="check"><input id="head-vector" type="checkbox" checked> Head vector (blue)</label>
               <label class="check"><input id="gaze-vector" type="checkbox" checked> Gaze vector (pink)</label>
               <label>Vector scale<input id="vector-scale" type="range" min="0.5" max="2" step="0.1" value="1"></label>

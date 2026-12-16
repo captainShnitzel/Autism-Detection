@@ -8,7 +8,7 @@ import cv2
 import mediapipe as mp
 import numpy as np
 
-from expressions import combine_expressions, expression_scores
+from expressions import combine_expressions, expression_scores, lip_points
 from mesh3d import capture
 from frame_pipeline import prepared
 from gaze_features import EYE_INDICES, follow_subject, measure_frame
@@ -133,6 +133,7 @@ def _reconcile_frames(frames, samples, gaze, observations, indices, tracker, ret
         if old_head and abs(old_head["yaw_deg"] - obs.head.yaw_deg) > 25:
             forward["passes"] = "head_conflict"
             forward["expression"] = None
+            forward.pop("_lips", None)
             continue
         original = tuple(gaze[i][1:]) or None
         cropped = False
@@ -150,6 +151,7 @@ def _reconcile_frames(frames, samples, gaze, observations, indices, tracker, ret
             observations[i] = {**asdict(obs), "body": forward.get("body"),
                                "tracking": {**forward.get("tracking", {}), "reverse_used": True}}
             observations[i]["_cloud"] = capture(points, matrix, w, h)
+            observations[i]["_lips"] = lip_points(points)
             samples[i] = [t] + [v for k in indices for v in (round(points[k].x, 6), round(points[k].y, 6))]
             counts["reverseRecovered"] += int(source == "reverse")
         record = observations[i]

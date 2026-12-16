@@ -15,7 +15,7 @@ from urllib.request import urlopen
 
 import gpu_backend
 from observations import FrameObservation
-from expressions import expression_scores
+from expressions import LIP_INDICES, expression_scores, lip_points
 
 MODEL_PATH = Path(__file__).resolve().parent / "models" / "face_landmarker.task"
 MODEL_URL = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task"
@@ -32,7 +32,7 @@ POSE_SHA256 = (
     "59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a"
 )
 
-GAZE_TRACK_VERSION = 14
+GAZE_TRACK_VERSION = 15
 
 # Corners, eyelids and iris points, plus the nose tip for visual orientation.
 LANDMARKS = (33, 133, 159, 145, 263, 362, 386, 374, 468, 469, 470, 471, 472,
@@ -140,7 +140,7 @@ def analyze_face(video_path, model_path, update_progress, use_gpu=False):
     forward_percent = 48 if passes == 2 else 89
     import av
     from mesh3d import capture, reconstruct
-    from crop_evidence import paired_view, paired_mouth, apply_crop_evidence
+    from crop_evidence import paired_view, paired_mouth, crop_lip_points, apply_crop_evidence
     from tracking import describe_tracking, full_frame_model, redetect
     from frame_pipeline import prepared, converted, enabled
     import mediapipe as mp
@@ -272,6 +272,10 @@ def analyze_face(video_path, model_path, update_progress, use_gpu=False):
                     observations[-1]["_paired"] = paired
                 elif mouth:
                     observations[-1]["_crop_mouth"] = mouth
+                if paired or mouth:
+                    observations[-1]["_crop_lips"] = crop_lip_points(views, body, width, height)
+                if region is not None:
+                    observations[-1]["_lips"] = lip_points(landmarks)
                 if region is not None and observation.head is not None:
                     source_fit = "redetected" if tracking["full_frame"] == "accepted" else "forward"
                     observations[-1]["expression"] = expression_scores(result, source_fit)
@@ -329,6 +333,8 @@ def analyze_face(video_path, model_path, update_progress, use_gpu=False):
     counts["fullFrameRecovered"] = redetections
     counts["temporalHeads"] = recover_temporal(observations, samples, width, height)
     counts["pairedCropFrames"] = apply_crop_evidence(observations, gaze, samples)
+    lip_samples = [o.pop("_lips", None) for o in observations]
+    counts["lipFrames"] = sum(points is not None for points in lip_samples)
     for record, row in zip(observations, gaze):
         describe_tracking(record, row)
     timings["tracking"] = perf_counter() - tick
@@ -343,6 +349,8 @@ def analyze_face(video_path, model_path, update_progress, use_gpu=False):
         "scene": scene,
         "indices": LANDMARKS,
         "samples": samples,
+        "lipIndices": LIP_INDICES,
+        "lipSamples": lip_samples,
         "gaze": gaze,
         "observations": observations,
         "headCenters": head_centers,

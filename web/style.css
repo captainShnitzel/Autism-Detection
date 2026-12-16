@@ -54,12 +54,14 @@ button:focus-visible, select:focus-visible, input:focus-visible, canvas:focus-vi
 .muted { color: var(--muted); font-size: .82rem; }
 
 .stage { position: relative; aspect-ratio: 16 / 9; background: #142034; }
-.stage video { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+.stage video, #overlay { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
 .stage video { object-fit: contain; }
+#overlay { pointer-events: none; }
 .review-labels {
-  position: absolute; left: 2%; bottom: 3%; max-width: 96%; display: flex; gap: .4rem;
-  flex-wrap: wrap; pointer-events: none; color: #fff; font-size: clamp(.72rem, 1.15vw, 1rem);
-  font-weight: 620;
+  position: absolute; left: 2%; bottom: 3%; width: 12em; max-width: 96%;
+  display: flex; flex-direction: column; gap: .32em; pointer-events: none;
+  color: #fff; font-size: clamp(.72rem, 1.15vw, 1rem); font-weight: 620;
+  line-height: 1.25; white-space: nowrap;
 }
 .review-labels output { padding: .35em .65em; border-radius: .4em; background: #37465c; }
 .review-labels [data-kind="toward"] { background: #0b514b; }

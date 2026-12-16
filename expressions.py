@@ -2,6 +2,29 @@
 from math import isfinite
 
 
+# MediaPipe FACE_LANDMARKS_LIPS, walking the outside and then the inside.
+# Keep the contour independent of the eye/nose sample used by gaze tracking.
+LIP_INDICES = (
+    61, 146, 91, 181, 84, 17, 314, 405, 321, 375, 291, 409, 270, 269, 267, 0, 37, 39, 40, 185,
+    78, 95, 88, 178, 87, 14, 317, 402, 318, 324, 308, 415, 310, 311, 312, 13, 82, 81, 80, 191,
+)
+
+
+def lip_points(landmarks, center=(.5, .5), size=(1., 1.)):
+    """Retain measured lip positions in normalized, display-oriented video space."""
+    points = []
+    for index in LIP_INDICES:
+        point = landmarks[index] if index < len(landmarks) else None
+        if (point is None or point.x is None or point.y is None
+                or not (0 <= point.x <= 1 and 0 <= point.y <= 1)):
+            points.append(None)
+            continue
+        x = center[0] + (point.x - .5) * size[0]
+        y = center[1] + (point.y - .5) * size[1]
+        points.append((round(x, 6), round(y, 6)) if 0 <= x <= 1 and 0 <= y <= 1 else None)
+    return points if any(points) else None
+
+
 CHANNELS = {
     "mouthSmileLeft": "smileLeft", "mouthSmileRight": "smileRight",
     "cheekSquintLeft": "cheekLeft", "cheekSquintRight": "cheekRight",

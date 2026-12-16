@@ -7,7 +7,7 @@ const samples = Array.from({length: 19}, (_, i) => [i * 35]);
 const result = {frames: [], spans: [{kind:"uncertain", startMs:0, endMs:700}]};
 
 function canvasStub(t) {
-  const strokes = [], labels = [];
+  const strokes = [], labels = [], positions = [], arcs = [];
   const original = globalThis.document;
   t.after(() => {
     if (original === undefined) delete globalThis.document;
@@ -17,13 +17,48 @@ function canvasStub(t) {
     assert.equal(tag, "canvas");
     const context = new Proxy({
       stroke() { strokes.push(this.strokeStyle); },
-      fillText(text) { labels.push(text); },
-      measureText(text) { return {width: text.length * 8}; },
+      fillText(text, ...position) { labels.push(text); positions.push(position); },
+      arc(x, y) { arcs.push([x, y]); },
     }, {get: (obj, key) => obj[key] ?? (() => {})});
     return {getContext: () => context, toDataURL: () => "data:image/png;base64,YQ=="};
   }};
-  return {strokes, labels};
+  return {strokes, labels, positions, arcs};
 }
+
+test("gaze stays above smile at fixed coordinates through all status changes", t => {
+  const {positions, labels} = canvasStub(t);
+  const render = overlayRenderer([576,1024], {
+    spans:[{startMs:0,endMs:40,kind:"toward"}, {startMs:40,endMs:80,kind:"away"}],
+    expressions:{frames:[{time:0,end:40,smile:false}, {time:40,end:80,smile:true}]},
+  });
+  const corners = [0,40,80].map(ms=>render(ms)[1].slice(0,2));
+  assert.deepEqual(corners, [corners[0],corners[0],corners[0]]);
+  assert.deepEqual(labels, ["Gaze toward target","No smile detected","Gaze away","Possible smile",
+    "Gaze uncertain","Smile uncertain"]);
+  assert.equal(positions[0][0], positions[1][0]);
+  assert.ok(positions[0][1] < positions[1][1]);
+  assert.deepEqual(positions.slice(2,4), positions.slice(0,2));
+  assert.deepEqual(positions.slice(4), positions.slice(0,2));
+});
+
+test("MP4 tracking is opt-in and drawn below the labels only on measured frames", t => {
+  const {arcs, strokes} = canvasStub(t);
+  const track = {indices:[468,473,1],samples:[[0,.4,.4,.6,.4,.5,.55],[40],[80]],
+    lipIndices:[61,291],lipSamples:[[[.4,.65],[.6,.65]],[[.4,.7],null],null]};
+  const review = {...result,frames:[{time:0,end:40,motion:{headVector:[.2,.1],gazeVector:[.1,.2]}}]};
+  const clean = overlayRenderer([500,1000], review, track);
+  const render = overlayRenderer([500,1000], review, track, {showHead:true,showGaze:true});
+  assert.equal(clean(0).length, 2);
+  assert.equal(arcs.length, 0);
+  const withTracking = render(0);
+  assert.equal(withTracking.length, 3);
+  assert.deepEqual(withTracking[2], clean(0)[1]);
+  assert.deepEqual(arcs.slice(-2), [[200,650],[300,650]]);
+  assert.ok(strokes.includes("#48caff") && strokes.includes("#ff74bc"));
+  assert.equal(render(40).length, 3);
+  assert.deepEqual(arcs.at(-1), [200,700]);
+  assert.equal(render(80).length, 2);
+});
 
 test("portrait and landscape MP4s share exactly the two preview labels, with no raw positions", t => {
   const {strokes, labels} = canvasStub(t);

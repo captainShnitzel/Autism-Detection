@@ -61,6 +61,8 @@ function syncControls() {
   for (const id of ["open", "source-path", "recent"]) field(id).disabled = state.busy || state.phase==="running";
   reference.disabled = rolling.disabled = !state.durationMs || state.busy;
   field("show-overlay").disabled = !state.result;
+  field("show-tracking").disabled = !state.result;
+  field("export-tracking").disabled = !state.result || state.busy;
   field("export-mp4").disabled = state.busy || state.phase !== "ready" || !state.result;
   field("movement-run").disabled = state.busy;
   field("analyze").hidden = !state.faceEnabled || state.phase !== "error";
@@ -88,6 +90,8 @@ function syncControls() {
 
 function plotOptions() {
   return {
+    showEyes: field("eye-dots").checked,
+    showMouth: field("mouth-dots").checked,
     showHead: field("head-vector").checked,
     showGaze: field("gaze-vector").checked,
     vectorScale: Number(field("vector-scale").value),
@@ -100,10 +104,12 @@ function drawOverlay(time = video.currentTime) {
 
   const ms = Math.round(time * 1000);
   const result = state.result;
-  const visible = result && field("show-overlay").checked;
-  field("review-labels").hidden = !visible;
-  if (visible) {
-    const labels = reviewLabels(result, ms);
+  const overlay = field("overlay");
+  overlay.hidden = !result || !field("show-tracking").checked;
+  field("review-labels").hidden = !result || !field("show-overlay").checked;
+  if (!result) return;
+  const labels = reviewLabels(result, ms);
+  if (!field("review-labels").hidden) {
     for (const [i, id] of ["gaze-label","smile-status"].entries()) {
       const node = field(id);
       if (node.dataset.kind !== labels[i].kind) {
@@ -112,20 +118,26 @@ function drawOverlay(time = video.currentTime) {
       }
     }
   }
-  if (result && field("diagnostics").open) {
-    const tracking = drawEyeOverlay(field("position-plot"), video, state.track, time,
-      frameAt(result.frames, ms)?.kind, {frames:result.frames, ...plotOptions()});
+  const options = {frames:result.frames, ...plotOptions()};
+  if (!overlay.hidden) drawEyeOverlay(overlay, video, state.track, time, labels[0].kind, options);
+  if (field("diagnostics").open) {
+    const tracking = drawEyeOverlay(field("position-plot"), video, state.track, time, labels[0].kind, options);
     const frame = result.frames[tracking?.index];
     const expression = frameAt(result.expressions.frames, ms);
+    const lipCount = state.track.lipSamples?.[tracking?.index]?.filter(Boolean).length ?? 0;
+    const scores = state.track.observations?.[tracking?.index]?.expression;
+    const cheek = result.expressions.method === "cheekSquint" ? expression?.cheek : expression?.lift;
+    const activity = (value, flag) => !Number.isFinite(value) ? "unavailable" : flag ? "active" : "inactive";
     const angles = frame?.motion?.gazeVector
       ? frame.fusedAngles ?? frame.obs?.meshAngles ?? state.track.gaze[tracking.index] : null;
     const degrees = n => Number.isFinite(n) ? n.toFixed(1)+"°" : "—";
     const reading = n => Number.isFinite(n) ? n.toFixed(3) : "—";
     field("position-info").textContent = [
       "Gaze yaw " + degrees(angles?.[1]) + " / pitch " + degrees(angles?.[2]),
-      "Mouth intensity " + reading(expression?.mouthIntensity),
-      "Eye region (" + result.expressions.method + ") " +
-        reading(result.expressions.method==="cheekSquint" ? expression?.cheek : expression?.lift),
+      "Lip points " + lipCount + " / " + (state.track.lipIndices?.length ?? 0),
+      "Mouth (AU12) " + activity(expression?.mouth, expression?.au12) + " · intensity " + reading(expression?.mouthIntensity),
+      "Mouth smile L / R " + reading(scores?.smileLeft) + " / " + reading(scores?.smileRight),
+      "Eye region (AU6) " + activity(cheek, expression?.au6) + " · " + result.expressions.method + " " + reading(cheek),
       "Quality (mouth / eye region) " + reading(expression?.mouthQuality) + " / " + reading(expression?.cheekQuality),
       "Smile analysis · " + result.expressions.mode,
     ].join(" · ");
@@ -165,7 +177,7 @@ function drawOverlay(time = video.currentTime) {
         frame?.obs?.head ? "Original pose" : "No head orientation",
       model?.gaze ? "Right " + vector(model.right) + " · Left " + vector(model.left) : "No 3D eye pair",
       model?.vergence ? "Closest approach " + fmt(model.vergence.distance," spans") + " · miss " + fmt(model.vergence.miss," spans") : "Range unavailable",
-      temporal ? "Dashed blue arrow in position plot for inferred head direction" : "Head " + vector(m?.headVector),
+      temporal ? "Dashed blue arrow for inferred head direction" : "Head " + vector(m?.headVector),
       "Gaze " + vector(m?.gazeVector),
       "Pixel weight " + fmt(frame?.pixelWeight, ""),
       ...(frame?.obs?.reliability ? [
@@ -876,7 +888,7 @@ field("export-mp4").onclick = async () => {
         cancel.hidden = count === total;
         status.textContent = count === total ? "Finishing MP4…" :
           "Exporting video with overlay · " + Math.floor(100 * count / total) + "%";
-      });
+      }, field("export-tracking").checked ? plotOptions() : null);
     status.textContent = saved ? "Saved " + saved : "Export cancelled.";
   } catch (error) {
     status.dataset.error = "true";
@@ -947,12 +959,10 @@ field("mute").onclick = () => {
   field("mute").textContent = video.muted ? "Unmute" : "Mute";
   field("mute").setAttribute("aria-pressed", String(video.muted));
 };
-field("show-overlay").onchange = () => drawOverlay();
-for (const id of ["head-vector", "gaze-vector", "vector-scale"]) {
+for (const id of ["show-overlay", "show-tracking", "eye-dots", "mouth-dots",
+  "head-vector", "gaze-vector", "vector-scale", "marker-size", "marker-opacity"]) {
   field(id).oninput = () => drawOverlay();
 }
-field("marker-size").oninput = () => drawOverlay();
-field("marker-opacity").oninput = () => drawOverlay();
 field("rerun").onclick = () => {
   field("export-feedback").hidden = true;
   state.track = state.run = null;

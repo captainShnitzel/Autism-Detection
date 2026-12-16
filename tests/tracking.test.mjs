@@ -64,6 +64,31 @@ test("interpolated head angles export separately and never provide measured vect
   assert.equal(csv.gaze_x,null);
 });
 
+test("mouth dots follow the contained video and can be inspected independently of the eyes", () => {
+  const dots = [];
+  const context = new Proxy({
+    arc(x,y,r) { this.dot = [x,y,r]; },
+    fill() { dots.push([...this.dot,this.fillStyle]); },
+  }, {get:(obj,key) => obj[key] ?? (() => {})});
+  const surface = {context,width:800,height:400,include(){}};
+  const track = {samples:[[0,.5,.5],[40],[80]],indices:[1],lipIndices:[61,146,291],
+    lipSamples:[[[.25,.75],[.35,.8],[.75,.75]],[[.3,.8],null,[1.2,.5]],null]};
+  const draw = (ms, flags={}) => {
+    dots.length=0;
+    drawEyeOverlay(null,{videoWidth:200,videoHeight:400},track,ms/1000,"toward",
+      {surface,radius:1,...flags});
+    return dots;
+  };
+  assert.deepEqual(draw(0).map(d=>d.slice(0,2)), [[400,200],[350,300],[370,320],[450,300]]);
+  assert.deepEqual(draw(0,{showEyes:false}).map(d=>d[3]), ["#ffda34","#ff9e58","#ffda34"]);
+  assert.equal(draw(0,{showMouth:false}).length, 1);
+  assert.deepEqual(draw(40).map(d=>d.slice(0,2)), [[360,320]]);
+  assert.equal(draw(80).length,0);
+  assert.equal(draw(500).length,0);
+  delete track.lipSamples;
+  assert.equal(draw(0).length,1);
+});
+
 test("only the inferred head receives a dashed blue arrow, without a gaze arrow", t => {
   const original = globalThis.window;
   t.after(() => { if (original === undefined) delete globalThis.window; else globalThis.window=original; });

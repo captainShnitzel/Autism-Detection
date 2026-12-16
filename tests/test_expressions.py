@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-from expressions import combine_expressions, expression_scores
+from expressions import LIP_INDICES, combine_expressions, expression_scores, lip_points
 from gpu_backend import WebTask
 from second_pass import refine
 
@@ -23,6 +23,32 @@ def face(smile=.8):
 
 
 class ExpressionMeasurements(unittest.TestCase):
+    def test_lip_dots_match_both_mediapipe_contours(self):
+        from mediapipe.tasks.python.vision.face_landmarker import FaceLandmarksConnections
+
+        edges = FaceLandmarksConnections.FACE_LANDMARKS_LIPS
+        connections = {frozenset((edge.start, edge.end)) for edge in edges}
+        self.assertEqual(len(set(LIP_INDICES)), 40)
+        for ring in (LIP_INDICES[:20], LIP_INDICES[20:]):
+            for a, b in zip(ring, ring[1:] + ring[:1]):
+                self.assertIn(frozenset((a, b)), connections)
+        self.assertTrue({61, 291}.issubset(LIP_INDICES[:20]))
+
+    def test_lip_dots_preserve_indices_and_omit_unusable_points(self):
+        landmarks = face().face_landmarks[0]
+        landmarks[61] = NS(x=.31415926, y=.6)
+        landmarks[291] = None
+        landmarks[17].x = None
+        landmarks[13].y = float("nan")
+        landmarks[14].x = 1.2
+        dots = dict(zip(LIP_INDICES, lip_points(landmarks)))
+        self.assertEqual(dots[61], (.314159, .6))
+        for i in (291, 13, 14, 17):
+            self.assertIsNone(dots[i])
+        self.assertEqual(dots[78], (.5, .5))
+        self.assertIsNone(lip_points([]))
+        self.assertIsNone(lip_points([None]*478))
+
     def test_named_values_and_real_zero_are_preserved(self):
         self.assertEqual(expression_scores(face(), "redetected"), {
             "source": "redetected", "smileLeft": .8, "smileRight": .7,
@@ -76,7 +102,7 @@ class ExpressionMeasurements(unittest.TestCase):
         tracker.detect_for_video.return_value = face(.4)
         retry = Mock()
         retry.detect.return_value = NS(face_landmarks=[])
-        rows = [{"head": {"yaw_deg": yaw}, "reason": "eyes_unusable",
+        rows = [{"head": {"yaw_deg": yaw}, "reason": "eyes_unusable", "_lips": [(.4, .6)],
                  "expression": expression_scores(face(), "forward")}]
         gaze = [[0]]
         pixels = np.zeros((100, 100, 4), dtype=np.uint8)
@@ -87,6 +113,7 @@ class ExpressionMeasurements(unittest.TestCase):
 
     def test_paired_scores_survive_missing_eye_direction(self):
         record = self.reverse(0)
+        self.assertEqual(record["_lips"], [(.4, .6)])
         self.assertEqual(record["expression"]["source"], "both")
         self.assertEqual(record["expression"]["smileLeft"], .6)
         self.assertEqual(record["expression_passes"]["forward"]["smileLeft"], .8)
@@ -95,5 +122,6 @@ class ExpressionMeasurements(unittest.TestCase):
     def test_head_conflict_discards_expression(self):
         record = self.reverse(40)
         self.assertEqual(record["passes"], "head_conflict")
+        self.assertNotIn("_lips", record)
         self.assertIsNone(record["expression"])
         self.assertNotIn("expression_passes", record)
