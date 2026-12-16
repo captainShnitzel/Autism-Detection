@@ -1,4 +1,4 @@
-# Gaze Review v0.1.23
+# Gaze Review v0.1.24
 
 Gaze Review estimates when a person looks toward or away from a chosen reference. It reads the full recording in presentation order and overlays results on the original video. This is an experimental research aid. The output cannot establish eye contact with a specific person or provide a diagnosis.
 
@@ -11,6 +11,14 @@ Gaze Review estimates when a person looks toward or away from a chosen reference
 5. Use **Near camera** when the target is near the lens. Other presets are approximate fixed offsets. The selected target and rolling window are saved with the project. Changing either does not require a new video pass.
 
 The 15-second window affects the rolling chart only. Click a marker or a timestamp to inspect the recording. Dot size, opacity and the overlay switch affect only the player.
+
+## Review interrupted turns in v0.1.24
+
+If you already ran v0.1.23, restart the app, press **Ctrl+F5** and reopen the same clip. The new decision rules work on saved measurements. You can skip setup and reanalysis.
+
+The player distinguishes an individual eye reading from a confirmed event. **Away this frame · event unconfirmed** means both passes and the head agree on a side turn, but the evidence was too brief to confirm a departure. **Looking away** marks a confirmed departure on an observed frame. **Estimated look away** marks an inferred interval. These intervals have no eye vector.
+
+In the frame CSV, `unconfirmed_away_reading` identifies isolated readings. `turn_link` distinguishes a gap with continuous head fits (`fitted`) from one containing a single lost fit (`single_view` on that frame, `bracketed` on the surrounding gap frames). `reverse_head_yaw_deg` records the reverse pass's head yaw separately from its gaze yaw.
 
 ## Recover head tracking in v0.1.23
 
@@ -33,13 +41,14 @@ When a head angle is missing, `temporal_pose.py` can interpolate between two com
 
 ## Check short side turns
 
-For **Near camera** with a fitted model, **Connect brief gaps in eye tracking during side turns** starts enabled. Clear the checkbox to compare on the same measurements. **v0.1.23 review** also enables the head-relative and eyelid checks and requires support for longer gaps. Switch to **v0.1.19** to turn off side-turn recovery within that review preset. The preset buttons preserve your camera intervals.
+For **Near camera** with a fitted model, **Connect brief gaps in eye tracking during side turns** starts enabled. Clear the checkbox to compare on the same measurements. **v0.1.24 review** also enables the head-relative and eyelid checks and requires support for longer gaps. Switch to **v0.1.19** to turn off side-turn recovery within that review preset. The preset buttons preserve your camera intervals.
 
 A quick turn can hide one eye before the usual 200 ms of measured evidence has accumulated. The optional rule in `web/turns.mjs` checks for strong horizontal gaze in the same direction on both sides of an interruption. It uses the fitted 3D head pose to check continuity.
 
 - Gaze yaw must reach 27° on both sides. From the last measurement through the next, head yaw must stay at least 40° to that side and reach 45° at least once.
 - The preceding continuous sequence must include at least two binocular samples with both tracking passes agreeing, totaling at least 100 ms within the 400 ms before tracking resumes.
-- Only missing eye measurements during an uninterrupted face fit qualify. A time step over 100 ms breaks the sequence. An interruption over 100 ms also needs reverse-pass head support within the gap and a second same-side gaze reading after it. The maximum interruption is 200 ms.
+- Each interruption can last up to 200 ms. A time step over 100 ms breaks the sequence. With continuous face fits, an interruption over 100 ms also needs reverse-pass head support within the gap and a second same-side gaze reading after it.
+- A single face fit may be missing inside the interruption if one usable crop agrees with both adjacent fitted head poses. Those poses must be at most 100 ms apart. All three views must agree within 15° of yaw and 20° of pitch. Both tracking passes must agree on gaze before the interruption and on two consecutive binocular readings after it. The first returning reading may be monocular. The crop and interpolated pose never count as measurements on that frame.
 - The sequence must contain at least 200 ms of measured same-side eye direction. An inferred frame has no gaze vector and contributes no time toward confirmation, observable coverage or scorable away duration. The frame CSV marks it with `turn_bridge` and `inferred`. The events CSV reports `inferred_ms`. The method flag is `side_turns_active`.
 
 A person can move their eyes during an occlusion. The continuity estimate can miss that change. Use the timestamps to inspect the original frames before accepting a result.

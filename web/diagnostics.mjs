@@ -122,6 +122,9 @@ export function frameText(frame) {
     "Right eye " + (eyeLabels[status.right] ?? status.right), "Left eye " + (eyeLabels[status.left] ?? status.left),
     "Gaze " + status.gaze + detail].join(" · ");
   const first = [timecode(frame.time), explain(frame.decision),
+    frame.awayReading ? "Both passes measured away on this frame. The event was too brief to confirm" : "",
+    frame.turnLink === "single_view" ? "One crop agreed with both neighboring poses. Eye direction unavailable" :
+      frame.turnLink === "bracketed" ? "Same-side gaze before and after a brief face tracking loss" : "",
     frame.lidDown ? "Iris descent and reduced upper margins support down" : "",
     frame.reason === frame.decision ? "" : explain(frame.reason),
     "offset " + angle(frame.offset), "filtered " + angle(frame.filtered)].filter(Boolean);
@@ -173,7 +176,8 @@ export function frameCsv(track, result, reference) {
     "crop_status","crop_reason","crop_attempts","crop_usable","crop_off_center",
     "crop_invalid_transform","crop_no_face","crop_yaws_deg","crop_pitches_deg",
     "temporal_before_ms","temporal_after_ms","temporal_anchor_source","temporal_angle_deg",
-    "temporal_yaw_deg","temporal_pitch_deg","temporal_roll_deg"];
+    "temporal_yaw_deg","temporal_pitch_deg","temporal_roll_deg",
+    "reverse_head_yaw_deg","turn_link","unconfirmed_away_reading"];
   const rows = result.frames.map((f, index) => {
     const o = f.obs;
     const status = trackingState(o);
@@ -214,7 +218,8 @@ export function frameCsv(track, result, reference) {
       crop?.status,crop?.reason,crop?.attempts,crop?.usable,crop?.off_center,crop?.invalid_transform,
       crop?.no_face,JSON.stringify(crop?.yaws),JSON.stringify(crop?.pitches),
       temporal?.before_ms,temporal?.after_ms,temporal?.anchor_source,temporal?.angle_deg,
-      inferred?.yaw_deg,inferred?.pitch_deg,inferred?.roll_deg];
+      inferred?.yaw_deg,inferred?.pitch_deg,inferred?.roll_deg,
+      o?.reverse_yaw,f.turnLink,Boolean(f.awayReading)];
   });
   return [headings, rows];
 }

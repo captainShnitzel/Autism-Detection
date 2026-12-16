@@ -192,7 +192,8 @@ function drawOverlay(time = video.currentTime) {
     const angles = frame?.fusedAngles ?? frame?.obs?.meshAngles ?? state.track?.gaze?.[tracking?.index];
     const gaze = frame?.motion.gazeVector && angles
       ? "Gaze yaw " + Math.round(angles[1]) + "° pitch " + Math.round(angles[2]) + "°" : "";
-    const stateLabel = frame?.inferred && span.kind === "away" ? "Estimated look away" : gazeLabels[span.kind];
+    const stateLabel = frame?.awayReading && span.kind === "uncertain" ? "Away this frame · event unconfirmed" :
+      frame?.inferred && span.kind === "away" ? "Estimated look away" : gazeLabels[span.kind];
     const text = [stateLabel, basis, pose, gaze].filter(Boolean).join(" · ");
 
     if (label.textContent !== text) {

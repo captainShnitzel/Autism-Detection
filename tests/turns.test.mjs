@@ -136,3 +136,79 @@ test("longer gaps need reverse head support, profile evidence and two readings a
   }
   assert.equal(run(tooLong).turns.count,0);
 });
+
+// A quick side turn with one directly observed monocular reading separating
+// two intervals of unusable eyes. One intervening face fit also drops out.
+function interrupted(side = 1) {
+  const t = fixture(side, 4, 6, 6);
+  const o = t.observations;
+  // Use 25 fps. Both missing runs combined cover 200 ms, neither on its own
+  // supplies the 200 ms of observed evidence needed for a departure.
+  t.gaze.forEach((row,i) => {
+    row[0] = o[i].timestamp_ms = i*40;
+    if (row.length===3) o[i].forward_direction = o[i].backward_direction = row.slice(1);
+  });
+  const sample = (i, passes) => {
+    o[i] = {...o[15], timestamp_ms:i*40, passes, reason:"monocular",
+      eyes:{eyes_used:1}, left:{status:"geometry"}};
+    t.gaze[i] = [i*40,side*40,0];
+  };
+  sample(17,"both");
+  sample(22,"reverse");
+  o[20] = {timestamp_ms:800,reason:"no_profile_consensus",passes:"missing",
+    body:{min_visibility:.97}, tracking:{full_frame:"no_face",head:"inferred",
+      crop:{status:"rejected", reason:"single_view", usable:1, yaws:[side*47],
+        pitches:[-4], off_center:0, invalid_transform:0}}};
+  return t;
+}
+
+test("measured monocular direction survives a one-frame face dropout inside a confirmed turn", () => {
+  for (const side of [-1,1]) {
+    const t = interrupted(side);
+    const input = structuredClone(t);
+    const before = run(t,false), after = run(t);
+    assert.equal(before.frames[17].decision,"too_brief");
+    assert.equal(before.frames[17].awayReading,true);
+    assert.deepEqual(t,input);
+    assert.equal(after.events.length,1);
+    assert.equal(after.events[0].startMs,480);
+    assert.equal(after.events[0].inferredMs,200);
+    assert.deepEqual(after.turns,{count:5,ms:200});
+    assert.equal(after.frames[17].kind,"away");
+    assert.equal(after.frames[17].support,"one_eye");
+    assert.ok(after.frames[17].motion.gazeVector);
+    assert.equal(after.frames[17].inferred,false);
+    assert.equal(after.frames[20].turnLink,"single_view");
+    assert.equal(after.frames[20].motion.headVector,null);
+    assert.equal(prediction(after.frames,803),"uncertain");
+    for (const i of [16,18,19,20,21]) assert.equal(after.frames[i].motion.gazeVector,null);
+    const [cols,rows] = frameCsv(t,after,"camera");
+    assert.equal(rows[20][cols.indexOf("turn_link")],"single_view");
+    assert.equal(rows[17][cols.indexOf("unconfirmed_away_reading")],false);
+    assert.equal(rows[20][cols.indexOf("head_yaw_deg")],undefined);
+  }
+});
+
+test("crop agreement cannot substitute for a missing eye anchor, disagreement, blink or extra lost fit", () => {
+  for (const change of [
+    o=>o[20].tracking.crop.yaws=[-47], o=>o[20].tracking.crop.yaws=[69],
+    o=>o[20].tracking.crop.pitches=[26], o=>o[20].tracking.crop.off_center=1,
+    o=>o[20].tracking.crop.invalid_transform=1, o=>o[20].tracking.crop.usable=0,
+    o=>o[20].tracking.crop.yaws=[NaN], o=>o[20].tracking.crop.reason="yaw_spread",
+    o=>o[20].tracking.full_frame="subject_rejected", o=>o[20].body.min_visibility=.5,
+    o=>o[20].passes="head_conflict", o=>o[20].reverse_yaw=-50,
+    o=>o[19].reason="blink", o=>o[21].passes="conflict",
+    o=>o[19].fitted.head=[20,0], o=>o[19].fitted=null,
+    o=>o[17].backward_direction=[-40,0], o=>o[17].passes="forward",
+    o=>o[23].forward_direction=[0,0], o=>o[24].passes="reverse",
+    o=>o[21]={...o[20],timestamp_ms:840},
+    o=>{o[20].head={source:"temporal_3d", yaw_deg:50,pitch_deg:0}; delete o[20].tracking.crop;},
+  ]) {
+    const t=interrupted();
+    change(t.observations);
+    const r=run(t);
+    assert.equal(r.frames[20].inferred,false,String(change));
+    assert.equal(r.frames[20].kind,"uncertain",String(change));
+    assert.equal(r.frames[20].motion.gazeVector,null,String(change));
+  }
+});

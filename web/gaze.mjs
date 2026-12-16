@@ -1,4 +1,4 @@
-import {bridgeTurns} from "./turns.mjs";
+import {bridgeTurns, pairedAway} from "./turns.mjs";
 import {reviewLids} from "./eyelids.mjs";
 import {chooseDirection, cameraBias, removeBias, socketDescent} from "./directions.mjs";
 import {calibrate, resolve} from "./fusion.mjs";
@@ -656,6 +656,17 @@ export function detectGaze(samples, durationMs, referenceId = "camera", observat
   if (reviewed.rejected.length) {
     focus=focus.filter(s=>gazeAt(reviewed.spans,s.startMs)?.kind==="toward");
     for (const f of frames) if (f.kind!=="toward" && f.focused) f.focused=false;
+  }
+  // The player can report a simultaneous eye and head reading even when
+  // the sequence was too short to establish a departure on the timeline.
+  if (referenceId === "camera") for (const [i,f] of frames.entries()) {
+    if (f.kind === "uncertain" && f.decision === "too_brief" && f.raw === "away" &&
+        f.reason === "eye_direction" && f.obs?.passes === "both" && f.motion.gazeVector) {
+      const yaw = samples[i][1];
+      const side = Math.sign(yaw);
+      f.awayReading = Math.abs(yaw) >= settings.away && side*f.obs.head?.yaw_deg >= settings.away &&
+        pairedAway(f.obs, side, settings.away);
+    }
   }
   const gapPolicy = !allowRecovery ? "none" : options.supportedGapsOnly ? "supported" : "all";
   const result = trackEngagement(reviewed.spans, reviewed.bySpan, settings.maxTransitionGapMs,
