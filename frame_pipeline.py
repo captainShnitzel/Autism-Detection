@@ -37,10 +37,17 @@ def prepared(source):
                 worker.submit(items.close).result()
 
 
-def converted(source, origin, gpu):
+def oriented_pixels(frame, pixel_format):
+    """Keep exported pixels and tracked landmarks in the same display orientation."""
     import cv2
     rotations = {90: cv2.ROTATE_90_COUNTERCLOCKWISE, 180: cv2.ROTATE_180,
                  270: cv2.ROTATE_90_CLOCKWISE}
+    pixels = frame.to_ndarray(format=pixel_format)
+    rotation = rotations.get(frame.rotation % 360)
+    return cv2.rotate(pixels, rotation) if rotation is not None else pixels
+
+
+def converted(source, origin, gpu):
     previous = -1
     for frame in source.decode(video=0):
         if frame.time is None:
@@ -49,6 +56,4 @@ def converted(source, origin, gpu):
         if time <= previous:
             continue
         previous = time
-        rgb = frame.to_ndarray(format="rgba" if gpu else "rgb24")
-        rotation = rotations.get(frame.rotation % 360)
-        yield time, cv2.rotate(rgb, rotation) if rotation is not None else rgb
+        yield time, oriented_pixels(frame, "rgba" if gpu else "rgb24")

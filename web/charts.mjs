@@ -121,16 +121,52 @@ export function timeAtPointer(canvas, clientX, durationMs) {
   return Math.max(0, Math.min(durationMs, Math.round(durationMs * fraction)));
 }
 
+const gazeLabels = {toward: "Toward reference", away: "Looking away", uncertain: "Gaze uncertain"};
+
+export function gazeBadge(span, frame, tracking, track) {
+  const rejected=frame?.obs?.directionSource==="tracking_conflict" && !frame.obs.head;
+  const head = rejected ? null : frame?.obs?.head ?? frame?.obs?.temporalHead ?? tracking?.head;
+
+  const source = head?.source === "temporal_3d" ? "inferred 3D pose" :
+    frame?.obs?.tracking?.head === "redetected" ? "face redetected" :
+    frame?.obs?.meshActive ? (frame.obs.meshWeight!=null ? "3D eyes" : "3D head") : head?.source === "pose_profile" ? "pose estimate"
+    : head?.source === "profile_retry" ? "crop estimate" : "face";
+
+  let pose;
+
+  if (Number.isFinite(head?.yaw_deg)) {
+    pose = `${source} · head yaw ${Math.round(head.yaw_deg)}° pitch ${Math.round(head.pitch_deg)}°`;
+  } else if (rejected) {
+    pose = "tracking conflict";
+  } else if (tracking?.located) {
+    pose = "head located · angle unknown";
+  } else {
+    pose = "head unavailable";
+  }
+
+  const basis = frame?.decision === "unconfirmed_return" ? "unconfirmed return" :
+    frame?.focused ? "stable binocular direction" :
+    frame?.reason === "turn_agreement" ? "side turn" : frame?.support === "borderline" ? "borderline" : "";
+  const angles = frame?.fusedAngles ?? frame?.obs?.meshAngles ?? track?.gaze?.[tracking?.index];
+  const gaze = frame?.motion?.gazeVector && angles
+    ? "Gaze yaw " + Math.round(angles[1]) + "° pitch " + Math.round(angles[2]) + "°" : "";
+  const stateLabel = span.displayContext ? "Brief gap · unscored · last " + gazeLabels[span.displayContext].toLowerCase() :
+    frame?.awayReading && span.kind === "uncertain" ? "Away this frame · event unconfirmed" :
+    frame?.inferred && span.kind === "away" ? "Estimated look away" : gazeLabels[span.kind];
+  const text = [stateLabel, basis, pose, gaze].filter(Boolean).join(" · ");
+  return {kind: span.displayContext ?? span.kind, text};
+}
+
 export function drawEyeOverlay(
   canvas,
   video,
   track,
   mediaTime,
   gazeKind,
-  {radius = 2.2, opacity = 1, visible = true, frames, showHead, showGaze, vectorScale = 1} = {},
+  {radius = 2.2, opacity = 1, visible = true, frames, showHead, showGaze, vectorScale = 1, surface} = {},
 ) {
 
-  const {context, width, height} = canvasContext(canvas);
+  const {context, width, height} = surface ?? canvasContext(canvas);
 
   if (!track || !video.videoWidth || !width || !height) {
     return;
@@ -188,6 +224,7 @@ export function drawEyeOverlay(
   // Draw a hollow circle when only the head is located.
   if (sample.length < 3 && center) {
 
+    surface?.include(offsetX + center[0] * contentWidth, offsetY + center[1] * contentHeight);
     context.strokeStyle = "#fff0a0";
     context.beginPath();
 
@@ -222,6 +259,7 @@ export function drawEyeOverlay(
             : "#62e9d0";
 
       context.beginPath();
+      surface?.include(x, y);
       context.arc(x, y, radius, 0, Math.PI * 2);
       context.fill();
     }
@@ -242,6 +280,8 @@ export function drawEyeOverlay(
     const length = Math.min(contentWidth, contentHeight) * 0.28 * vectorScale;
     const dx = vector[0]*length, dy = -vector[1]*length;
     const distance = Math.hypot(dx, dy);
+    surface?.include(x, y);
+    surface?.include(x + dx, y + dy);
     context.save();
     context.beginPath();
     context.rect(offsetX, offsetY, contentWidth, contentHeight);

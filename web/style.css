@@ -43,7 +43,12 @@ button:focus-visible, select:focus-visible, input:focus-visible, canvas:focus-vi
 .left-column, .right-column { display: grid; grid-auto-rows: min-content; gap: 1rem; min-width: 0; }
 .panel { overflow: hidden; background: var(--panel); border: 1px solid var(--line); border-radius: .65rem; }
 .panel-head { display: flex; justify-content: space-between; align-items: baseline; gap: .55rem; padding: .9rem 1rem; }
-.file-head { min-height: 3rem; }
+.file-head { min-height: 3rem; align-items: center; padding-block: .6rem; }
+#export-mp4 { margin-left: auto; }
+#export-feedback { padding: 0 1rem .65rem; }
+#export-status { overflow-wrap: anywhere; }
+#export-status[data-error="true"] { color: #8b410d; }
+#export-progress { accent-color: var(--accent); flex: 1; min-width: 4rem; height: .7rem; }
 #filename { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #clip-length { flex: none; font-variant-numeric: tabular-nums; }
 .muted { color: var(--muted); font-size: .82rem; }

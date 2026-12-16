@@ -16,10 +16,12 @@ from urllib.parse import parse_qs, urlsplit
 
 from face_analysis import GAZE_TRACK_VERSION, MODEL_PATH, requested_passes, run_face_worker, setup_available
 from projects import ProjectError, Projects, VIDEO_TYPES, file_identity
+from video_export import VideoExports
 
 
 WEB = Path(__file__).resolve().parent / "web"
 ASSETS = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/css"),
+          "/export.mjs": ("export.mjs", "text/javascript"),
           "/stabilize.mjs": ("stabilize.mjs", "text/javascript"),
           "/review.mjs": ("review.mjs", "text/javascript"),
           "/smiles.mjs": ("smiles.mjs", "text/javascript"),
@@ -38,13 +40,21 @@ ASSETS = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/cs
           "/app.mjs": ("app.mjs", "text/javascript"), "/metrics.mjs": ("metrics.mjs", "text/javascript"),
           "/charts.mjs": ("charts.mjs", "text/javascript"), "/gaze.mjs": ("gaze.mjs", "text/javascript")}
 PICKER = """
+import sys
 import tkinter as tk
+from pathlib import Path
 from tkinter import filedialog
 root = tk.Tk()
 root.withdraw()
 root.attributes('-topmost', True)
-print(filedialog.askopenfilename(title='Open local recording',
-      filetypes=[('Video', ('*.mp4', '*.m4v', '*.mov', '*.webm')), ('All files', '*')]))
+if len(sys.argv) > 1:
+    source = Path(sys.argv[1])
+    print(filedialog.asksaveasfilename(parent=root, title='Save video with overlay',
+          initialdir=str(source.parent), initialfile=source.stem + '-overlay.mp4',
+          filetypes=[('MP4 video', '*.mp4')], defaultextension='.mp4', confirmoverwrite=True))
+else:
+    print(filedialog.askopenfilename(title='Open local recording',
+          filetypes=[('Video', ('*.mp4', '*.m4v', '*.mov', '*.webm')), ('All files', '*')]))
 root.destroy()
 """
 
@@ -146,10 +156,15 @@ class Analysis:
                 self.active = None
 
 
-def select_video():
-    result = subprocess.run([sys.executable, "-c", PICKER], capture_output=True,
+def select_video(save_for=None):
+    command = [sys.executable, "-c", PICKER]
+    if save_for is not None:
+        command.append(str(save_for))
+    result = subprocess.run(command, capture_output=True,
                             encoding="utf-8", env={**os.environ, "PYTHONUTF8": "1"})
     if result.returncode:
+        if save_for is not None:
+            raise ProjectError("Could not open Save As. Check that Python has Tk installed.")
         raise ProjectError("The file picker could not open. Use the video path field instead.")
     return result.stdout.rstrip("\r\n")
 
@@ -160,6 +175,7 @@ class ReviewServer(ThreadingHTTPServer):
         self.projects = projects
         self.origin = f"http://127.0.0.1:{self.server_port}"
         self.analysis = Analysis(projects, model, self.origin)
+        self.exports = VideoExports(self.analysis, select_video)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -257,6 +273,8 @@ class Handler(BaseHTTPRequestHandler):
         elif route == "/api/select":
             path = select_video()
             self.send_json(projects.open(path) if path else None)
+        elif route == "/api/export":
+            self.send_json(self.server.exports.handle(project_id, data))
         elif route == "/api/review":
             self.send_json(projects.save_review(project_id, data.get("revision"), data.get("review")))
         elif route == "/api/analysis":

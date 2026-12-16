@@ -30,6 +30,13 @@
           <div class="panel-head file-head">
             <h2 id="filename">Recording</h2>
             <span id="clip-length" class="muted"></span>
+            <button id="export-mp4" class="primary" type="button" disabled
+                    title="Save the full recording with the overlay and original audio">Export MP4…</button>
+          </div>
+          <div id="export-feedback" class="button-row" hidden>
+            <span id="export-status" class="muted" role="status"></span>
+            <progress id="export-progress" aria-label="Export progress" hidden></progress>
+            <button id="export-cancel" class="secondary" type="button" hidden>Cancel export</button>
           </div>
           <div id="stage" class="stage">
             <video id="video" playsinline preload="metadata"></video>

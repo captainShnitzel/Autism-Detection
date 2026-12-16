@@ -1,6 +1,7 @@
+import {exportMP4} from "./export.mjs";
 import {installClinicalPanel} from "./clinical-panel.mjs";
 import {endReasons, rollingRate, summarize, timecode} from "./metrics.mjs";
-import {drawEyeOverlay, drawTimeline, timeAtPointer} from "./charts.mjs";
+import {drawEyeOverlay, drawTimeline, gazeBadge, timeAtPointer} from "./charts.mjs";
 import {parseFrameLabels, scoreFrames, prediction} from "./framescore.mjs";
 import {frameText, frameCsv, runCsv, comparisonCsv, methodColumns, methodValues, trackingState} from "./diagnostics.mjs";
 import {parseIntervals, compareIntervals} from "./intervals.mjs";
@@ -19,7 +20,6 @@ const reference = field("reference");
 const rolling = field("rolling");
 const metrics = ["gaze-time", "looks", "breaks", "range-rate", "coverage", "gaze-share"];
 const exports = ["export-events", "export-intervals", "export-summary", "export-rate", "export-frames", "export-run", "export-gaps"];
-const gazeLabels = {toward: "Toward reference", away: "Looking away", uncertain: "Gaze uncertain"};
 const state = {
   project: null, busy: false, faceEnabled: false, phase: "idle", timer: null,
   cameraIntervals: [], references: {},
@@ -56,6 +56,8 @@ function syncControls() {
   for (const id of ["open", "source-path", "recent"]) field(id).disabled = state.busy || state.phase==="running";
   reference.disabled = rolling.disabled = !state.durationMs || state.busy;
   field("show-overlay").disabled = !state.result;
+  field("export-mp4").disabled = state.busy || state.phase !== "ready" || !state.result;
+  field("movement-run").disabled = state.busy;
   field("analyze").hidden = !state.faceEnabled || state.phase !== "error";
   field("rerun").hidden = !state.result || state.phase !== "ready" || !state.faceEnabled;
   field("rerun").disabled = state.busy;
@@ -79,6 +81,16 @@ function syncControls() {
   for (const id of exports) field(id).disabled = !state.result || state.busy;
 }
 
+function overlayOptions() {
+  return {
+    showHead: field("head-vector").checked,
+    showGaze: field("gaze-vector").checked,
+    vectorScale: Number(field("vector-scale").value),
+    radius: Number(field("marker-size").value),
+    opacity: Number(field("marker-opacity").value) / 100,
+  };
+}
+
 function drawOverlay(time = video.currentTime) {
 
   const visible =
@@ -97,11 +109,7 @@ function drawOverlay(time = video.currentTime) {
     {
       visible,
       frames: state.result?.frames,
-      showHead: field("head-vector").checked,
-      showGaze: field("gaze-vector").checked,
-      vectorScale: Number(field("vector-scale").value),
-      radius: Number(field("marker-size").value),
-      opacity: Number(field("marker-opacity").value) / 100,
+      ...overlayOptions(),
     }
   );
 
@@ -159,47 +167,11 @@ function drawOverlay(time = video.currentTime) {
     ].join(" · ");
   }
   const label = field("gaze-label");
-
   label.hidden = !span;
-
   if (span) {
-
-    label.dataset.kind = span.displayContext ?? span.kind;
-
-    const rejected=frame?.obs?.directionSource==="tracking_conflict" && !frame.obs.head;
-    const head = rejected ? null : frame?.obs?.head ?? frame?.obs?.temporalHead ?? tracking?.head;
-
-    const source = head?.source === "temporal_3d" ? "inferred 3D pose" :
-      frame?.obs?.tracking?.head === "redetected" ? "face redetected" :
-      frame?.obs?.meshActive ? (frame.obs.meshWeight!=null ? "3D eyes" : "3D head") : head?.source === "pose_profile" ? "pose estimate"
-      : head?.source === "profile_retry" ? "crop estimate" : "face";
-
-    let pose;
-
-    if (Number.isFinite(head?.yaw_deg)) {
-      pose = `${source} · head yaw ${Math.round(head.yaw_deg)}° pitch ${Math.round(head.pitch_deg)}°`;
-    } else if (rejected) {
-      pose = "tracking conflict";
-    } else if (tracking?.located) {
-      pose = "head located · angle unknown";
-    } else {
-      pose = "head unavailable";
-    }
-
-    const basis = frame?.decision === "unconfirmed_return" ? "unconfirmed return" :
-      frame?.focused ? "stable binocular direction" :
-      frame?.reason === "turn_agreement" ? "side turn" : frame?.support === "borderline" ? "borderline" : "";
-    const angles = frame?.fusedAngles ?? frame?.obs?.meshAngles ?? state.track?.gaze?.[tracking?.index];
-    const gaze = frame?.motion.gazeVector && angles
-      ? "Gaze yaw " + Math.round(angles[1]) + "° pitch " + Math.round(angles[2]) + "°" : "";
-    const stateLabel = span.displayContext ? "Brief gap · unscored · last " + gazeLabels[span.displayContext].toLowerCase() :
-      frame?.awayReading && span.kind === "uncertain" ? "Away this frame · event unconfirmed" :
-      frame?.inferred && span.kind === "away" ? "Estimated look away" : gazeLabels[span.kind];
-    const text = [stateLabel, basis, pose, gaze].filter(Boolean).join(" · ");
-
-    if (label.textContent !== text) {
-      label.textContent = text;
-    }
+    const {kind, text} = gazeBadge(span, frame, tracking, state.track);
+    label.dataset.kind = kind;
+    if (label.textContent !== text) label.textContent = text;
   }
 }
 
@@ -506,6 +478,7 @@ function showProject(project) {
   syncGpuWorker(null);
   video.pause();
   state.project = project;
+  field("export-feedback").hidden = true;
   clinic.reset();
   restoreDefaults();
   field("camera-intervals").value="";
@@ -852,6 +825,42 @@ field("export-frames").onclick = () => exportCsv("gaze-frames.csv",
   ...frameCsv(state.track, state.result, reference.value));
 field("export-run").onclick = () => exportCsv("gaze-performance.csv", ...runCsv(state.run));
 
+field("export-mp4").onclick = async () => {
+  if (state.busy || !state.result || state.phase !== "ready") return;
+  const status = field("export-status");
+  const progress = field("export-progress");
+  const cancel = field("export-cancel");
+  const controller = new AbortController();
+  const {project, track, result} = state;
+  video.pause();
+  state.busy = true;
+  syncControls();
+  field("export-feedback").hidden = false;
+  status.dataset.error = "false";
+  status.textContent = "Choose where to save the video with overlay and audio…";
+  cancel.onclick = () => controller.abort();
+  try {
+    const saved = await exportMP4(request, project.id, track, result, overlayOptions(),
+      controller.signal, (count, total) => {
+        progress.hidden = false;
+        progress.max = total;
+        progress.value = count;
+        cancel.hidden = count === total;
+        status.textContent = count === total ? "Finishing MP4…" :
+          "Exporting video with overlay · " + Math.floor(100 * count / total) + "%";
+      });
+    status.textContent = saved ? "Saved " + saved : "Export cancelled.";
+  } catch (error) {
+    status.dataset.error = "true";
+    status.textContent = error.message;
+  } finally {
+    cancel.onclick = null;
+    progress.hidden = cancel.hidden = true;
+    state.busy = false;
+    syncControls();
+  }
+};
+
 field("open").onclick = () => openProject("/api/select", {});
 field("path-form").onsubmit = event => {
   event.preventDefault();
@@ -917,6 +926,7 @@ for (const id of ["head-vector", "gaze-vector", "vector-scale"]) {
 field("marker-size").oninput = () => drawOverlay();
 field("marker-opacity").oninput = () => drawOverlay();
 field("rerun").onclick = () => {
+  field("export-feedback").hidden = true;
   state.track = state.run = null;
   state.phase = "running";
   clearTimeout(state.timer);
