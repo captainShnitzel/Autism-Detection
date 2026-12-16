@@ -1,4 +1,22 @@
 import {gazeAt} from "./gaze.mjs";
+import {gazeSummary} from "./gaze-summary.mjs";
+import {totalMs} from "./clinical.mjs";
+import {timecode} from "./metrics.mjs";
+
+// Whole-clip values are independent of the current playhead. A missing
+// observation window must stay distinguishable from zero detections.
+export function clipSummary(result) {
+  const {towardMs, returns, validMs} = gazeSummary(result);
+  const {smile, jointMs} = result.expressions;
+  const seconds = ms => ms > 0 && ms < 100 ? "<0.1 s" : (ms / 1000).toFixed(1) + " s";
+  return [
+    ["clip", "Full clip", timecode(result.durationMs)],
+    ["toward", "Toward target", validMs ? seconds(towardMs) : "—"],
+    ["returns", "Gaze returns", validMs ? String(returns) : "—"],
+    ["disengagement", "Disengagements", validMs ? String(result.events.length) : "—"],
+    ["smiling", "Possible smiles", jointMs ? smile.length + " · " + seconds(totalMs(smile)) : "—"],
+  ];
+}
 
 // Half-open intervals shared by the player, both timeline lanes and MP4.
 // Never carry a previous expression into an unmeasured timestamp.

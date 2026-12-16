@@ -3,7 +3,19 @@ import {unitVector} from "./motion.mjs";
 
 const left = 43;
 const right = 12;
-const spanColors = {toward: "#338b80", away: "#d18438", uncertain: "#c2cad4"};
+export const reviewColors = {
+  toward: "#338b80", away: "#d18438", uncertain: "#c2cad4",
+  smiling: "#7955af", absent: "#edf1f5", disengagement: "#ed455d",
+};
+
+export function departureMarker(ctx, x, tip, size) {
+  ctx.fillStyle = reviewColors.disengagement;
+  ctx.beginPath();
+  ctx.moveTo(x - size / 2, tip - size);
+  ctx.lineTo(x + size / 2, tip - size);
+  ctx.lineTo(x, tip);
+  ctx.fill();
+}
 
 function canvasContext(canvas) {
   const width = canvas.clientWidth;
@@ -69,21 +81,15 @@ export function drawTimeline(canvas, result, points, playheadMs, durationMs) {
   context.fillStyle = "#e6edf3";
   context.fillRect(left, stripY, plotWidth, 9);
   for (const span of result?.spans || []) {
-    context.fillStyle = spanColors[span.kind];
+    context.fillStyle = reviewColors[span.kind];
     context.fillRect(xAt(span.startMs), stripY, xAt(span.endMs) - xAt(span.startMs), 9);
   }
   context.fillStyle = "#1547ac";
   for (const s of result?.focus ?? []) {
     context.fillRect(xAt(s.startMs), stripY + 6, xAt(s.endMs)-xAt(s.startMs), 3);
   }
-  context.fillStyle = "#9e4c14";
   for (const event of result?.events || []) {
-    const x = xAt(event.startMs);
-    context.beginPath();
-    context.moveTo(x - 4, stripY - 6);
-    context.lineTo(x + 4, stripY - 6);
-    context.lineTo(x, stripY + 3);
-    context.fill();
+    departureMarker(context, xAt(event.startMs), stripY + 3, 9);
   }
   context.lineWidth = 1.6;
   context.strokeStyle = "#6b429c";
@@ -358,25 +364,37 @@ export function drawModel(canvas, template, model, degrees, eyes=null) {
   ctx.fillText("View "+degrees+"°" + (model.before_ms != null ? " · Inferred head pose" : ""),12,22);
 }
 
+// Reserve a strip above the gaze lane so a marker never hides a short event.
+export function laneLayout(height) {
+  const top = Math.round(height * 10 / 45);
+  const lane = Math.round(height / 3);
+  return {top, lane, lower:height - lane};
+}
+
 // Build once per review, then move the playhead separately during playback.
 export function drawReviewLanes(canvas, result) {
   const {context: ctx, width, height} = canvasContext(canvas);
-  if (!result || !width) return;
+  if (result && width && height) paintReviewLanes(ctx, result, width, height);
+}
+
+// Both the GUI and MP4 use the timestamps of counted departures. A clip
+// starting away and a gap excluded by the review settings have no marker.
+export function paintReviewLanes(ctx, result, width, height) {
   const x = ms => width * ms / result.durationMs;
-  const laneHeight = (height - 5) / 2;
-  const band = (start, end, lower, color) => {
+  const {top, lane, lower} = laneLayout(height);
+  const band = (start, end, y, color) => {
     ctx.fillStyle = color;
-    ctx.fillRect(x(start), lower ? laneHeight + 5 : 0, x(end) - x(start), laneHeight);
+    ctx.fillRect(x(start), y, x(end) - x(start), lane);
   };
-  for (const lower of [true, false]) band(0, result.durationMs, lower, spanColors.uncertain);
+  for (const y of [top, lower]) band(0, result.durationMs, y, reviewColors.uncertain);
   for (const span of result.spans)
-    band(span.startMs, span.endMs, false, spanColors[span.kind]);
+    band(span.startMs, span.endMs, top, reviewColors[span.kind]);
   for (const f of result.frames)
-    if (f.inferred) band(f.time, f.end, false, spanColors.uncertain);
+    if (f.inferred) band(f.time, f.end, top, reviewColors.uncertain);
   // Draw contiguous runs together to avoid seams and sub-pixel dropouts.
   let run;
   const paint = () => {
-    if (run?.smile != null) band(run.start, run.end, true, run.smile ? "#7955af" : "#edf1f5");
+    if (run?.smile != null) band(run.start, run.end, lower, run.smile ? reviewColors.smiling : reviewColors.absent);
   };
   for (const {time, end, smile} of result.expressions.frames) {
     if (run?.end === time && run.smile === smile) run.end = end;
@@ -386,4 +404,23 @@ export function drawReviewLanes(canvas, result) {
     }
   }
   paint();
+  for (const event of result.events) departureMarker(ctx, x(event.startMs), top, top * .9);
+}
+
+// Snap only clicks in the marker strip. Both color bands retain free seeking.
+export function reviewTimeAtPointer(result, bounds, clientX, clientY) {
+  const x = Math.max(0, Math.min(bounds.width, clientX - bounds.left));
+  const {top} = laneLayout(bounds.height);
+  let ms = result.durationMs * x / bounds.width;
+  if (clientY - bounds.top <= top) {
+    let closest = top * .65;
+    for (const event of result.events) {
+      const distance = Math.abs(x - bounds.width * event.startMs / result.durationMs);
+      if (distance <= closest) {
+        ms = event.startMs;
+        closest = distance;
+      }
+    }
+  }
+  return ms;
 }

@@ -1,9 +1,9 @@
 import {SmileAnalysis} from "./parallel.mjs";
-import {reviewLabels, frameAt} from "./overlay.mjs";
+import {clipSummary, reviewLabels, frameAt} from "./overlay.mjs";
 import {exportMP4} from "./export.mjs";
 import {installClinicalPanel} from "./clinical-panel.mjs";
 import {endReasons, rollingRate, summarize, timecode} from "./metrics.mjs";
-import {drawEyeOverlay, drawTimeline, drawReviewLanes, timeAtPointer} from "./charts.mjs";
+import {drawEyeOverlay, drawTimeline, drawReviewLanes, reviewTimeAtPointer, timeAtPointer} from "./charts.mjs";
 import {parseFrameLabels, scoreFrames, prediction} from "./framescore.mjs";
 import {frameText, frameCsv, runCsv, comparisonCsv, methodColumns, methodValues, trackingState} from "./diagnostics.mjs";
 import {parseIntervals, compareIntervals} from "./intervals.mjs";
@@ -107,6 +107,7 @@ function drawOverlay(time = video.currentTime) {
   const overlay = field("overlay");
   overlay.hidden = !result || !field("show-tracking").checked;
   field("review-labels").hidden = !result || !field("show-overlay").checked;
+  field("clip-summary").hidden = field("review-labels").hidden;
   if (!result) return;
   const labels = reviewLabels(result, ms);
   if (!field("review-labels").hidden) {
@@ -200,10 +201,15 @@ function drawChart() {
 
 function refreshPlayhead() {
   field("seek").value = String(currentMs());
-  field("lane-position").style.left = (state.durationMs ? 100*currentMs()/state.durationMs : 0) + "%";
+  moveLanePlayhead(currentMs());
   field("clock").textContent = timecode(currentMs());
   field("play").textContent = video.paused ? "Play" : "Pause";
   drawChart();
+}
+
+function moveLanePlayhead(ms) {
+  const fraction = state.durationMs ? Math.min(1, Math.max(0, ms / state.durationMs)) : 0;
+  field("lane-position").style.left = (100 * fraction) + "%";
 }
 
 function jump(ms) {
@@ -244,6 +250,16 @@ async function renderResults() {
   }
   state.result = result;
   field("review-strip").hidden = !result;
+  field("clip-summary").replaceChildren(...(result ? clipSummary(result) : []).map(([kind, label, value]) => {
+    const row = document.createElement("div");
+    row.dataset.kind = kind;
+    const name = document.createElement("dt");
+    const reading = document.createElement("dd");
+    name.textContent = label;
+    reading.textContent = value;
+    row.append(name, reading);
+    return row;
+  }));
   if (result) drawReviewLanes(lanes, result);
   clinic.render();
   const eventRows = field("event-rows");
@@ -944,7 +960,10 @@ for (const name of ["timeupdate", "play", "pause", "seeked"]) {
 }
 if (video.requestVideoFrameCallback) {
   const onFrame = (_now, metadata) => {
-    if (state.track) drawOverlay(metadata.mediaTime);
+    if (state.track) {
+      moveLanePlayhead(metadata.mediaTime * 1000);
+      drawOverlay(metadata.mediaTime);
+    }
     video.requestVideoFrameCallback(onFrame);
   };
   video.requestVideoFrameCallback(onFrame);
@@ -1006,8 +1025,7 @@ field("export-rate").onclick = () => exportCsv("gaze-rolling-rate.csv",
   state.ratePoints.map(point => [point.startMs, point.endMs, seconds(point.gazeMs), point.interruptions, point.rate, reference.value, ...methodValues(state.result)]));
 
 lanes.onclick = event => {
-  const bounds = lanes.getBoundingClientRect();
-  jump(state.durationMs * (event.clientX - bounds.left) / bounds.width);
+  if (state.result) jump(reviewTimeAtPointer(state.result, lanes.getBoundingClientRect(), event.clientX, event.clientY));
 };
 new ResizeObserver(() => {
   if (state.result) drawReviewLanes(lanes, state.result);

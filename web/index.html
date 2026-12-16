@@ -31,7 +31,7 @@
             <h2 id="filename">Recording</h2>
             <span id="clip-length" class="muted"></span>
             <button id="export-mp4" class="primary" type="button" disabled
-                    title="Save the full recording with gaze and smile labels and original audio">Export MP4…</button>
+                    title="Save the full recording with the detection summary, labels, timeline and original audio">Export MP4…</button>
           </div>
           <div id="export-feedback" class="button-row" hidden>
             <span id="export-status" class="muted" role="status"></span>
@@ -41,6 +41,7 @@
           <div id="stage" class="stage">
             <video id="video" playsinline preload="metadata"></video>
             <canvas id="overlay" aria-hidden="true" hidden></canvas>
+            <dl id="clip-summary" aria-label="Full clip detection summary" hidden></dl>
             <div id="review-labels" class="review-labels" hidden>
               <output id="gaze-label" aria-live="off"></output>
               <output id="smile-status" aria-live="off"></output>
@@ -59,7 +60,7 @@
             <div class="lane-grid">
               <div class="lane-names"><span>Gaze</span><span>Smile</span></div>
               <div class="lane-plot">
-                <canvas id="review-lanes" aria-label="Gaze and smile timeline. Click to seek or use the playhead slider."></canvas>
+                <canvas id="review-lanes" aria-label="Gaze and smile timeline. Click a triangle to seek to a disengagement or use the playhead slider."></canvas>
                 <span id="lane-position"></span>
               </div>
             </div>
@@ -67,6 +68,7 @@
               <span class="legend-toward">Toward target</span><span class="legend-away">Away</span>
               <span class="legend-smile">Possible smile</span><span class="legend-absent">No smile detected</span>
               <span class="legend-uncertain">Uncertain</span>
+              <span class="legend-disengagement">Disengagement</span>
             </div>
           </div>
           <div class="face-controls">
@@ -171,6 +173,7 @@
               <span class="legend-focus">Stable binocular direction</span>
               <span class="legend-away">Away</span>
               <span class="legend-uncertain">Uncertain</span>
+              <span class="legend-disengagement">Disengagement</span>
               <span class="legend-recovered">◇ Gap over 150 ms</span>
             </div>
             <p id="chart-detail" class="muted chart-detail" aria-live="off"></p>

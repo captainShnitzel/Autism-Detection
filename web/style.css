@@ -53,10 +53,29 @@ button:focus-visible, select:focus-visible, input:focus-visible, canvas:focus-vi
 #clip-length { flex: none; font-variant-numeric: tabular-nums; }
 .muted { color: var(--muted); font-size: .82rem; }
 
-.stage { position: relative; aspect-ratio: 16 / 9; background: #142034; }
+.stage { position: relative; aspect-ratio: 16 / 9; background: #142034; container-type: inline-size; }
 .stage video, #overlay { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
 .stage video { object-fit: contain; }
 #overlay { pointer-events: none; }
+#clip-summary {
+  position: absolute; top: 3%; left: 2%; width: 16em; padding: .55em .8em .65em;
+  background: rgb(13 27 46 / 91%); color: #e6edf4; border-radius: .6em;
+  font-size: clamp(.58rem, 1.45cqw, .88rem); line-height: 1.45;
+  font-variant-numeric: tabular-nums; pointer-events: none; white-space: nowrap;
+}
+#clip-summary div { display: flex; align-items: center; justify-content: space-between; }
+#clip-summary dd { margin: 0; color: white; font-weight: 650; }
+#clip-summary [data-kind="clip"] {
+  padding-bottom: .32em; margin-bottom: .25em; border-bottom: 1px solid #506178;
+  font-weight: 650; color: white;
+}
+#clip-summary [data-kind="disengagement"] dt::before, .legend .legend-disengagement::before {
+  content: ""; display: inline-block; width: .75em; height: .75em; margin-right: .38em;
+  background: #ed455d; clip-path: polygon(0 0, 100% 0, 50% 100%); border-radius: 0;
+}
+@container (max-width: 470px) {
+  #clip-summary { width: 14.5em; font-size: 2.15cqw; padding: .5em .6em; }
+}
 .review-labels {
   position: absolute; left: 2%; bottom: 3%; width: 12em; max-width: 96%;
   display: flex; flex-direction: column; gap: .32em; pointer-events: none;
@@ -71,12 +90,12 @@ button:focus-visible, select:focus-visible, input:focus-visible, canvas:focus-vi
 #position-plot { display: block; background: #142034; width: 100%; aspect-ratio: 16/7; }
 #review-strip { padding: .1rem 1rem .65rem; }
 .lane-grid { display: grid; grid-template-columns: 3.2rem 1fr; align-items: center; }
-.lane-names { display: grid; font-size: .76rem; line-height: 1.25rem; font-weight: 600; }
+.lane-names { display: grid; padding-top: 10px; gap: 5px; font-size: .76rem; line-height: 15px; font-weight: 600; }
 .lane-plot { position: relative; }
-#review-lanes { display: block; width: 100%; height: 35px; cursor: crosshair; }
+#review-lanes { display: block; width: 100%; height: 45px; cursor: crosshair; }
 #lane-position {
-  position: absolute; top: -3px; bottom: -3px; left: 0; width: 2px; background: #152537;
-  box-shadow: 0 0 0 1px white; pointer-events: none;
+  position: absolute; top: 10px; bottom: -2px; left: 0; width: 2px; background: #152537;
+  box-shadow: 0 0 0 1px white; pointer-events: none; transform: translateX(-50%);
 }
 #review-strip .legend { font-size: .75rem; padding: .4rem 0 0 3.2rem; }
 .legend-smile::before { background: #7955af; }

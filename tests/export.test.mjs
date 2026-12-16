@@ -4,10 +4,11 @@ import {reviewLabels} from "../web/overlay.mjs";
 import {exportMP4, overlayRenderer} from "../web/export.mjs";
 
 const samples = Array.from({length: 19}, (_, i) => [i * 35]);
-const result = {frames: [], spans: [{kind:"uncertain", startMs:0, endMs:700}]};
+const result = {durationMs:700, observableMs:0, intervals:[], events:[], frames:[],
+  spans:[{kind:"uncertain", startMs:0, endMs:700}], expressions:{frames:[], jointMs:0, smile:[]}};
 
 function canvasStub(t) {
-  const strokes = [], labels = [], positions = [], arcs = [];
+  const strokes = [], labels = [], positions = [], arcs = [], images = new Map();
   const original = globalThis.document;
   t.after(() => {
     if (original === undefined) delete globalThis.document;
@@ -18,20 +19,27 @@ function canvasStub(t) {
     const context = new Proxy({
       stroke() { strokes.push(this.strokeStyle); },
       fillText(text, ...position) { labels.push(text); positions.push(position); },
+      measureText(text) { return {width:text.length * 7}; },
       arc(x, y) { arcs.push([x, y]); },
     }, {get: (obj, key) => obj[key] ?? (() => {})});
-    return {getContext: () => context, toDataURL: () => "data:image/png;base64,YQ=="};
+    return {getContext: () => context, toDataURL() {
+      const id = String(images.size);
+      images.set(id, {w:this.width,h:this.height});
+      return "data:image/png;base64," + id;
+    }};
   }};
-  return {strokes, labels, positions, arcs};
+  return {strokes, labels, positions, arcs, images};
 }
 
 test("gaze stays above smile at fixed coordinates through all status changes", t => {
   const {positions, labels} = canvasStub(t);
   const render = overlayRenderer([576,1024], {
+    ...result,
     spans:[{startMs:0,endMs:40,kind:"toward"}, {startMs:40,endMs:80,kind:"away"}],
-    expressions:{frames:[{time:0,end:40,smile:false}, {time:40,end:80,smile:true}]},
+    expressions:{...result.expressions, frames:[{time:0,end:40,smile:false}, {time:40,end:80,smile:true}]},
   });
-  const corners = [0,40,80].map(ms=>render(ms)[1].slice(0,2));
+  labels.length = positions.length = 0;
+  const corners = [0,40,80].map(ms=>render(ms)[2].slice(0,2));
   assert.deepEqual(corners, [corners[0],corners[0],corners[0]]);
   assert.deepEqual(labels, ["Gaze toward target","No smile detected","Gaze away","Possible smile",
     "Gaze uncertain","Smile uncertain"]);
@@ -48,34 +56,63 @@ test("MP4 tracking is opt-in and drawn below the labels only on measured frames"
   const review = {...result,frames:[{time:0,end:40,motion:{headVector:[.2,.1],gazeVector:[.1,.2]}}]};
   const clean = overlayRenderer([500,1000], review, track);
   const render = overlayRenderer([500,1000], review, track, {showHead:true,showGaze:true});
-  assert.equal(clean(0).length, 2);
+  assert.equal(clean(0).length, 5);
   assert.equal(arcs.length, 0);
   const withTracking = render(0);
-  assert.equal(withTracking.length, 3);
-  assert.deepEqual(withTracking[2], clean(0)[1]);
+  assert.equal(withTracking.length, 6);
+  const offsets = layers => layers.map(([x,y]) => [x,y]);
+  assert.deepEqual(offsets(withTracking.slice(2)), offsets(clean(0).slice(1)));
   assert.deepEqual(arcs.slice(-2), [[200,650],[300,650]]);
   assert.ok(strokes.includes("#48caff") && strokes.includes("#ff74bc"));
-  assert.equal(render(40).length, 3);
+  assert.equal(render(40).length, 6);
   assert.deepEqual(arcs.at(-1), [200,700]);
-  assert.equal(render(80).length, 2);
+  assert.equal(render(80).length, 5);
 });
 
-test("portrait and landscape MP4s share exactly the two preview labels, with no raw positions", t => {
-  const {strokes, labels} = canvasStub(t);
+test("portrait and landscape MP4s fit the summary, labels, timeline and cursor without raw positions", t => {
+  const {strokes, labels, images} = canvasStub(t);
   const frame = {time:0, end:100, motion:{headVector:[.7,.1], gazeVector:[.5,.3]},
     obs:{head:{yaw_deg:35,pitch_deg:4}}, fusedAngles:[0,33,15]};
-  const review = {...result, frames:[frame], expressions:{frames:[{time:0,end:100,smile:true}]}};
+  const review = {...result, frames:[frame], expressions:{...result.expressions,frames:[{time:0,end:100,smile:true}]}};
   for (const size of [[576,1024],[1920,1080],[160,90]]) {
     labels.length = 0;
     const draw = overlayRenderer(size, review);
-    const [ms, [x, y], extra] = draw(0);
+    assert.ok(["Full clip","Gaze","Smile","Disengagement","Possible smiles"].every(s=>labels.includes(s)));
+    labels.length = 0;
+    const [ms, summary, badges, strip, cursor] = draw(0);
     assert.equal(ms, 0);
-    assert.ok(x>=0 && y>size[1]*.85);
-    assert.equal(extra, undefined);
+    const [width,height] = size;
+    for (const [x,y,id] of [summary,badges,strip,cursor]) {
+      const {w,h} = images.get(id);
+      assert.ok(Number.isInteger(x) && Number.isInteger(y) && x>=0 && y>=0);
+      assert.ok(x+w<=width && y+h<=height);
+    }
+    assert.ok(summary[0]<width*.03 && summary[1]<height*.03);
+    assert.ok(summary[1]+images.get(summary[2]).h < badges[1]);
+    assert.ok(badges[1]+images.get(badges[2]).h < strip[1]);
+    assert.ok(strip[1]>height*.83 && images.get(strip[2]).w >= width*.95);
+    assert.ok(cursor[1] > strip[1] && cursor[1]+images.get(cursor[2]).h < strip[1]+images.get(strip[2]).h);
     assert.deepEqual(labels, reviewLabels(review, 0).map(label=>label.text));
     assert.deepEqual(labels, ["Gaze uncertain","Possible smile"]);
     assert.deepEqual(strokes, []);
   }
+});
+
+test("only cursor position changes on nonuniform timestamps between status changes", t => {
+  const {images} = canvasStub(t);
+  const render = overlayRenderer([1000,500],result);
+  const first = render(0), count = images.size;
+  const last = render(result.durationMs);
+  for (const t of [3,37,190,483,699,1000]) {
+    const row = render(t);
+    assert.deepEqual(row.slice(1,4),first.slice(1,4));
+    assert.deepEqual(row[4].slice(1),first[4].slice(1));
+    const fraction = Math.min(1,t/result.durationMs);
+    const expected = first[4][0] + (last[4][0]-first[4][0]) * fraction;
+    assert.ok(Math.abs(row[4][0]-expected)<=.5);
+  }
+  assert.ok(last[4][0]-first[4][0] > 900);
+  assert.equal(images.size,count);
 });
 
 test("smile and gaze change independently at timestamps, gaps stay uncertain", () => {
