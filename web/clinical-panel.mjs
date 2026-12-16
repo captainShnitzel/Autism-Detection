@@ -1,0 +1,165 @@
+import {clinicalReview, scoreReview, eventCsv, expressionCsv, measures, totalMs} from "./clinical.mjs";
+import {parseIntervals} from "./intervals.mjs";
+
+const seconds = ms => ms == null ? "—" : (ms/1000).toFixed(3)+" s";
+const percent = value => Number.isFinite(value) ? (100*value).toFixed(1)+"%" : "—";
+const stem = name => name.replace(/\.(mp4|mov|m4v|webm)$/i,"").trim().normalize().toLowerCase();
+const movement = key => key==="reach" || key==="gesture";
+
+export function installClinicalPanel({field,state,reference,request,seekButton,exportCsv,syncControls}) {
+  let rows=[], labels={}, selected="smile", review=null, scores={}, epoch=0;
+  const sheet=field("workbook"), menu=field("workbook-row"), smile=field("smile-label");
+  const analyze=field("movement-run");
+  const status=(text="",error=false)=>{
+    field("coding-status").textContent=text;
+    field("coding-status").dataset.error=String(error);
+  };
+  function clear() {
+    epoch++;
+    rows=[];
+    labels={};
+    scores={};
+    sheet.value=smile.value="";
+    menu.replaceChildren();
+    menu.hidden=field("workbook-clear").hidden=true;
+    status();
+  }
+  function selectRow() {
+    const row=rows[Number(menu.value)];
+    labels=row?.[1]??{};
+    smile.value=labels.smile==null ? "" : labels.smile.length===0 ? "na" :
+      labels.smile.map(([a,b])=>b==null ? a : a+"-"+b).join(", ");
+    status(row ? "Labels affect comparison only. Blank cells stay unscored. A single timestamp has no duration." :
+      "Select the matching video row. The filename did not match automatically.");
+    render();
+  }
+  field("workbook-open").onclick=()=>sheet.click();
+  sheet.onchange=async()=>{
+    const file=sheet.files[0];
+    if (!file) return;
+    clear();
+    render();
+    const token=epoch;
+    try {
+      if (file.size>2_950_000) throw Error("Use a coding workbook smaller than 2.95 MB.");
+      const data=await file.arrayBuffer();
+      let binary="";
+      for (let i=0; i<data.byteLength;i+=8192)
+        binary+=String.fromCharCode(...new Uint8Array(data.slice(i,i+8192)));
+      const result=await request("/api/annotations",{workbook:btoa(binary)});
+      if (token!==epoch) return;
+      rows=result.rows;
+      if (!rows.length) throw Error("No coded videos found.");
+      menu.add(new Option("Select a video row","-1"));
+      rows.forEach(([name],i)=>menu.add(new Option(name,String(i))));
+      const matches=rows.map(([name],i)=>stem(name)===stem(state.project.name)?i:-1).filter(i=>i>=0);
+      menu.value=matches.length===1 ? String(matches[0]) : "-1";
+      menu.hidden=field("workbook-clear").hidden=false;
+      selectRow();
+    } catch (e) { if (token===epoch) status(e.message,true); }
+  };
+  menu.onchange=selectRow;
+  field("workbook-clear").onclick=()=>{clear();render();};
+  field("smile-apply").onclick=()=>{
+    try {
+      const value=smile.value.trim();
+      const manual=!value ? null : /^n\/?a$/i.test(value) ? [] :
+        parseIntervals(value, state.durationMs).map(span=>span.map(t=>t/1000));
+      labels={...labels,smile:manual};
+      selected="smile";
+      field("workbook-clear").hidden=false;
+      status(manual==null ? "Overall smile labels cleared." : "Overall smiles scored independently of individual actions.");
+      render();
+    } catch(e) { status(e.message+" Previous labels retained.",true); }
+  };
+  analyze.onclick=async()=>{
+    const project=state.project;
+    state.busy=true;
+    analyze.disabled=true;
+    syncControls();
+    analyze.textContent="Checking arm movement…";
+    try {
+      const limbs=await request("/api/movement?id="+project.id,{});
+      if (state.project!==project) return;
+      state.run.limbs=limbs;
+      selected="reach";
+      render();
+    } catch(e) { status(e.message,true); }
+    finally {
+      state.busy=false;
+      analyze.disabled=false;
+      analyze.textContent="Analyze arm movement";
+      syncControls();
+    }
+  };
+  function detail() {
+    field("detail-heading").textContent=measures[selected];
+    const score=scores[selected], body=field("clinical-rows");
+    body.replaceChildren();
+    const items=[...(review.events[selected]??[]).map(e=>({...e,source:"Estimate"})),
+      ...(score?.labels??[]).map(e=>({...e,source:"Manual"}))];
+    for (const e of items.sort((a,b)=>a.startMs-b.startMs)) {
+      const row=body.insertRow();
+      row.insertCell().textContent=e.source;
+      row.insertCell().append(seekButton(e.startMs));
+      row.insertCell().append(e.endMs==null ? "—" : seekButton(e.endMs));
+      row.insertCell().textContent=e.endMs==null ? "—" : seconds(e.endMs-e.startMs);
+      row.insertCell().textContent=e.endMs==null ? "Point only" :
+        e.lagMs!=null ? "AU6 lag "+seconds(e.lagMs) :
+        e.side ? e.side+" arm"+(e.peakMs!=null ? " · peak "+seconds(e.peakMs) : "") : "—";
+    }
+    const notes=[];
+    if (!review.coverage[selected]) notes.push("No usable observations. This measure is unscored.");
+    if (selected==="gaze" && state.cameraIntervals.length) notes.push("Clear calibration windows for an independent full-clip comparison.");
+    if (selected==="smile" && labels.smile==null) notes.push("An independent overall smile annotation is needed to score this estimate.");
+    if (movement(selected)) notes.push("Review wrist motion in the video. The windows cannot establish intent. Coverage requires at least one visible arm.");
+    if (score?.matches) notes.push(score.matches.tp+" matched, "+score.matches.fp+" extra and "+
+      score.matches.fn+" missed intervals at ±250 ms on both boundaries.");
+    if (score?.points.length) {
+      for (const point of score.points) if (point.nearestMs!=null) {
+        notes.push("Closest "+(selected==="reach"?"peak":"start")+" to "+seconds(point.startMs)+
+          " is "+seconds(point.nearestMs)+". This is a timing check only.");
+      }
+    }
+    if (score?.points.length) notes.push(score.pointOnly ? "Point only. Duration unscored." :
+      "Duration comparison stops at "+seconds(score.stop)+".");
+    field("clinical-detail").textContent=notes.join(" ");
+  }
+  function render() {
+    field("clinical").hidden=!state.result;
+    if (!state.result) return;
+    review=clinicalReview(state.track,state.result,state.run?.limbs);
+    analyze.hidden=Boolean(state.run?.limbs);
+    const method=review.expressions.method;
+    field("expression-note").textContent="Smile candidates require at least 150 ms of simultaneous mouth and eye-region evidence. "+
+      "AU6 method · "+method+". These signals are estimates. Positive lag means AU6 began later.";
+    try { scores=scoreReview(review,labels,state.cameraIntervals.length>0); }
+    catch(e) { scores={}; status(e.message+" This row was excluded from comparison.",true); }
+    const body=field("measure-rows");
+    body.replaceChildren();
+    for (const [k,title] of Object.entries(measures)) {
+      const row=body.insertRow(), s=scores[k], events=review.events[k], coverage=review.coverage[k];
+      row.dataset.active=String(k===selected);
+      const button=document.createElement("button");
+      button.className="table-action";
+      button.type="button";
+      button.textContent=title;
+      button.onclick=()=>{
+        selected=k;
+        for (const tr of body.rows) tr.dataset.active=String(tr===row);
+        detail();
+      };
+      row.insertCell().append(button);
+      row.insertCell().textContent=!coverage ? "—" : movement(k) ? events.length+" windows" :
+        seconds(totalMs(events));
+      row.insertCell().textContent=s?.pointOnly ? "Point" : s && !s.labels.length ? "na" :
+        s?.referenceMs!=null ? seconds(s.referenceMs)+(s.points.length ? " + point" : "") : "—";
+      row.insertCell().textContent=percent(s?.iou);
+      row.insertCell().textContent=percent(coverage/state.durationMs);
+    }
+    detail();
+  }
+  field("clinical-export").onclick=()=>exportCsv("clinical-intervals.csv",...eventCsv(review,scores,reference.value));
+  field("expression-export").onclick=()=>exportCsv("expression-frames.csv",...expressionCsv(state.track,review));
+  return {render,reset(){clear(); review=null; selected="smile";}};
+}

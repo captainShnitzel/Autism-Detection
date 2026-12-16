@@ -35,6 +35,7 @@ def recovery_models(model_path):
         running_mode=vision.RunningMode.IMAGE,
         min_face_detection_confidence=0.25,
         output_facial_transformation_matrixes=True,
+        output_face_blendshapes=True,
     )
 
     with vision.PoseLandmarker.create_from_options(
@@ -158,9 +159,10 @@ def _consensus(heads):
     ), "consistent"
 
 
-def recover_head(crop, retry, diagnostic=None):
+def recover_head(crop, retry, diagnostic=None, *, accepted_views=None):
     """Retry crops and report why individual views or the whole fit failed."""
     heads = []
+    views = []
     counts = dict(attempts=0, no_face=0, off_center=0, invalid_transform=0)
     scales = (1.0, 0.75, 1.25) if crop is not None else ()
 
@@ -216,6 +218,7 @@ def recover_head(crop, retry, diagnostic=None):
                 )
 
             heads.append(head)
+            views.append((scale, mirrored, result))
 
     estimate, reason = _consensus(heads)
     if crop is None:
@@ -231,4 +234,6 @@ def recover_head(crop, retry, diagnostic=None):
             usable=len(heads), yaws=[h.yaw_deg for h in heads],
             pitches=[h.pitch_deg for h in heads],
         )
+    if estimate is not None and accepted_views is not None:
+        accepted_views.extend(views)
     return estimate

@@ -18,5 +18,9 @@ projects/
 *.[aA][vV][iI]
 *.[mM][kK][vV]
 *.csv
+*.xlsx
+*.xls
+*.xlsm
+.pytest_cache/
 *.log
 private/

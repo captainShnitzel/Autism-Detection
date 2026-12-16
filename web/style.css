@@ -162,3 +162,18 @@ h1 small { font-size: .72rem; color: var(--muted); letter-spacing: 0; }
 #camera-error { color: #8b410d; font-size: .8rem; }
 
 .gpu-worker-panel iframe { width: 100%; height: 76px; border: 1px solid var(--line); border-radius: .4rem; background: white; }
+
+#clinical .panel-head, #clinical .button-row { flex-wrap: wrap; }
+#clinical input, #clinical select { min-width: 0; max-width: 100%; }
+#clinical #smile-label { flex: 1 1 10rem; }
+#clinical #coding-status:empty { display: none; }
+#clinical #coding-status[data-error="true"] { color: #8b410d; }
+#clinical .clinical-scroll { overflow-x: auto; margin: .25rem 0 .85rem; }
+#clinical table { font-variant-numeric: tabular-nums; }
+#clinical td, #clinical th { font-size: .79rem; padding: .52rem .65rem; }
+#clinical tr[data-active="true"] { background: #e5f4ef; }
+#clinical .interval-table { max-height: 15rem; }
+#clinical #clinical-detail { margin-top: .7rem; }
+#clinical th { white-space: nowrap; }
+#clinical .table-action { text-align: left; }
+#scene, #density { max-width: 100%; height: auto; }

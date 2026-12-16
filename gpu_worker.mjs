@@ -5,6 +5,9 @@ const send = result => socket.send(JSON.stringify(result));
 const status = text => { document.getElementById("status").textContent = text; };
 const fail = error => { if (socket.readyState === WebSocket.OPEN) { status(String(error)); send({error: String(error)}); } };
 const tasks = [];
+const expressionChannels = new Set([
+  "mouthSmileLeft", "mouthSmileRight", "cheekSquintLeft", "cheekSquintRight", "eyeBlinkLeft", "eyeBlinkRight",
+]);
 const retain = task => {
   if (socket.readyState !== WebSocket.OPEN) {
     task.close();
@@ -32,7 +35,7 @@ socket.onopen = async () => {
     const files = await FilesetResolver.forVisionTasks(new URL("wasm", location.href).href);
     const face = (runningMode, confidence = 0.5) => FaceLandmarker.createFromOptions(files, {
       baseOptions: {modelAssetPath: "face.task", delegate: "GPU"},
-      runningMode, outputFacialTransformationMatrixes: true,
+      runningMode, outputFacialTransformationMatrixes: true, outputFaceBlendshapes: true,
       minFaceDetectionConfidence: confidence,
     });
     const primary = retain(await face("VIDEO"));
@@ -74,6 +77,8 @@ socket.onopen = async () => {
           count: points?.length ?? 0,
           points: points ? ids.map(i => [i, points[i].x, points[i].y, points[i].z]) : [],
           matrix: matrix && Array.from(matrix),
+          blendshapes: result.faceBlendshapes?.[0]?.categories
+            ?.filter(c => expressionChannels.has(c.categoryName)).map(c => [c.categoryName, c.score]),
           ms: performance.now() - start,
         });
       } catch (error) {

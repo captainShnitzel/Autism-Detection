@@ -8,6 +8,7 @@ import cv2
 import mediapipe as mp
 import numpy as np
 
+from expressions import combine_expressions, expression_scores
 from mesh3d import capture
 from gaze_features import EYE_INDICES, follow_subject, measure_frame
 
@@ -125,6 +126,7 @@ def refine(path, samples, gaze, observations, indices, tracker, retry, gpu, prog
         old_head = forward.get("head")
         if old_head and abs(old_head["yaw_deg"] - obs.head.yaw_deg) > 25:
             forward["passes"] = "head_conflict"
+            forward["expression"] = None
             continue
         original = tuple(gaze[i][1:]) or None
         cropped = False
@@ -145,6 +147,8 @@ def refine(path, samples, gaze, observations, indices, tracker, retry, gpu, prog
             samples[i] = [t] + [v for k in indices for v in (round(points[k].x, 6), round(points[k].y, 6))]
             counts["reverseRecovered"] += int(source == "reverse")
         record = observations[i]
+        # An eye-only crop never supplies mouth or cheek scores.
+        combine_expressions(record, forward.get("expression"), expression_scores(result, "reverse"))
         record.update(passes=source, crop_fit=cropped, forward_direction=original,
                       backward_direction=direction, reverse_yaw=obs.head.yaw_deg)
         if source == "conflict":

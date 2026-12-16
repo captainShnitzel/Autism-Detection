@@ -1,4 +1,6 @@
 import argparse
+import base64
+from io import BytesIO
 import json
 import os
 import re
@@ -18,6 +20,9 @@ from projects import ProjectError, Projects, VIDEO_TYPES, file_identity
 
 WEB = Path(__file__).resolve().parent / "web"
 ASSETS = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/css"),
+          "/smiles.mjs": ("smiles.mjs", "text/javascript"),
+          "/clinical.mjs": ("clinical.mjs", "text/javascript"),
+          "/clinical-panel.mjs": ("clinical-panel.mjs", "text/javascript"),
           "/turns.mjs": ("turns.mjs", "text/javascript"),
           "/intervals.mjs": ("intervals.mjs", "text/javascript"),
           "/framescore.mjs": ("framescore.mjs", "text/javascript"),
@@ -82,6 +87,36 @@ class Analysis:
             self.states[project_id] = {"phase": "running", "passes": requested_passes(), "positionMs": 0, "percent": 0}
         threading.Thread(target=self.run, args=(project_id, path, identity), daemon=True).start()
         return self.status(project_id)
+
+    def add_movement(self, project_id):
+        """Keep the optional CPU pass separate from GPU timing and face tracking."""
+        path, _, identity = self.projects.video(project_id)
+        status = self.status(project_id)
+        with self.lock:
+            if self.active is not None or status["phase"] != "ready":
+                raise ProjectError("Complete gaze analysis before reviewing arm movement.", 409)
+            if "limbs" in status["summary"]:
+                return status["summary"]["limbs"]
+            self.active = project_id
+        try:
+            run = subprocess.run([sys.executable, str(WEB.parent / "limb_review.py"), str(path),
+                                  "--model", str(self.model.with_name("pose_landmarker_lite.task"))],
+                                 capture_output=True, encoding="utf-8", errors="replace")
+            if run.returncode:
+                raise ProjectError("Pose analysis failed. Check the local pose model and video.")
+            limbs = json.loads(run.stdout)
+            if identity != file_identity(path) or limbs["frames"] != status["summary"]["processed"]:
+                raise ProjectError("The motion pass did not match this recording.", 409)
+            summary = {**status["summary"], "limbs": limbs}
+            self.projects.save_track(project_id, summary, self.projects.track(project_id))
+            with self.lock:
+                self.states[project_id] = {"phase": "ready", "summary": summary}
+            return limbs
+        except (KeyError, ValueError) as exc:
+            raise ProjectError("Invalid movement analysis result.") from exc
+        finally:
+            with self.lock:
+                self.active = None
 
     def run(self, project_id, path, identity):
         def progress(position, percent):
@@ -204,6 +239,19 @@ class Handler(BaseHTTPRequestHandler):
             if isinstance(path, str):
                 path = path.strip().removeprefix('"').removesuffix('"')
             self.send_json(projects.open(path))
+        elif route == "/api/movement":
+            self.send_json(self.server.analysis.add_movement(project_id))
+        elif route == "/api/annotations":
+            # Only the workbook chosen in the tab is read. Never accept a path.
+            try:
+                from clinician_reference import read_workbook
+                data_bytes = base64.b64decode(data["workbook"], validate=True)
+                records = read_workbook(BytesIO(data_bytes))
+            except ValueError as exc:
+                raise ProjectError(str(exc)) from exc
+            except Exception as exc:
+                raise ProjectError("Choose a valid .xlsx clinician workbook.") from exc
+            self.send_json({"rows": list(records.items())})
         elif route == "/api/select":
             path = select_video()
             self.send_json(projects.open(path) if path else None)

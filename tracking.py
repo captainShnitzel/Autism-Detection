@@ -20,6 +20,7 @@ def full_frame_model(model_path, primary, use_gpu):
         base_options=mp.tasks.BaseOptions(model_asset_path=str(model_path)),
         running_mode=vision.RunningMode.IMAGE,
         min_face_detection_confidence=0.5,
+        output_face_blendshapes=True,
         output_facial_transformation_matrixes=True,
     )
     with vision.FaceLandmarker.create_from_options(options) as detector:

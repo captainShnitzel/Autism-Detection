@@ -117,6 +117,9 @@ class WebTask:
         matrix = result.get("matrix")
         return SimpleNamespace(
             face_landmarks=[points] if points else [],
+            face_blendshapes=[[SimpleNamespace(category_name=name, score=value)
+                               for name, value in result["blendshapes"]]]
+            if points and result.get("blendshapes") else [],
             # MediaPipe Web serializes the transformation in column-major order.
             facial_transformation_matrixes=[np.array(matrix).reshape(4, 4).T] if matrix else [],
         )

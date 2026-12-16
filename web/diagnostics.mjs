@@ -28,6 +28,7 @@ export const explanations = {
   eyes_unusable: "Neither eye passed the geometry checks",
   eyes_disagree: "Eye estimates disagree",
   binocular: "Two usable eyes",
+  crop_binocular: "Two eyes from agreeing body-centered face crops",
   monocular: "One usable eye",
   eye_direction: "Eye and head direction",
   angle_boundary: "Direction near the decision boundary",
@@ -71,6 +72,7 @@ const cropLabels = {
   yaw_spread: "Crop yaw spread exceeds 15°", pitch_spread: "Crop pitch spread exceeds 20°",
 };
 const passLabels = {
+  crop_pair: "Binocular estimate from matching crop views",
   both: "Gaze from both passes", forward: "Gaze from forward pass", reverse: "Gaze from reverse pass",
   conflict: explanations.pass_conflict, head_conflict: explanations.head_conflict,
 };

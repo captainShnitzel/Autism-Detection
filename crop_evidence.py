@@ -1,0 +1,84 @@
+"""Recover a small face from accepted body-localized views, after full-frame fitting."""
+from dataclasses import asdict
+from math import hypot, isfinite
+
+import numpy as np
+
+from expressions import expression_scores
+from gaze_features import measure_frame
+
+
+def paired_view(views, body, width, height, indices):
+    """The two views share pixels. Their agreement is a consistency check only."""
+    if not body or (body.min_visibility or 0) < .65:
+        return None
+    normal = next(((s, r) for s, flip, r in views if not flip), None)
+    mirror = next(((s, r) for s, flip, r in views if flip), None)
+    if normal is None or mirror is None:
+        return None
+    span = body.torso_px * .7 if body.crop_basis == "torso" and body.torso_px else body.shoulder_span_px
+    signals = []
+    for scale, result in (normal, mirror):
+        pts = result.face_landmarks[0]
+        if len(pts) < 478:
+            return None
+        factor = span / (128 * scale)
+        matrix = np.asarray(result.facial_transformation_matrixes[0])
+        obs, direction = measure_frame(0, pts, matrix, 256, 256)
+        if not direction or not obs.eyes or obs.eyes.eyes_used != 2:
+            return None
+        if any(eye.width_px * factor < 8 or eye.opening < .14 or eye.lid_error > .035
+               for eye in (obs.left, obs.right)):
+            return None
+        signals.append((obs, direction, factor, expression_scores(result, "crop_pair")))
+    (obs, a, factor, exp), (_, b, _, mirrored) = signals
+    if hypot(a[0]+b[0], a[1]-b[1]) > 10:
+        return None
+    # The inverse of head_crop and the zoom around (128, 128).
+    pts = normal[1].face_landmarks[0]
+    coords = [round(center + (p-.5)*256*factor/size, 6)
+              for i in indices for center, p, size in
+              ((body.center_x, pts[i].x, width), (body.center_y, pts[i].y, height))]
+    if not all(isfinite(v) and 0 <= v <= 1 for v in coords):
+        return None
+    if exp and mirrored:
+        for channel in ("smile", "cheek", "blink"):
+            for side, opposite in (("Left","Right"), ("Right","Left")):
+                k = channel+side
+                other = mirrored[channel+opposite]
+                if abs(exp[k]-other) > .35:
+                    exp = None
+                    break
+                exp[k] = round((exp[k]+other)/2,6)
+            if exp is None:
+                break
+    else:
+        exp = None
+    eyes = {k: asdict(getattr(obs,k)) for k in ("left","right","eyes")}
+    for side in ("left","right"):
+        eyes[side]["width_px"] = round(eyes[side]["width_px"] * factor, 2)
+    return dict(**eyes, expression=exp, coordinates=coords, direction=[
+        round((a[0]-b[0])/2,2), round((a[1]+b[1])/2,2)])
+
+
+def apply_crop_evidence(observations, gaze, samples):
+    """Never mix a crop camera with the 3D camera fit or replace an accepted full view."""
+    count = 0
+    for o, row, points in zip(observations, gaze, samples):
+        signal = o.pop("_paired", None)
+        if (not signal or len(row) != 1 or len(points) != 1 or
+                o.get("passes") not in (None, "missing") or o["reason"] != "profile_consensus" or
+                (o.get("head") or {}).get("source") != "profile_retry" or
+                o.get("tracking", {}).get("crop", {}).get("status") != "accepted"):
+            continue
+        if o.get("reverse_yaw") is not None and abs(o["reverse_yaw"] - o["head"]["yaw_deg"]) > 12:
+            continue
+        row.extend(signal["direction"])
+        points.extend(signal["coordinates"])
+        for key in ("eyes", "left", "right"):
+            o[key] = signal[key]
+        o["expression"] = o.get("expression") or signal["expression"]
+        o.update(passes="crop_pair", reason="crop_binocular")
+        o["tracking"]["paired_crop"] = True
+        count += 1
+    return count

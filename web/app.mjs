@@ -1,3 +1,4 @@
+import {installClinicalPanel} from "./clinical-panel.mjs";
 import {endReasons, rollingRate, summarize, timecode} from "./metrics.mjs";
 import {drawEyeOverlay, drawTimeline, timeAtPointer} from "./charts.mjs";
 import {parseFrameLabels, scoreFrames, prediction} from "./framescore.mjs";
@@ -22,6 +23,7 @@ const state = {
   run: null, scores: null, durationMs: 0, track: null, result: null, ratePoints: [],
 };
 
+const clinic = installClinicalPanel({field, state, reference, request, seekButton, exportCsv, syncControls});
 const currentMs = () => Math.round((video.currentTime || 0) * 1000);
 const seconds = ms => (ms / 1000).toFixed(3);
 const rateText = rate => rate === null ? "—" : rate.toFixed(2);
@@ -238,6 +240,7 @@ function renderResults() {
            sideTurns:field("side-turns").checked, reviewLids:field("review-lids").checked, partialDown:field("partial-down").checked, supportedGapsOnly:field("recover").value==="supported",
            enhancedMotion:true, cameraIntervals:state.cameraIntervals}) : null;
   state.result = result;
+  clinic.render();
   const eventRows = field("event-rows");
   const intervalRows = field("interval-rows");
   eventRows.replaceChildren();
@@ -322,6 +325,7 @@ function renderResults() {
         (run.conflicts ?? 0) + " conflicts · " + (run.cropFits ?? 0) + " binocular crop fits",
       "Stable binocular time toward reference " + seconds(result.focus.reduce((n,s)=>n+s.endMs-s.startMs,0)) + " s",
       "Eye geometry uses 21 points per eye",
+      (run.pairedCropFrames ?? 0) + " binocular estimates recovered from matching crops",
       "Head measurements " + percentage(headed, run.processed),
       states.filter(s => s === "redetected").length + " heads recovered by full-frame retry",
       inferredHeads + " interpolated head poses for display only",
@@ -511,6 +515,7 @@ function showProject(project) {
   syncGpuWorker(null);
   video.pause();
   state.project = project;
+  clinic.reset();
   applyPreset(false, false, true);
   field("camera-intervals").value="";
   field("camera-error").textContent="";

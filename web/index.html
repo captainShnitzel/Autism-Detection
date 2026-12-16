@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Gaze Review v0.1.24</title>
+  <title>Gaze Review v0.1.25</title>
   <link rel="stylesheet" href="/style.css">
   <script type="module" src="/app.mjs"></script>
 </head>
 <body>
   <header class="page-header">
-    <h1>Gaze Review <small>v0.1.24</small></h1>
+    <h1>Gaze Review <small>v0.1.25</small></h1>
     <div class="open-actions">
       <form id="path-form" class="path-form">
         <input id="source-path" aria-label="Local video path" placeholder="Paste a local video path" autocomplete="off" spellcheck="false" required>
@@ -70,12 +70,12 @@
             <details id="scene-panel"><summary>Inspect 3D model</summary>
               <p id="fit-detail" class="muted"></p>
               <p>Head template in blue, fitted spheres in mint, eye rays in pink and camera axis in white. Eye rays precede pixel correction, camera calibration and downward inference.</p>
-              <canvas id="scene" width="520" height="330" style="max-width:100%;height:auto" aria-label="Rotatable face and eye model"></canvas>
+              <canvas id="scene" width="520" height="330" aria-label="Rotatable face and eye model"></canvas>
               <label>Rotate view <input id="orbit" type="range" min="-100" max="100" value="45"></label>
             </details>
             <details><summary>Gaze direction heatmap</summary>
               <p>Camera at center. Yaw ±60°, pitch ±45°, up is positive. Each square covers 2° × 2°. Yellow indicates the longest dwell, cyan shorter. Uncertain and simulated directions are excluded.</p>
-              <canvas width="360" height="270" id="density" style="max-width:100%;height:auto" aria-label="Time spent by estimated gaze angle"></canvas>
+              <canvas width="360" height="270" id="density" aria-label="Time spent by estimated gaze angle"></canvas>
             </details>
             <p id="timing-stats" class="muted"></p>
             <p id="device-detail" class="muted"></p>
@@ -85,6 +85,42 @@
               <button id="export-run" type="button" class="secondary" disabled>Performance CSV</button>
             </div>
           </details>
+        </section>
+
+        <section class="panel" id="clinical" hidden aria-labelledby="clinical-title">
+          <div class="panel-head"><h2 id="clinical-title">Clinician review</h2>
+            <button id="movement-run" class="secondary" type="button">Analyze arm movement</button>
+          </div>
+          <p id="expression-note" class="panel-note muted"></p>
+          <div class="compare-form">
+            <div class="button-row">
+              <input hidden id="workbook" type="file" accept=".xlsx">
+              <button class="secondary" type="button" id="workbook-open">Load coding sheet</button>
+              <select aria-label="Select workbook video" id="workbook-row" hidden></select>
+              <button class="secondary" type="button" id="workbook-clear" hidden>Clear labels</button>
+            </div>
+            <div class="button-row">
+              <label for="smile-label">Overall smile times (s)</label>
+              <input id="smile-label" type="text" placeholder="0.5-2, 5-6 or na" autocomplete="off">
+              <button class="secondary" type="button" id="smile-apply">Compare</button>
+            </div>
+            <p class="muted" id="coding-status" role="status"></p>
+          </div>
+          <div class="clinical-scroll"><table id="clinical-measures">
+            <thead><tr><th>Measure</th><th>Estimate</th><th>Manual</th><th>Time IoU</th><th>Coverage</th></tr></thead>
+            <tbody id="measure-rows"></tbody>
+          </table></div>
+          <p class="muted panel-note">Select a measure to inspect times. Time IoU divides shared positive time by all positive time from either source. A dash indicates unavailable or unscored data.</p>
+          <div class="panel-head"><h2 id="detail-heading">Combined smile candidate</h2></div>
+          <div class="interval-table"><table>
+            <thead><tr><th>Source</th><th>Start</th><th>End</th><th>Span</th><th>Detail</th></tr></thead>
+            <tbody id="clinical-rows"></tbody>
+          </table></div>
+          <p class="panel-note muted" id="clinical-detail"></p>
+          <div class="button-row export-actions">
+            <button type="button" class="secondary" id="clinical-export">Clinical intervals CSV</button>
+            <button type="button" class="secondary" id="expression-export">Expression frames CSV</button>
+          </div>
         </section>
 
         <section class="panel timeline-panel" aria-labelledby="timeline-title">
