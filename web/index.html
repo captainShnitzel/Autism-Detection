@@ -60,13 +60,14 @@
             <div class="lane-grid">
               <div class="lane-names"><span>Gaze</span><span>Smile</span></div>
               <div class="lane-plot">
-                <canvas id="review-lanes" aria-label="Gaze and smile timeline. Click a triangle to seek to a disengagement or use the playhead slider."></canvas>
+                <canvas id="review-lanes" aria-label="Gaze, mouth activity and combined smile timeline. Click a triangle to seek to a disengagement or use the playhead slider."></canvas>
                 <span id="lane-position"></span>
               </div>
             </div>
             <div class="legend muted">
               <span class="legend-toward">Toward target</span><span class="legend-away">Away</span>
-              <span class="legend-smile">Possible smile</span><span class="legend-absent">No smile detected</span>
+              <span class="legend-mouth">Mouth only</span><span class="legend-smile">Combined smile</span>
+              <span class="legend-absent">No smile detected</span>
               <span class="legend-uncertain">Uncertain</span>
               <span class="legend-disengagement">Disengagement</span>
             </div>
@@ -145,7 +146,7 @@
             <tbody id="measure-rows"></tbody>
           </table></div>
           <p class="muted panel-note">Select a measure to inspect times. Time IoU divides shared positive time by all positive time from either source. A dash indicates unavailable or unscored data.</p>
-          <div class="panel-head"><h2 id="detail-heading">Possible smile</h2></div>
+          <div class="panel-head"><h2 id="detail-heading">Combined smile</h2></div>
           <div class="interval-table"><table>
             <thead><tr><th>Source</th><th>Start</th><th>End</th><th>Span</th><th>Detail</th></tr></thead>
             <tbody id="clinical-rows"></tbody>
@@ -241,7 +242,7 @@
             <dl class="metrics behavior-metrics">
               <div><dt>Toward target / valid min</dt><dd id="toward-per-minute">—</dd></div>
               <div><dt>Returns / valid min</dt><dd id="returns-per-minute">—</dd></div>
-              <div><dt>Possible smile time</dt><dd id="smile-duration">—</dd></div>
+              <div><dt>Combined smile time</dt><dd id="smile-duration">—</dd></div>
               <div><dt>Scorable for smile</dt><dd id="smile-coverage">—</dd></div>
             </dl>
             <div class="action-stats">

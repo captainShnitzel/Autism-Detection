@@ -78,9 +78,15 @@ test("summary, detailed events, frames and player use the same track and separat
   assert.equal(summary.gaze_returns,null);
   assert.equal(summary.coactivation_proportion,1);
   assert.equal(summary.joint_valid_ms,1950);
+  assert.equal(summary.mouth_only_ms,450);
+  assert.equal(summary.possible_smile_ms,500);
   const events=asObject(eventCsv(review,{},"camera"));
   assert.equal(events.find(r=>r.measure==="au12").au12_with_au6,true);
   const frames=asObject(expressionCsv(clip,review));
   assert.equal(frames[2].combined_candidate,null);
+  assert.equal(frames[2].display_state,"Smile uncertain");
+  assert.equal(frames.filter(f=>f.display_state==="Mouth activity").length,9);
+  assert.equal(frames.filter(f=>f.display_state==="Combined smile").length,10);
+  assert.equal(frames[21].display_state,"No smile detected");
   assert.equal(frames.filter(f=>f.combined_candidate).length,10);
 });

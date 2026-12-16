@@ -7,6 +7,26 @@ export const expressionSettings = Object.freeze({
   maxPassDelta: .35, minBaseline: 30, maxRiseMs: 600,
 });
 
+// Frame display is separate from the two action detectors. A null overlap
+// means one region was unscorable, even if the other action was confirmed.
+export function expressionState(frame) {
+  if (frame?.smile == null) return "uncertain";
+  if (frame.smile) return "smiling";
+  return frame.au12 ? "mouth" : "absent";
+}
+
+export const expressionLabels = Object.freeze({
+  mouth: "Mouth activity", smiling: "Combined smile",
+  absent: "No smile detected", uncertain: "Smile uncertain",
+});
+
+// Count only the measured part of a mouth event outside AU6. Splitting
+// one mouth event around an overlap must not inflate the event count.
+export function mouthOnlyMs({frames, jointMs}) {
+  if (!jointMs) return null;
+  return frames.reduce((ms, f) => ms + (expressionState(f) === "mouth" ? f.end - f.time : 0), 0);
+}
+
 const mean = (a, b) => (a+b)/2;
 const score = n => Number.isFinite(n) && n>=0 && n<=1;
 function quantile(values, q) {

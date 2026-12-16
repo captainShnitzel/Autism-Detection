@@ -2,7 +2,7 @@ import {departureMarker, drawEyeOverlay, laneLayout, paintReviewLanes, reviewCol
 import {clipSummary, reviewLabels} from "./overlay.mjs";
 
 const backgrounds = {
-  toward:"#0b514b", away:"#8b410d", uncertain:"#37465c", smiling:"#604194", absent:"#273447",
+  toward:"#0b514b", away:"#8b410d", uncertain:"#37465c", mouth:"#165789", smiling:"#604194", absent:"#273447",
 };
 
 function png(canvas) {
@@ -27,7 +27,7 @@ function panel(canvas, width, height, unit) {
 
 function drawSummary(canvas, result, unit, margin) {
   const rows = clipSummary(result);
-  const pad = unit * .018, line = unit * .038;
+  const pad = unit * .018, line = unit * .034;
   const width = Math.round(unit * .43);
   const ctx = panel(canvas, width, Math.ceil(line * (rows.length + .85)), unit);
   for (const [i, [kind, label, value]] of rows.entries()) {
@@ -51,7 +51,7 @@ function drawSummary(canvas, result, unit, margin) {
 }
 
 function drawKey(ctx, width, y, unit) {
-  const items = [["toward", "Toward"], ["away", "Away"], ["smiling", "Possible smile"],
+  const items = [["toward", "Toward"], ["away", "Away"], ["mouth", "Mouth only"], ["smiling", "Combined smile"],
     ["absent", "No smile"], ["uncertain", "Uncertain"], ["disengagement", "Disengagement"]];
   const size = unit * .022, symbol = size * .78;
   ctx.font = font(size, 500);

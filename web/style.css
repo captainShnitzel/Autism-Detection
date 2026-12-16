@@ -85,6 +85,7 @@ button:focus-visible, select:focus-visible, input:focus-visible, canvas:focus-vi
 .review-labels output { padding: .35em .65em; border-radius: .4em; background: #37465c; }
 .review-labels [data-kind="toward"] { background: #0b514b; }
 .review-labels [data-kind="away"] { background: #8b410d; }
+.review-labels [data-kind="mouth"] { background: #165789; }
 .review-labels [data-kind="smiling"] { background: #604194; }
 .review-labels [data-kind="absent"] { background: #273447; }
 #position-plot { display: block; background: #142034; width: 100%; aspect-ratio: 16/7; }
@@ -98,6 +99,7 @@ button:focus-visible, select:focus-visible, input:focus-visible, canvas:focus-vi
   box-shadow: 0 0 0 1px white; pointer-events: none; transform: translateX(-50%);
 }
 #review-strip .legend { font-size: .75rem; padding: .4rem 0 0 3.2rem; }
+.legend-mouth::before { background: #288acc; }
 .legend-smile::before { background: #7955af; }
 .legend-absent::before { background: #edf1f5; box-shadow: inset 0 0 0 1px #ccd3df; }
 #gaze-settings > summary { padding-top: 0; padding-bottom: .9rem; }

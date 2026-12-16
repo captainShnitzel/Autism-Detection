@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {trackEngagement} from "../web/engagement.mjs";
-import {clipSummary} from "../web/overlay.mjs";
+import {clipSummary, reviewLabels} from "../web/overlay.mjs";
 import {paintReviewLanes, reviewColors, reviewTimeAtPointer} from "../web/charts.mjs";
 
 function review(allowRecovery = true) {
@@ -68,9 +68,35 @@ test("a triangle seeks to the exact departure while either band seeks freely", (
 
 test("clip summary separates returns from disengagements and uses overlap events for smiles", () => {
   const result = review();
-  assert.deepEqual(clipSummary(result).map(row=>row[2]), ["00:02.000","0.7 s","2","2","1 · 0.4 s"]);
+  assert.deepEqual(clipSummary(result).map(row=>row[2]), ["00:02.000","0.7 s","2","2","0.0 s","1 · 0.4 s"]);
   result.expressions.smile = [];
   assert.equal(clipSummary(result).at(-1)[2], "0 · 0.0 s");
   result.observableMs = result.expressions.jointMs = 0;
-  assert.deepEqual(clipSummary(result).slice(1).map(row=>row[2]), ["—","—","—","—"]);
+  assert.deepEqual(clipSummary(result).slice(1).map(row=>row[2]), ["—","—","—","—","—"]);
+});
+
+test("mouth activity, overlap and uncertainty stay distinct in labels, both timelines and totals", () => {
+  const result = review();
+  result.expressions = {
+    frames:[
+      {time:0,end:150,au12:true,au6:false,smile:false},
+      {time:150,end:400,au12:true,au6:false,smile:false},
+      {time:400,end:900,au12:true,au6:true,smile:true},
+      {time:900,end:1000,au12:true,au6:false,smile:null},
+      {time:1000,end:1400,au12:true,au6:false,smile:false},
+      {time:1400,end:1600,au12:false,au6:true,smile:false},
+      {time:1600,end:1800,au12:false,au6:false,smile:false},
+    ],
+    jointMs:1700, smile:[{startMs:400,endMs:900}],
+  };
+  const at = ms => reviewLabels(result, ms)[1].text;
+  assert.deepEqual([399,400,899,900,1000,1400,1600,1800].map(at), [
+    "Mouth activity","Combined smile","Combined smile","Smile uncertain",
+    "Mouth activity","No smile detected","No smile detected","Smile uncertain",
+  ]);
+  assert.deepEqual(paint(result).bands.slice(-4), [
+    [reviewColors.mouth,0,30,200,15], [reviewColors.smiling,200,30,250,15],
+    [reviewColors.mouth,500,30,200,15], [reviewColors.absent,700,30,200,15],
+  ]);
+  assert.deepEqual(clipSummary(result).slice(-2).map(row=>row[2]), ["0.8 s","1 · 0.5 s"]);
 });

@@ -2,6 +2,7 @@ import {gazeAt} from "./gaze.mjs";
 import {gazeSummary} from "./gaze-summary.mjs";
 import {totalMs} from "./clinical.mjs";
 import {timecode} from "./metrics.mjs";
+import {expressionLabels, expressionState, mouthOnlyMs} from "./smiles.mjs";
 
 // Whole-clip values are independent of the current playhead. A missing
 // observation window must stay distinguishable from zero detections.
@@ -14,7 +15,8 @@ export function clipSummary(result) {
     ["toward", "Toward target", validMs ? seconds(towardMs) : "—"],
     ["returns", "Gaze returns", validMs ? String(returns) : "—"],
     ["disengagement", "Disengagements", validMs ? String(result.events.length) : "—"],
-    ["smiling", "Possible smiles", jointMs ? smile.length + " · " + seconds(totalMs(smile)) : "—"],
+    ["mouth", "Mouth only", jointMs ? seconds(mouthOnlyMs(result.expressions)) : "—"],
+    ["smiling", "Combined smiles", jointMs ? smile.length + " · " + seconds(totalMs(smile)) : "—"],
   ];
 }
 
@@ -34,16 +36,11 @@ export function frameAt(frames, ms) {
 const gazeLabels = {
   toward: "Gaze toward target", away: "Gaze away", uncertain: "Gaze uncertain",
 };
-const smileLabels = {
-  smiling: "Possible smile", absent: "No smile detected", uncertain: "Smile uncertain",
-};
-
 export function reviewLabels(result, ms) {
   const span = gazeAt(result.spans, ms);
   const gazeFrame = frameAt(result.frames, ms);
   const gaze = span && span.startMs <= ms && ms < span.endMs && !gazeFrame?.inferred
     ? span.kind : "uncertain";
-  const value = frameAt(result.expressions?.frames, ms)?.smile;
-  const smile = value === true ? "smiling" : value === false ? "absent" : "uncertain";
-  return [{kind:gaze, text:gazeLabels[gaze]}, {kind:smile, text:smileLabels[smile]}];
+  const smile = expressionState(frameAt(result.expressions?.frames, ms));
+  return [{kind:gaze, text:gazeLabels[gaze]}, {kind:smile, text:expressionLabels[smile]}];
 }

@@ -1,11 +1,12 @@
 import {timecode} from "./metrics.mjs";
 import {unitVector} from "./motion.mjs";
+import {expressionState} from "./smiles.mjs";
 
 const left = 43;
 const right = 12;
 export const reviewColors = {
   toward: "#338b80", away: "#d18438", uncertain: "#c2cad4",
-  smiling: "#7955af", absent: "#edf1f5", disengagement: "#ed455d",
+  mouth: "#288acc", smiling: "#7955af", absent: "#edf1f5", disengagement: "#ed455d",
 };
 
 export function departureMarker(ctx, x, tip, size) {
@@ -394,13 +395,14 @@ export function paintReviewLanes(ctx, result, width, height) {
   // Draw contiguous runs together to avoid seams and sub-pixel dropouts.
   let run;
   const paint = () => {
-    if (run?.smile != null) band(run.start, run.end, lower, run.smile ? reviewColors.smiling : reviewColors.absent);
+    if (run && run.kind !== "uncertain") band(run.start, run.end, lower, reviewColors[run.kind]);
   };
-  for (const {time, end, smile} of result.expressions.frames) {
-    if (run?.end === time && run.smile === smile) run.end = end;
+  for (const frame of result.expressions.frames) {
+    const kind = expressionState(frame);
+    if (run?.end === frame.time && run.kind === kind) run.end = frame.end;
     else {
       paint();
-      run = {start:time, end, smile};
+      run = {start:frame.time, end:frame.end, kind};
     }
   }
   paint();

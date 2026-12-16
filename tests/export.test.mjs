@@ -35,18 +35,20 @@ test("gaze stays above smile at fixed coordinates through all status changes", t
   const {positions, labels} = canvasStub(t);
   const render = overlayRenderer([576,1024], {
     ...result,
-    spans:[{startMs:0,endMs:40,kind:"toward"}, {startMs:40,endMs:80,kind:"away"}],
-    expressions:{...result.expressions, frames:[{time:0,end:40,smile:false}, {time:40,end:80,smile:true}]},
+    spans:[{startMs:0,endMs:40,kind:"toward"}, {startMs:40,endMs:120,kind:"away"}],
+    expressions:{...result.expressions, frames:[{time:0,end:40,smile:false},
+      {time:40,end:80,au12:true,au6:false,smile:false}, {time:80,end:120,smile:true}]},
   });
   labels.length = positions.length = 0;
-  const corners = [0,40,80].map(ms=>render(ms)[2].slice(0,2));
-  assert.deepEqual(corners, [corners[0],corners[0],corners[0]]);
-  assert.deepEqual(labels, ["Gaze toward target","No smile detected","Gaze away","Possible smile",
-    "Gaze uncertain","Smile uncertain"]);
+  const corners = [0,40,80,120].map(ms=>render(ms)[2].slice(0,2));
+  for (const corner of corners) assert.deepEqual(corner, corners[0]);
+  assert.deepEqual(labels, ["Gaze toward target","No smile detected","Gaze away","Mouth activity",
+    "Gaze away","Combined smile","Gaze uncertain","Smile uncertain"]);
   assert.equal(positions[0][0], positions[1][0]);
   assert.ok(positions[0][1] < positions[1][1]);
   assert.deepEqual(positions.slice(2,4), positions.slice(0,2));
-  assert.deepEqual(positions.slice(4), positions.slice(0,2));
+  assert.deepEqual(positions.slice(4,6), positions.slice(0,2));
+  assert.deepEqual(positions.slice(6), positions.slice(0,2));
 });
 
 test("MP4 tracking is opt-in and drawn below the labels only on measured frames", t => {
@@ -77,7 +79,7 @@ test("portrait and landscape MP4s fit the summary, labels, timeline and cursor w
   for (const size of [[576,1024],[1920,1080],[160,90]]) {
     labels.length = 0;
     const draw = overlayRenderer(size, review);
-    assert.ok(["Full clip","Gaze","Smile","Disengagement","Possible smiles"].every(s=>labels.includes(s)));
+    assert.ok(["Full clip","Gaze","Smile","Disengagement","Mouth only","Combined smiles"].every(s=>labels.includes(s)));
     labels.length = 0;
     const [ms, summary, badges, strip, cursor] = draw(0);
     assert.equal(ms, 0);
@@ -93,7 +95,7 @@ test("portrait and landscape MP4s fit the summary, labels, timeline and cursor w
     assert.ok(strip[1]>height*.83 && images.get(strip[2]).w >= width*.95);
     assert.ok(cursor[1] > strip[1] && cursor[1]+images.get(cursor[2]).h < strip[1]+images.get(strip[2]).h);
     assert.deepEqual(labels, reviewLabels(review, 0).map(label=>label.text));
-    assert.deepEqual(labels, ["Gaze uncertain","Possible smile"]);
+    assert.deepEqual(labels, ["Gaze uncertain","Combined smile"]);
     assert.deepEqual(strokes, []);
   }
 });

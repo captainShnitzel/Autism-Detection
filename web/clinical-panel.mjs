@@ -114,7 +114,7 @@ export function installClinicalPanel({field,state,reference,request,seekButton,e
     if (!review.coverage[selected]) notes.push("No usable observations. This measure is unscored.");
     if (selected==="gaze" && state.cameraIntervals.length) notes.push("Clear calibration windows for an independent full-clip comparison.");
     if (selected==="synchrony" || selected==="smile")
-      notes.push("Smile and AU overlap use the same estimated times with separate manual labels.");
+      notes.push("Combined smile and AU overlap use the same estimated times with separate manual labels.");
     if (selected==="smile" && labels.smile==null) notes.push("An independent overall smile annotation is needed to score this estimate.");
     if (movement(selected)) notes.push("Review wrist motion in the video. The windows cannot establish intent. Coverage requires at least one visible arm.");
     if (score?.matches) notes.push(score.matches.tp+" matched, "+score.matches.fp+" extra and "+
@@ -154,8 +154,9 @@ export function installClinicalPanel({field,state,reference,request,seekButton,e
     renderSummary(review.summary);
     analyze.hidden=Boolean(state.run?.limbs);
     const method=review.expressions.method;
-    field("expression-note").textContent="A possible smile marks the time when confirmed mouth and cheek actions overlap. "+
-      "Missing evidence stays uncertain. AU6 method · "+method+". Positive lag means AU6 began later.";
+    field("expression-note").textContent="Blue marks mouth activity (AU12) without cheek activity (AU6). "+
+      "Purple marks a combined smile when the two overlap. Missing evidence stays uncertain. "+
+      "AU6 method · "+method+". Positive lag means AU6 began later.";
     try { scores=scoreReview(review,labels,state.cameraIntervals.length>0); }
     catch(e) { scores={}; status(e.message+" This row was excluded from comparison.",true); }
     const body=field("measure-rows");
