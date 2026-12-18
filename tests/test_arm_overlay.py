@@ -1,5 +1,7 @@
 """Arm overlay tests use synthetic poses and a stub worker."""
 import json
+import time
+import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -72,7 +74,7 @@ class OverlayTests(unittest.TestCase):
         times = [0, 600, 680, 720]
         converted.return_value = [(t, np.zeros((300, 480, 3), np.uint8)) for t in times]
         joints = {}
-        rows = list(_frames(SimpleNamespace(start_time=0), new_detector,
+        rows = list(_frames(SimpleNamespace(start_time=0, duration=800000), new_detector,
                             [0, 0, 1, 1], [.45, .1, .55, .3], joints))
         self.assertEqual([t for t, _ in rows], times)
         self.assertEqual(list(joints), ["720"])
@@ -80,7 +82,7 @@ class OverlayTests(unittest.TestCase):
 
     @patch("limb_review._track")
     def test_overlay_times_respect_irregular_pts_and_tracking_breaks(self, track):
-        def samples(video, model, body, head, joints):
+        def samples(video, model, body, head, joints, *args):
             joints.update({"0": [None, [[.55, .5], [.65, .45], None]],
                            "50": [None, [[.55, .5], [.65, .45], None]]})
             return [(0, {}), (30, {}), (50, {}), (400, {})], 470
@@ -94,7 +96,7 @@ class OverlayTests(unittest.TestCase):
         json.dumps(result, allow_nan=False)
 
     @patch("app.file_identity", return_value=(8, 1))
-    @patch("app.subprocess.run")
+    @patch("app.arm_worker.run")
     def test_old_cache_and_changed_region_refresh_only_arms(self, worker, identity):
         projects = Mock()
         projects.read.return_value = {"analysis": None}
@@ -104,18 +106,74 @@ class OverlayTests(unittest.TestCase):
         summary = {"processed": 2, "sceneRun": {"saved": True}, "limbs": {"frames": 2}}
         analysis.states["clip"] = {"phase": "ready", "summary": summary}
         result = {"overlayVersion": OVERLAY_VERSION, "frames": 2, "joints": {}}
-        worker.return_value = SimpleNamespace(returncode=0, stdout=json.dumps(result))
-        self.assertEqual(analysis.add_movement("clip"), result)
-        self.assertEqual(analysis.add_movement("clip"), result)
+        worker.side_effect = [result.copy(), {**result, "body":[0,.1,.9,1], "head":[.1,.2,.6,.55]},
+                              {**result, "frames": 1}]
+        def run(args):
+            analysis.start_movement("clip", args)
+            for _ in range(100):
+                state = analysis.movement_status("clip")
+                if state["phase"] != "running":
+                    return state
+                time.sleep(.01)
+            self.fail("Arm pass did not finish")
+
+        first = run({})
+        self.assertEqual(first["phase"], "ready")
+        self.assertEqual(first["result"]["frames"], 2)
+        self.assertTrue(run({})["cached"])
         self.assertEqual(worker.call_count, 1)
-        projects.save_track.assert_called_once_with("clip", {**summary, "limbs": result}, b"face track")
+        projects.save_track.assert_called_once_with("clip", {**summary, "limbs": first["result"]}, b"face track")
         areas = {"body": [0, .1, .9, 1], "head": [.1, .2, .6, .55]}
-        worker.return_value.stdout = json.dumps({**result, **areas})
-        analysis.add_movement("clip", areas)
+        self.assertEqual(run(areas)["phase"], "ready")
         self.assertEqual(worker.call_count, 2)
-        self.assertIn("--head", worker.call_args.args[0])
-        worker.return_value.stdout = json.dumps({**result, "frames": 1})
-        with self.assertRaises(ProjectError):
-            analysis.add_movement("clip")
+        self.assertEqual(worker.call_args.args[2:4], (areas["body"], areas["head"]))
+        self.assertTrue(run({"automatic": True})["cached"])
+        self.assertEqual(run({})["phase"], "error")
         self.assertEqual(projects.save_track.call_count, 2)
-        self.assertIsNone(analysis.active)
+        self.assertIsNone(analysis.motion_active)
+        with self.assertRaises(ProjectError):
+            analysis.start_movement("clip", {"body": areas["body"]})
+
+    @patch("app.file_identity", return_value=(8, 1))
+    @patch("app.arm_worker.run")
+    def test_simultaneous_progress_and_arms_finish_before_face(self, worker, _):
+        projects = Mock()
+        projects.read.return_value = {"analysis": None}
+        projects.video.return_value = (Path("fixture.mp4"), 8, (8, 1))
+        projects.track.return_value = b"current"
+        analysis = Analysis(projects, Path("model.task"))
+        analysis.states["p"] = {"phase":"running", "percent":27}
+        analysis.active = "p"
+        called, release = threading.Event(), threading.Event()
+
+        def track(path, model, body, head, origin, progress, discover):
+            progress({"percent":53})
+            called.set()
+            release.wait(2)
+            return {"frames": 15, "joints": {}}
+
+        worker.side_effect = track
+        analysis.start_movement("p", {"automatic":True})
+        self.assertTrue(called.wait(2))
+        self.assertEqual(analysis.start_movement("p", {})["percent"], 53)
+        self.assertEqual(analysis.status("p")["percent"], 27)
+        self.assertTrue(worker.call_args.args[-1])
+        release.set()
+        for _ in range(150):
+            if analysis.movement_status("p")["percent"] == 99:
+                break
+            time.sleep(.01)
+        self.assertEqual(analysis.movement_status("p")["percent"], 99)
+        projects.save_track.assert_not_called()
+        with analysis.finished:
+            analysis.states["p"] = {"phase":"ready","summary":{"processed":15, "marker":1}}
+            analysis.active = None
+            analysis.finished.notify_all()
+        for _ in range(100):
+            if analysis.motion_active is None:
+                break
+            time.sleep(.01)
+        self.assertEqual(analysis.movement_status("p")["phase"], "ready")
+        self.assertEqual(analysis.status("p")["summary"]["marker"], 1)
+        self.assertEqual(projects.save_track.call_count, 1)
+        self.assertEqual(worker.call_count, 1)

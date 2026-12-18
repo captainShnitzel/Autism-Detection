@@ -45,6 +45,7 @@
             <div id="review-labels" class="review-labels" hidden>
               <output id="gaze-label" aria-live="off"></output>
               <output id="smile-status" aria-live="off"></output>
+              <output id="arm-label" aria-live="off" hidden></output>
             </div>
             <p id="empty-video" class="empty-video">Open a local video to start a review.</p>
           </div>
@@ -67,7 +68,7 @@
             <div class="legend muted">
               <span class="legend-toward">Toward target</span><span class="legend-away">Away</span>
               <span class="legend-mouth">Mouth only</span><span class="legend-smile">Combined smile</span>
-              <span class="legend-absent">No smile detected</span>
+              <span class="legend-possible">Smile candidate</span><span class="legend-absent">No smile detected</span>
               <span class="legend-uncertain">Uncertain</span>
               <span class="legend-disengagement">Disengagement</span>
             </div>
@@ -82,6 +83,11 @@
             <span id="face-status" class="muted" role="status">Open a video to analyze the full clip.</span>
             <progress id="face-progress" max="100" hidden aria-label="Gaze and smile analysis progress"></progress>
           </div>
+          <div class="arm-job">
+            <span id="arm-job" class="muted" role="status"></span>
+            <progress id="arm-progress" max="100" hidden aria-label="Arm analysis progress"></progress>
+          </div>
+          <div id="arm-gpu-panel" class="gpu-worker-panel" hidden></div>
           <div id="gpu-worker-panel" class="gpu-worker-panel" hidden></div>
           <details id="diagnostics" class="inspection" hidden>
             <summary>Frame evidence and performance</summary>
@@ -131,7 +137,7 @@
               <label for="arm-mode">Arm tracking</label>
               <select id="arm-mode">
                 <option value="full">Full frame · one person</option>
-                <option value="focus">Selected infant · two people</option>
+                <option value="focus">Selected infant · caregiver in view</option>
               </select>
               <button id="movement-run" class="secondary" type="button">Analyze arm movement</button>
             </div>
@@ -145,7 +151,7 @@
                 <input id="arm-head" aria-label="Infant head bounds" placeholder="Left, top, right, bottom">
               </div>
               <canvas id="arm-frame" aria-label="Draw the infant body and head areas"></canvas>
-              <p class="muted">Coordinates run from 0 to 1 in left, top, right, bottom order. The nose must stay in the head box for the pose to count.</p>
+              <p class="muted">Coordinates run from 0 to 1 in left, top, right, bottom order. The nose must stay in the head box. Include both arms in the body box. The second person in the full frame is treated as the caregiver.</p>
             </details>
             <p id="arm-status" class="muted" role="status"></p>
             <p id="arm-key" class="muted" hidden>
@@ -213,7 +219,7 @@
             </div>
           </details>
           <div class="clinical-scroll"><table id="clinical-measures">
-            <thead><tr><th>Measure</th><th>Estimate</th><th>Manual</th><th>Time IoU</th><th>Coverage</th></tr></thead>
+            <thead><tr><th>Measure</th><th>Count</th><th>Estimate</th><th>Manual</th><th>Time IoU</th><th>Coverage</th></tr></thead>
             <tbody id="measure-rows"></tbody>
           </table></div>
           <p class="muted panel-note">Select a measure to inspect times. Time IoU divides shared positive time by all positive time from either source. A dash indicates unavailable or unscored data.</p>
@@ -313,8 +319,14 @@
             <dl class="metrics behavior-metrics">
               <div><dt>Toward target / valid min</dt><dd id="toward-per-minute">—</dd></div>
               <div><dt>Returns / valid min</dt><dd id="returns-per-minute">—</dd></div>
+              <div><dt>Combined smiles</dt><dd id="count-smile">—</dd></div>
+              <div><dt>Additional smile candidates</dt><dd id="count-smileReview">—</dd></div>
               <div><dt>Combined smile time</dt><dd id="smile-duration">—</dd></div>
               <div><dt>Scorable for smile</dt><dd id="smile-coverage">—</dd></div>
+              <div><dt>Reaches</dt><dd id="count-reach">—</dd></div>
+              <div><dt>Of those, toward caregiver</dt><dd id="count-caregiverReach">—</dd></div>
+              <div><dt>Gestures</dt><dd id="count-gesture">—</dd></div>
+              <div><dt>Scorable for reach</dt><dd id="reach-coverage">—</dd></div>
             </dl>
             <div class="action-stats">
               <h3>Smile components</h3>

@@ -62,6 +62,42 @@ socket.onopen = async () => {
     }
     const {FilesetResolver, FaceLandmarker, PoseLandmarker} = await import("./vision_bundle.mjs");
     const files = await FilesetResolver.forVisionTasks(new URL("wasm", location.href).href);
+    if (globalThis.armWorker) {
+      // A separate WebGL context lets face and pose inference overlap.
+      // Never reuse the infant tracker for a rotated view or the other person.
+      const streams = new Map();
+      socket.onclose = () => {
+        for (const task of streams.values()) task.close();
+        streams.clear();
+      };
+      socket.onmessage = async ({data}) => {
+        try {
+          const [code,w,h,t] = new Uint32Array(data,0,4);
+          if (code<5 || code>10 || data.byteLength!==16+w*h*4) throw Error("Invalid arm frame");
+          const slot=(code-5)%3;
+          const start=performance.now();
+          if (code>=8) {
+            streams.get(slot)?.close();
+            streams.delete(slot);
+            const task=await PoseLandmarker.createFromOptions(files,{
+              baseOptions:{modelAssetPath:"pose.task",delegate:"GPU"}, runningMode:"VIDEO",numPoses:1,
+            });
+            if (socket.readyState!==WebSocket.OPEN) { task.close(); return; }
+            streams.set(slot,task);
+          }
+          const frame=new ImageData(new Uint8ClampedArray(data,16),w,h);
+          const result=streams.get(slot).detectForVideo(frame,t);
+          // Some web bundles expose visibility only. Do not invent a
+          // second confidence. Missing visibility is always unscorable.
+          send({poses:result.landmarks.map(ps=>ps.map(p=>[p.x,p.y,p.visibility,p.presence??null])),
+            world:result.worldLandmarks.map(ps=>ps.map(p=>[p.x,p.y,p.z])),
+            ms:performance.now()-start});
+        } catch (error) { fail(error); }
+      };
+      status("Arm tracking · "+renderer);
+      send({renderer});
+      return;
+    }
     const face = (runningMode, confidence = 0.5) => FaceLandmarker.createFromOptions(files, {
       baseOptions: {modelAssetPath: "face.task", delegate: "GPU"},
       runningMode, outputFacialTransformationMatrixes: true, outputFaceBlendshapes: true,

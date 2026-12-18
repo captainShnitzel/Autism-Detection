@@ -19,6 +19,7 @@ from limb_review import OVERLAY_VERSION, arm_regions
 from projects import ProjectError, Projects, VIDEO_TYPES, file_identity
 from video_export import VideoExports
 import research_worker
+import arm_worker
 
 
 WEB = Path(__file__).resolve().parent / "web"
@@ -78,6 +79,9 @@ class Analysis:
         self.active = None
         self.states = {}
         self.scene_states = {}
+        self.movements = {}
+        self.motion_active = None
+        self.finished = threading.Condition(self.lock)
 
     def status(self, project_id):
         project = self.projects.read(project_id)
@@ -104,7 +108,7 @@ class Analysis:
                 return self.states.get(project_id, status).copy()
             if not force and self.states.get(project_id, {}).get("phase") == "ready":
                 return self.states[project_id].copy()
-            if self.active is not None:
+            if self.active is not None or self.motion_active:
                 return {"phase": "waiting"}
             self.active = project_id
             self.scene_states.pop(project_id, None)
@@ -120,7 +124,7 @@ class Analysis:
             raise ProjectError(str(exc)) from exc
         current = self.status(project_id)
         with self.lock:
-            if self.active is not None or current["phase"] != "ready":
+            if self.active is not None or self.motion_active or current["phase"] != "ready":
                 raise ProjectError("Wait for the current analysis to finish.", 409)
             self.active = project_id
             status = {"phase":"running", "percent":0}
@@ -157,47 +161,73 @@ class Analysis:
                 self.scene_states[project_id] = status
                 self.active = None
 
-    def add_movement(self, project_id, options=None):
-        """Keep the optional CPU pass separate from GPU timing and face tracking."""
-        options = options or {}
+    def movement_status(self, project_id):
+        with self.lock:
+            return self.movements.get(project_id, {"phase": "idle"}).copy()
+
+    def start_movement(self, project_id, options):
+        """Run a separate worker while the face pass is decoding the same clip."""
+        path, _, identity = self.projects.video(project_id)
+        current = self.status(project_id)
+        if current["phase"] not in ("ready", "running"):
+            raise ProjectError("Start the clip analysis before tracking arms.", 409)
+        previous = current.get("summary") or self.projects.read(project_id)["analysis"] or {}
+        saved = previous.get("limbs") or {}
+        automatic = options.get("automatic") is True
+        selection = saved if automatic else options
+        discover = automatic and saved.get("selection") != "full"
         try:
-            body, head = arm_regions(options.get("body"), options.get("head"))
+            body, head = arm_regions(selection.get("body"), selection.get("head"))
         except (ValueError, OverflowError) as exc:
             raise ProjectError(str(exc)) from exc
-        path, _, identity = self.projects.video(project_id)
-        status = self.status(project_id)
         with self.lock:
-            if self.active is not None or status["phase"] != "ready":
-                raise ProjectError("Complete gaze analysis before reviewing arm movement.", 409)
-            # Older projects contain events only. Rebuild just the pose pass
-            # when a track is missing or the user changes the subject area.
-            saved = status["summary"].get("limbs") or {}
-            if (saved.get("overlayVersion") == OVERLAY_VERSION
-                    and isinstance(saved.get("joints"), dict)
+            if self.motion_active == project_id:
+                return self.movements[project_id].copy()
+            if self.motion_active or (self.active and (self.active != project_id or
+                                                       self.states.get(project_id, current)["phase"] != "running")):
+                raise ProjectError("Another analysis is in progress.", 409)
+            if (current["phase"] == "ready" and saved.get("overlayVersion") == OVERLAY_VERSION
+                    and isinstance(saved.get("joints"), dict) and not options.get("force")
                     and (saved.get("body"), saved.get("head")) == (body, head)):
-                return saved
-            self.active = project_id
+                self.movements[project_id] = {"phase": "ready", "result": saved, "cached": True}
+                return self.movements[project_id].copy()
+            self.motion_active = project_id
+            self.movements[project_id] = {"phase": "running", "positionMs": 0, "percent": 0}
+        threading.Thread(target=self.run_movement, args=(project_id, path, identity, body, head, current, discover),
+                         daemon=True).start()
+        return self.movement_status(project_id)
+
+    def run_movement(self, project_id, path, identity, body, head, current, discover):
+        def report(packet):
+            with self.lock:
+                self.movements[project_id].update(packet)
+
         try:
-            args = [sys.executable, str(WEB.parent / "limb_review.py"), str(path),
-                    "--model", str(self.model.with_name("pose_landmarker_lite.task"))]
-            if body:
-                args.extend(["--body", *map(str, body), "--head", *map(str, head)])
-            run = subprocess.run(args, capture_output=True, encoding="utf-8", errors="replace")
-            if run.returncode:
-                raise ProjectError("Pose analysis failed. Check the local pose model and video.")
-            limbs = json.loads(run.stdout)
-            if identity != file_identity(path) or limbs["frames"] != status["summary"]["processed"]:
-                raise ProjectError("The motion pass did not match this recording.", 409)
-            summary = {**status["summary"], "limbs": limbs}
-            self.projects.save_track(project_id, summary, self.projects.track(project_id))
-            with self.lock:
-                self.states[project_id] = {"phase": "ready", "summary": summary}
-            return limbs
-        except (KeyError, ValueError) as exc:
-            raise ProjectError("Invalid movement analysis result.") from exc
-        finally:
-            with self.lock:
-                self.active = None
+            started = time.monotonic()
+            limbs = arm_worker.run(path, self.model.with_name("pose_landmarker_lite.task"),
+                                   body, head, self.origin, report, discover)
+            limbs["elapsedSeconds"] = round(time.monotonic()-started, 2)
+            # Either worker may finish first. Only append to the matching
+            # completed face track, never to a stale snapshot from a rerun.
+            with self.finished:
+                self.movements[project_id].update(percent=99, gpuWorker=None)
+                self.finished.wait_for(lambda: self.states.get(project_id, current)["phase"] != "running")
+                latest = self.states.get(project_id, current)
+                if latest["phase"] != "ready":
+                    raise ValueError("Face tracking failed. Retry clip analysis to save the arm track.")
+                summary = latest["summary"]
+            if file_identity(path) != identity or limbs["frames"] != summary["processed"]:
+                raise ValueError("The motion pass did not match this recording.")
+            updated = {**summary, "limbs": limbs}
+            self.projects.save_track(project_id, updated, self.projects.track(project_id))
+            final = {"phase": "ready", "result": limbs}
+        except Exception as exc:
+            final = {"phase": "error", "message": str(exc) or "Arm analysis failed."}
+        with self.lock:
+            if final["phase"] == "ready":
+                self.states[project_id] = {"phase": "ready", "summary": updated}
+            self.movements[project_id] = final
+            self.motion_active = None
 
     def run(self, project_id, path, identity):
         def progress(position, percent):
@@ -220,9 +250,10 @@ class Analysis:
         except Exception as error:
             status = {"phase": "error", "message": f"Gaze analysis failed. {error}"}
         finally:
-            with self.lock:
+            with self.finished:
                 self.states[project_id] = status
                 self.active = None
+                self.finished.notify_all()
 
 
 def select_video(save_for=None):
@@ -329,7 +360,7 @@ class Handler(BaseHTTPRequestHandler):
         elif route == "/api/scene":
             self.send_json(self.server.analysis.start_scene(project_id, data))
         elif route == "/api/movement":
-            self.send_json(self.server.analysis.add_movement(project_id, data))
+            self.send_json(self.server.analysis.start_movement(project_id, data))
         elif route == "/api/annotations":
             # Only the workbook chosen in the tab is read. Never accept a path.
             try:
@@ -366,6 +397,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(self.server.analysis.status(project_id))
         elif route == "/api/scene":
             self.send_json(self.server.analysis.scene_status(project_id))
+        elif route == "/api/movement":
+            self.send_json(self.server.analysis.movement_status(project_id))
         elif route == "/api/track":
             self.send_data(projects.track(project_id), "application/json", extra={"Content-Encoding": "gzip"})
         elif route == "/video":

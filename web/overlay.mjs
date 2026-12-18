@@ -10,7 +10,7 @@ export function clipSummary(result) {
   const {towardMs, returns, validMs} = gazeSummary(result);
   const {smile, jointMs} = result.expressions;
   const seconds = ms => ms > 0 && ms < 100 ? "<0.1 s" : (ms / 1000).toFixed(1) + " s";
-  return [
+  const rows=[
     ["clip", "Full clip", timecode(result.durationMs)],
     ["toward", "Toward target", validMs ? seconds(towardMs) : "—"],
     ["returns", "Gaze returns", validMs ? String(returns) : "—"],
@@ -18,6 +18,19 @@ export function clipSummary(result) {
     ["mouth", "Mouth only", jointMs ? seconds(mouthOnlyMs(result.expressions)) : "—"],
     ["smiling", "Combined smiles", jointMs ? smile.length + " · " + seconds(totalMs(smile)) : "—"],
   ];
+  const {expressions:e,limbs:a}=result;
+  function count(kind,label,events,valid) {
+    rows.push([kind,label,valid && events ? String(events.length) : "—"]);
+  }
+  if (e.smileReview || a) {
+    count("candidate","Smile candidates",e.smileReview,jointMs);
+    count("au12","Mouth pulls",e.au12,e.mouthMs);
+    count("au6","Cheek raises",e.au6,e.cheekMs);
+    count("reach","Reaches",a?.reach,a?.trackedMs);
+    count("directed","Toward caregiver",a?.caregiverReach,a?.caregiverMs);
+    count("gesture","Gestures",a?.gesture,a?.gestureMs??a?.trackedMs);
+  }
+  return rows;
 }
 
 // Half-open intervals shared by the player, both timeline lanes and MP4.
@@ -42,5 +55,13 @@ export function reviewLabels(result, ms) {
   const gaze = span && span.startMs <= ms && ms < span.endMs && !gazeFrame?.inferred
     ? span.kind : "uncertain";
   const smile = expressionState(frameAt(result.expressions?.frames, ms));
-  return [{kind:gaze, text:gazeLabels[gaze]}, {kind:smile, text:expressionLabels[smile]}];
+  const labels=[{kind:gaze, text:gazeLabels[gaze]}, {kind:smile, text:expressionLabels[smile]}];
+  if (result.limbs) {
+    const active=events=>events?.some(e=>e.startMs<=ms && ms<e.endMs);
+    labels.push(active(result.limbs.caregiverReach)?{kind:"directed",text:"Toward caregiver?"}:
+      active(result.limbs.reach)?{kind:"reach",text:"Possible reach"}:
+      active(result.limbs.gesture)?{kind:"gesture",text:"Possible gesture"}:
+      {kind:"neutral",text:"Arm event · —"});
+  }
+  return labels;
 }

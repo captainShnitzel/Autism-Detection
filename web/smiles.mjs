@@ -12,11 +12,12 @@ export const expressionSettings = Object.freeze({
 export function expressionState(frame) {
   if (frame?.smile == null) return "uncertain";
   if (frame.smile) return "smiling";
+  if (frame.reviewSmile) return "candidate";
   return frame.au12 ? "mouth" : "absent";
 }
 
 export const expressionLabels = Object.freeze({
-  mouth: "Mouth activity", smiling: "Combined smile",
+  mouth: "Mouth activity", smiling: "Combined smile", candidate:"Smile candidate",
   absent: "No smile detected", uncertain: "Smile uncertain",
 });
 
@@ -24,7 +25,7 @@ export const expressionLabels = Object.freeze({
 // one mouth event around an overlap must not inflate the event count.
 export function mouthOnlyMs({frames, jointMs}) {
   if (!jointMs) return null;
-  return frames.reduce((ms, f) => ms + (expressionState(f) === "mouth" ? f.end - f.time : 0), 0);
+  return frames.reduce((ms, f) => ms + (f.au12 && f.smile===false ? f.end - f.time : 0), 0);
 }
 
 const mean = (a, b) => (a+b)/2;
@@ -135,7 +136,7 @@ function filtered(frames,i,key) {
 // midpoint leading into that event. Bound the lookback on long plateaus.
 function episodes(frames, field, flag, on, off, minMs, maxRiseMs) {
   const intervals=[];
-  let first=null, trigger=null, confirmed=false;
+  let first=null, trigger=null, confirmed=false, lastStrong=-Infinity;
   function close(j) {
     if (first==null) return;
     const startMs=frames[first].time, endMs=frames[j-1].end;
@@ -148,7 +149,12 @@ function episodes(frames, field, flag, on, off, minMs, maxRiseMs) {
   }
   for (const [i,f] of frames.entries()) {
     if (first!=null && frames[i-1].end!==f.time) close(i);
-    const value=filtered(frames,i,field);
+    let value=filtered(frames,i,field);
+    // Avoid splitting an established pull on a shallow dip. Offer at most
+    // 100 ms of support and never bridge a missing fit or a clear release.
+    if (confirmed && flag==="au12" && value>=off*.6 && value<off &&
+        f.time-frames[trigger].time>=minMs && f.time-lastStrong<=100) value=off;
+    if (value!=null && value>=off && f[field]>=off) lastStrong=f.time;
     if (f.end<=f.time || !Number.isFinite(value) || value<(confirmed ? off : mean(on,off))) close(i);
     else if (!confirmed) {
       if (first==null) first=i;
@@ -200,6 +206,44 @@ function classify(au12, frames) {
     proportion:valid ? withAU6/valid : null};
 }
 
+// Weak expression cues go to a separate review list. Compare the two
+// signals with the preceding second of valid, contiguous measurements.
+// A fixed low threshold on either channel alone fires on quiet faces.
+function reviewSmiles(frames, cheek, settings, confirmed) {
+  const extra=[];
+  const cheekScale=cheek==="lift"?settings.liftOn:settings.cheekOn;
+  let history=[], run=[];
+  function finish() {
+    if (!run.length) return;
+    const startMs=run[0].time,endMs=run.at(-1).end;
+    if (run.length>=4 && endMs-startMs>=160 &&
+        !confirmed.some(e=>e.endMs+300>startMs && e.startMs<endMs+300)) {
+      extra.push({startMs,endMs});
+      for (const f of run) f.reviewSmile=true;
+    }
+    run=[];
+  }
+  for (const [i,f] of frames.entries()) {
+    if (f.smile==null || frames[i-1]?.end!==f.time) {
+      finish();
+      history=[];
+      if (f.smile==null) continue;
+    }
+    const mouth=filtered(frames,i,"mouthIntensity"), eye=filtered(frames,i,cheek)/cheekScale;
+    while (history[0]?.time < f.time-1000) history.shift();
+    const prior=history.filter(x=>x.time<=f.time-150);
+    const support=!f.smile && mouth>=.3 && eye>=.65 && (mouth>=settings.mouthOn || eye>=1);
+    if (support && (run.length || (prior.length>=5 && prior[0].time<=f.time-400 &&
+        mouth-quantile(prior.map(x=>x.mouth),.4)>=.15 &&
+        eye-quantile(prior.map(x=>x.eye),.4)>=.35))) {
+      run.push(f);
+    } else finish();
+    history.push({time:f.time,mouth,eye});
+  }
+  finish();
+  return extra;
+}
+
 export function estimateSmiles(observations, durationMs, options={}) {
   const settings={...expressionSettings,...options};
   const frames=observations.map((o,i)=>frame(o,observations[i+1],durationMs,settings));
@@ -239,6 +283,7 @@ export function estimateSmiles(observations, durationMs, options={}) {
       f.smile=f.au12 && f.au6;
     }
   }
-  return {frames,method,au12,au6,synchrony,smile:synchrony,mouthMs,cheekMs,jointMs,
+  const smileReview=reviewSmiles(frames,cheekField,settings,synchrony);
+  return {frames,method,au12,au6,synchrony,smile:synchrony,smileReview,mouthMs,cheekMs,jointMs,
     coactivation:classify(au12,frames)};
 }

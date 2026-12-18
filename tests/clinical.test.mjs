@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {estimateSmiles,overlapActions} from "../web/smiles.mjs";
-import {scoreMeasure,scoreReview,eventCsv,expressionCsv,clinicalReview} from "../web/clinical.mjs";
+import {scoreMeasure,scoreReview,eventCsv,expressionCsv,clinicalReview,clinicalSummaryCsv} from "../web/clinical.mjs";
 const span=(startMs,endMs)=>({startMs,endMs});
 function clip(mouth=true,lift=true,cheeks=false) {
   return Array.from({length:50},(_,i)=>{
@@ -119,4 +119,26 @@ test("manual movement points stay visible while an unrun detector has no score",
   assert.equal(s.reach.labels[0].endMs,null);
   assert.equal(s.reach.unscored,true);
   assert.equal(s.gesture.matches,undefined);
+});
+
+test("clinical point labels match peaks once, including the 500 ms boundary",()=>{
+  const events=[{...span(300,1300),peakMs:1000}];
+  const {pointMatches:m}=scoreMeasure(events,[[.5,null],[1.25,null]],2000);
+  assert.deepEqual([m.tp,m.fp,m.fn,m.maeMs],[1,0,1,250]);
+  assert.equal(scoreMeasure(events,[[.5,null]],2000).pointMatches.tp,1);
+  assert.equal(scoreMeasure(events,[[.499,null]],2000).pointMatches.tp,0);
+});
+
+test("video summary and CSV count events once and distinguish zero from unscored",()=>{
+  const reach={...span(100,500),peakMs:400,towardCaregiver:true};
+  const rr=clinicalReview({observations:clip()},{durationMs:2000,intervals:[],observableMs:0},
+    {trackedMs:1000,caregiverMs:800,gestureMs:0,gesture:[],
+      reach:[reach,span(1200,1500)],caregiverReach:[reach]});
+  const {smile,smileReview,reach:n,caregiverReach,gesture}=rr.summary.counts;
+  assert.deepEqual([smile,smileReview,n,caregiverReach,gesture],[1,0,2,1,null]);
+  const [header,[row]]=clinicalSummaryCsv(rr,"camera","test");
+  assert.equal(header.length,row.length);
+  assert.deepEqual(row.slice(-8),[1,0,2,1,null,1000,800,0]);
+  const [fields,events]=eventCsv(rr,{},"camera");
+  assert.equal(events.find(e=>e[0]==="reach")[fields.indexOf("toward_caregiver")],true);
 });

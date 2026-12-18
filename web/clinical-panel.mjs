@@ -6,13 +6,17 @@ import {parseIntervals} from "./intervals.mjs";
 const seconds = ms => ms == null ? "—" : (ms/1000).toFixed(3)+" s";
 const percent = value => Number.isFinite(value) ? (100*value).toFixed(1)+"%" : "—";
 const stem = name => name.replace(/\.(mp4|mov|m4v|webm)$/i,"").trim().normalize().toLowerCase();
-const movement = key => key==="reach" || key==="gesture";
+const movement = key => key==="reach" || key==="caregiverReach" || key==="gesture";
 
-export function installClinicalPanel({field,state,reference,request,seekButton,exportCsv,syncControls,drawOverlay}) {
+export function installClinicalPanel({field,state,reference,request,seekButton,exportCsv,syncControls,drawOverlay,syncGpuWorker,refreshSummary}) {
   const scene=installScene({field,state,reference,request,seekButton,exportCsv,syncControls},render);
   let rows=[], labels={}, selected="smile", review=null, scores={}, epoch=0;
   const sheet=field("workbook"), menu=field("workbook-row"), smile=field("smile-label");
-  const arms=installArmPanel({field,state,request,syncControls,drawOverlay},()=>{selected="reach"; render();});
+  const arms=installArmPanel({field,state,request,syncControls,drawOverlay,syncGpuWorker},automatic=>{
+    if (!automatic) selected="reach";
+    refreshSummary();
+    render();
+  });
   const status=(text="",error=false)=>{
     field("coding-status").textContent=text;
     field("coding-status").dataset.error=String(error);
@@ -91,7 +95,8 @@ export function installClinicalPanel({field,state,reference,request,seekButton,e
       row.insertCell().textContent=e.endMs==null ? "Point only" :
         e.overlap!==undefined ? (e.overlap===null ? "AU6 unknown" : e.overlap ? "With AU6" : "Without AU6") :
         e.lagMs!=null ? "AU6 lag "+seconds(e.lagMs) :
-        e.side ? e.side+" arm"+(e.peakMs!=null ? " · peak "+seconds(e.peakMs) : "") : "—";
+        e.side ? e.side+" arm"+(e.peakMs!=null ? " · peak "+seconds(e.peakMs) : "")+
+          (e.method?" · "+e.method:"")+(e.towardCaregiver?" · toward caregiver":"") : "—";
     }
     const notes=[];
     if (!review.coverage[selected]) notes.push("No usable observations. This measure is unscored.");
@@ -99,11 +104,23 @@ export function installClinicalPanel({field,state,reference,request,seekButton,e
     if (selected==="synchrony" || selected==="smile")
       notes.push("Combined smile and AU overlap use the same estimated times with separate manual labels.");
     if (selected==="smile" && labels.smile==null) notes.push("An independent overall smile annotation is needed to score this estimate.");
-    if (movement(selected)) notes.push("Review wrist motion in the video. The windows cannot establish intent. Coverage requires at least one visible arm.");
+    if (movement(selected)) notes.push("Check the video at each peak. The windows show movement evidence and cannot establish intent.");
+    if (review.events[selected]?.some(e=>e.method==="profile flow"))
+      notes.push("Profile flow uses image motion near a recently tracked shoulder. The wrist may be obscured at the peak.");
+    if (selected==="caregiverReach") notes.push("This subset requires a second person in view. Direction cannot establish intent or contact.");
+    if (selected==="smileReview") notes.push("Mouth and cheek cues rose together. These extra candidates are excluded from combined smile counts.");
+    if (score?.pointMatches) {
+      const {tp,fp,fn,toleranceMs,rows}=score.pointMatches;
+      notes.push(tp+" matched, "+fp+" extra and "+fn+" missed peaks at ±"+toleranceMs+" ms, paired one to one.");
+      for (const {status,expectedMs,detectedMs} of rows) {
+        if (status==="Matched") notes.push("Matched "+seconds(expectedMs)+" at "+seconds(detectedMs)+".");
+        else notes.push(status+" at "+seconds(expectedMs??detectedMs)+".");
+      }
+    }
     if (score?.matches) notes.push(score.matches.tp+" matched, "+score.matches.fp+" extra and "+
       score.matches.fn+" missed intervals at ±"+score.matches.toleranceMs+" ms on both boundaries. "+
       "Intervals must overlap. This tolerance affects matching only.");
-    if (score?.points.length) {
+    if (score?.points.length && !score.pointOnly) {
       for (const point of score.points) if (point.nearestMs!=null) {
         notes.push("Closest "+(selected==="reach"?"peak":"start")+" to "+seconds(point.startMs)+
           " is "+seconds(point.nearestMs)+". This is a timing check only.");
@@ -113,12 +130,15 @@ export function installClinicalPanel({field,state,reference,request,seekButton,e
       "Duration comparison stops at "+seconds(score.stop)+".");
     field("clinical-detail").textContent=notes.join(" ");
   }
-  function renderSummary({gaze,au12,au6,smileMs,jointMs,coactivation:c}) {
+  function renderSummary({gaze,au12,au6,smileMs,jointMs,coactivation:c,counts}) {
     const rate = n => n == null ? "—" : n.toFixed(2);
     field("toward-per-minute").textContent = gaze.validMs ? rate(gaze.towardSecondsPerMinute)+" s" : "—";
     field("returns-per-minute").textContent = rate(gaze.returnsPerMinute);
     field("smile-duration").textContent = seconds(smileMs);
     field("smile-coverage").textContent = percent(jointMs/review.durationMs);
+    for (const key of ["smile","smileReview","reach","caregiverReach","gesture"])
+      field("count-"+key).textContent=counts[key]??"—";
+    field("reach-coverage").textContent=percent(review.coverage.reach/review.durationMs);
     const actions=field("action-rates");
     actions.replaceChildren();
     for (const [name,s] of [["Mouth · AU12",au12],["Cheeks · AU6",au6]]) {
@@ -139,7 +159,7 @@ export function installClinicalPanel({field,state,reference,request,seekButton,e
     arms.display();
     const method=review.expressions.method;
     field("expression-note").textContent="Blue marks mouth activity (AU12) without cheek activity (AU6). "+
-      "Purple marks a combined smile when the two overlap. Missing evidence stays uncertain. "+
+      "Purple marks a combined smile. Rose marks additional smile candidates for review. Missing evidence stays uncertain. "+
       "AU6 method · "+method+". Positive lag means AU6 began later.";
     try { scores=scoreReview(review,labels,state.cameraIntervals.length>0); }
     catch(e) { scores={}; status(e.message+" This row was excluded from comparison.",true); }
@@ -160,8 +180,8 @@ export function installClinicalPanel({field,state,reference,request,seekButton,e
         detail();
       };
       row.insertCell().append(button);
-      row.insertCell().textContent=!coverage ? "—" : movement(k) ? events.length+" windows" :
-        seconds(totalMs(events));
+      row.insertCell().textContent=review.summary.counts[k]??"—";
+      row.insertCell().textContent=!coverage || movement(k) ? "—" : seconds(totalMs(events));
       row.insertCell().textContent=s?.pointOnly ? "Point" : s && !s.labels.length ? "na" :
         s?.referenceMs!=null ? seconds(s.referenceMs)+(s.points.length ? " + point" : "") : "—";
       row.insertCell().textContent=percent(s?.iou);
@@ -173,5 +193,5 @@ export function installClinicalPanel({field,state,reference,request,seekButton,e
     ...clinicalSummaryCsv(review,reference.value,state.result.reviewVersion));
   field("clinical-export").onclick=()=>exportCsv("clinical-intervals.csv",...eventCsv(review,scores,reference.value));
   field("expression-export").onclick=()=>exportCsv("expression-frames.csv",...expressionCsv(state.track,review));
-  return {render,reset(){clear(); scene.reset(); arms.reset(); review=null; selected="smile";}};
+  return {render,automaticArms:arms.automatic,reset(){clear(); scene.reset(); arms.reset(); review=null; selected="smile";}};
 }

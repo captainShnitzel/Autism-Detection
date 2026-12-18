@@ -1,4 +1,4 @@
-"""Optional CPU pose pass for review of one subject's arm motion.
+"""Parallel pose pass for review of one subject's arm motion.
 
 Proposals are intervals to inspect, not labels of intent. A missing arm cannot
 contribute evidence of motion or of absence. All times use the video PTS.
@@ -13,7 +13,7 @@ from frame_pipeline import converted
 
 SIDES = ("left", "right")
 MAX_STEP_MS = 100
-OVERLAY_VERSION = 1
+OVERLAY_VERSION = 2
 
 
 @dataclass(frozen=True)
@@ -28,7 +28,8 @@ class Arm:
 
 def _visible(point):
     return (0 <= point.x <= 1 and 0 <= point.y <= 1 and
-            (point.visibility or 0) >= 0.65 and (point.presence or 0) >= 0.65)
+            (point.visibility or 0) >= 0.65 and
+            (point.presence is None or point.presence >= 0.65))
 
 
 def measure_arms(result, width, height):
@@ -129,55 +130,120 @@ def arm_frame(result, crop, width, height, head=None):
     return measure_arms(result, w, h), links if any(links) else None
 
 
-def _frames(source, new_detector, body, head, joints):
+def _adult(result, width, height, head):
+    """In the two-person mode, accept a second head with independent torso support."""
+    if len(result.pose_landmarks) != 1 or len(result.pose_landmarks[0]) < 13:
+        return None
+    pts = result.pose_landmarks[0]
+    if not all(_visible(pts[i]) for i in (0, 11, 12)):
+        return None
+    nose, a, b = pts[0], pts[11], pts[12]
+    l, top, r, bottom = head
+    def away(p):
+        return hypot(max(l-p.x, 0, p.x-r)*width, max(top-p.y, 0, p.y-bottom)*height)
+    span = hypot((a.x-b.x)*width, (a.y-b.y)*height)
+    if min(map(away, (nose, a, b))) < .05*min(width, height) or span < .07*min(width, height):
+        return None
+    return [round(nose.x, 5), round(nose.y, 5)]
+
+
+def _frames(source, new_detector, body, head, joints, *, gpu=False, extra=None, progress=None):
     import av
-    import mediapipe as mp
     import numpy as np
+    from frame_pipeline import prepared
+
+    def detect(detector, pixels, t):
+        data = np.ascontiguousarray(pixels)
+        if not gpu:
+            import mediapipe as mp
+            data = mp.Image(image_format=mp.ImageFormat.SRGB, data=data)
+        return detector.detect_for_video(data, t)
 
     origin = (source.start_time or 0) / av.time_base
-    detector = None
-    for ms, rgb in converted(source, origin, False):
-        height, width = rgb.shape[:2]
-        crop = tuple(round(v * size) for v, size in
-                     zip(body or (0, 0, 1, 1), (width, height, width, height)))
-        x, y, right, bottom = crop
-        if min(right - x, bottom - y) < 16:
-            raise ValueError("Use a larger body area.")
-        image = mp.Image(image_format=mp.ImageFormat.SRGB,
-                         data=np.ascontiguousarray(rgb[y:bottom, x:right]))
-        if detector is None:
-            detector = new_detector()
-            started = last_seen = ms
-        result = detector.detect_for_video(image, ms)
-        measures, links = arm_frame(result, crop, width, height, head)
-        if links:
-            last_seen = ms
-            joints[str(ms)] = links
-        elif head and result.pose_landmarks and ms-last_seen > 240 and ms-started > 650:
-            # A video tracker can keep following a different person or an
-            # occluder indefinitely. Reacquire without filling in the gap.
-            detector = None
-        yield ms, measures
+    duration = round((source.duration or 0) * 1000 / av.time_base)
+    detectors, started, last_seen = {}, {}, {}
+    last_progress = last_target = -1000
+    with prepared(converted(source, origin, gpu)) as frames:
+        for ms, rgb in frames:
+            height, width = rgb.shape[:2]
+            crop = tuple(round(v * size) for v, size in
+                         zip(body or (0, 0, 1, 1), (width, height, width, height)))
+            x, y, right, bottom = crop
+            if min(right - x, bottom - y) < 16:
+                raise ValueError("Use a larger body area.")
+            roi = rgb[y:bottom, x:right]
+            # For a reclined infant, a second pose tracker sees an upright
+            # version of the same image. Each video stream has its own state.
+            turn = 0
+            if head and extra is not None:
+                dx = ((head[0]+head[2])*width-x-right)/2
+                dy = ((head[1]+head[3])*height-y-bottom)/2
+                if abs(dx) > max(abs(dy), .12*(right-x)):
+                    turn = 1 if dx > 0 else -1
+            for slot in range(2 if turn else 1):
+                if slot not in detectors:
+                    detectors[slot] = new_detector(slot) if slot else new_detector()
+                    started[slot] = last_seen[slot] = ms
+                pixels = np.rot90(roi, turn) if slot else roi
+                pose = detect(detectors[slot], pixels, ms)
+                if slot:
+                    for person in pose.pose_landmarks:
+                        for p in person:
+                            p.x, p.y = (1-p.y, p.x) if turn == 1 else (p.y, 1-p.x)
+                measurements, links = arm_frame(pose, crop, width, height, head)
+                if slot == 0:
+                    primary = measurements
+                if links:
+                    last_seen[slot] = ms
+                    (extra["alternate"] if slot else joints)[str(ms)] = links
+                elif head and pose.pose_landmarks and ms-last_seen[slot] > 240 and ms-started[slot] > 650:
+                    del detectors[slot]
+            if extra is not None:
+                extra["size"] = [width, height]
+                if head and ms-last_target >= 360:
+                    # Independent full-frame body track. Keep negative readings
+                    # as gaps, so that an adult leaving cannot remain a target.
+                    if 2 not in detectors:
+                        detectors[2] = new_detector(2)
+                    other = detect(detectors[2], rgb, ms)
+                    extra["targets"][str(ms)] = _adult(other, width, height, head)
+                    last_target = ms
+            if progress and ms-last_progress >= 300:
+                progress(ms, min(89, round(89*ms/duration)) if duration else None)
+                last_progress = ms
+            yield ms, primary
 
 
-def _track(video_path, model_path, body, head, joints):
+def _track(video_path, model_path, body, head, joints, extra=None, progress=None, gpu=False):
     import av
-    import mediapipe as mp
 
     model = model_path or Path(__file__).with_name("models") / "pose_landmarker_lite.task"
-    vision = mp.tasks.vision
-    options = vision.PoseLandmarkerOptions(
-        base_options=mp.tasks.BaseOptions(model_asset_path=str(model)),
-        running_mode=vision.RunningMode.VIDEO, num_poses=1)
     with av.open(str(video_path)) as source, ExitStack() as active:
         if not source.streams.video:
             raise ValueError("The file has no video stream.")
+        source.streams.video[0].codec_context.thread_count = 2
+        if gpu:
+            from gpu_backend import WebTask, web_models
+            face = Path(model).with_name("face_landmarker.task")
+            tasks = active.enter_context(web_models(face, arms=True))
+            extra["renderer"] = tasks[-1]
 
-        def new_detector():
-            active.close()
-            return active.enter_context(vision.PoseLandmarker.create_from_options(options))
+            def new_detector(slot=0):
+                return WebTask(tasks[0].connection, 5+slot)
+        else:
+            import mediapipe as mp
+            vision = mp.tasks.vision
+            options = vision.PoseLandmarkerOptions(
+                base_options=mp.tasks.BaseOptions(model_asset_path=str(model)),
+                running_mode=vision.RunningMode.VIDEO, num_poses=1)
+            streams = [active.enter_context(ExitStack()) for _ in range(3)]
 
-        samples = list(_frames(source, new_detector, body, head, joints))
+            def new_detector(slot=0):
+                streams[slot].close()
+                return streams[slot].enter_context(vision.PoseLandmarker.create_from_options(options))
+
+        samples = list(_frames(source, new_detector, body, head, joints,
+                               gpu=gpu, extra=extra, progress=progress))
         duration = round((source.duration or 0) * 1000 / av.time_base)
         if not samples:
             raise ValueError("The video has no readable timestamps.")
@@ -284,16 +350,31 @@ def summarize_arms(samples, duration_ms):
     return output
 
 
-def review_limbs(video_path, model_path=None, body=None, head=None):
-    """Run a dedicated CPU pass independent of the gaze tracker and human labels."""
+def review_limbs(video_path, model_path=None, body=None, head=None, *, progress=None, gpu=False, discover=False):
+    """Run a dedicated pose pass independent of gaze and human labels."""
+    import arm_motion
     body, head = arm_regions(body, head)
-    joints = {}
-    samples, duration = _track(video_path, model_path, body, head, joints)
+    selection = "selected" if body else "full"
+    if discover and not body:
+        from arm_selection import scout
+        model_path = model_path or Path(__file__).with_name("models") / "pose_landmarker_lite.task"
+        suggestion = scout(video_path, model_path, progress)
+        selection = "auto"
+        if suggestion:
+            body, head = arm_regions(*suggestion)
+    joints, extra = {}, {"alternate": {}, "targets": {}}
+    samples, duration = _track(video_path, model_path, body, head, joints, extra, progress, gpu)
     result = summarize_arms(samples, duration)
     drawn = sum(min(MAX_STEP_MS, (samples[i+1][0] if i+1 < len(samples) else duration) - t)
                 for i, (t, _) in enumerate(samples) if str(t) in joints)
     result.update(overlayVersion=OVERLAY_VERSION, joints=joints, overlayMs=drawn,
-                  body=body, head=head)
+                  body=body, head=head, backend="WebGL GPU" if gpu else "CPU",
+                  renderer=extra.get("renderer"), selection=selection)
+    setup = arm_motion.calibration(joints, extra.get("size"), head, body)
+    cues = arm_motion.appearance(video_path, setup, head, extra["size"], progress) if setup else {}
+    arm_motion.refine(result, [s[0] for s in samples], [s[1] for s in samples], extra, setup, cues)
+    if progress:
+        progress(duration, 99)
     return result
 
 
@@ -306,6 +387,15 @@ if __name__ == "__main__":
     parser.add_argument("--model", type=Path, help="Local Pose Landmarker task file")
     parser.add_argument("--body", type=float, nargs=4, help="Infant body area, normalized L T R B")
     parser.add_argument("--head", type=float, nargs=4, help="Infant head area, normalized L T R B")
+    parser.add_argument("--discover", action="store_true", help="Look for a stable reclined subject")
+    parser.add_argument("--gpu", action="store_true", help="Use the local WebGL pose worker")
+    parser.add_argument("--progress", action="store_true", help="Emit progress as JSON lines")
     args = parser.parse_args()
-    print(json.dumps(review_limbs(args.video, args.model, args.body, args.head),
+
+    def report(t, percent):
+        print(json.dumps({"positionMs": t, "percent": percent,
+                          "backend": "WebGL GPU" if args.gpu else "CPU"}), flush=True)
+
+    print(json.dumps(review_limbs(args.video, args.model, args.body, args.head, gpu=args.gpu, discover=args.discover,
+                                  progress=report if args.progress else None),
                      separators=(",", ":"), allow_nan=False))

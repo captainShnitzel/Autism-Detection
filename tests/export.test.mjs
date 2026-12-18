@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {reviewLabels} from "../web/overlay.mjs";
+import {clipSummary, reviewLabels} from "../web/overlay.mjs";
 import {exportMP4, overlayRenderer} from "../web/export.mjs";
 
 const samples = Array.from({length: 19}, (_, i) => [i * 35]);
@@ -181,4 +181,30 @@ test("arm-only MP4 patches cover the wrist and elbow and keep the timeline off a
   const clean=overlayRenderer([800,500],result,track,null)(0);
   assert.equal(clean.length,5);
   assert.ok(clean[3][1]>400);
+});
+
+test("player and clean MP4 share full-clip reach and smile counts even outside an event",t=>{
+  const {labels}=canvasStub(t);
+  const event={startMs:100,endMs:500}, other={startMs:530,endMs:690};
+  const review={...result,limbs:{reach:[event,other],caregiverReach:[event],gesture:[],
+    trackedMs:700,caregiverMs:600,gestureMs:0},expressions:{...result.expressions,
+    jointMs:700,smile:[event],smileReview:[],au12:[event],au6:[event],mouthMs:700,cheekMs:700}};
+  const summary=clipSummary(review);
+  const value=key=>summary.find(row=>row[0]===key)[2];
+  assert.equal(value("reach"),"2");
+  assert.equal(value("directed"),"1");
+  assert.equal(value("gesture"),"—");
+  assert.equal(value("smiling"),"1 · 0.4 s");
+  assert.equal(value("candidate"),"0");
+  assert.equal(reviewLabels(review,200)[2].kind,"directed");
+  assert.equal(reviewLabels(review,540)[2].kind,"reach");
+  assert.equal(reviewLabels(review,690)[2].kind,"neutral");
+  const render=overlayRenderer([848,478],review);
+  render(0);
+  for (const [,label,count] of summary) {
+    assert.ok(labels.includes(label),label);
+    assert.ok(labels.includes(count),count);
+  }
+  review.expressions.jointMs=0;
+  assert.equal(clipSummary(review).find(row=>row[0]==="smiling")[2],"—");
 });

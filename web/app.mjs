@@ -32,7 +32,7 @@ const state = {
 const smiles = new SmileAnalysis();
 const lanes = field("review-lanes");
 let renderVersion = 0;
-const clinic = installClinicalPanel({field, state, reference, request, seekButton, exportCsv, syncControls, drawOverlay});
+const clinic = installClinicalPanel({field, state, reference, request, seekButton, exportCsv, syncControls, drawOverlay, syncGpuWorker, refreshSummary});
 const currentMs = () => Math.round((video.currentTime || 0) * 1000);
 const seconds = ms => (ms / 1000).toFixed(3);
 const rateText = rate => rate === null ? "—" : rate.toFixed(2);
@@ -59,17 +59,17 @@ function notice(message = "") {
 
 function syncControls() {
   for (const id of ["play", "back", "forward", "seek", "mute"]) field(id).disabled = !state.durationMs;
-  for (const id of ["open", "source-path", "recent"]) field(id).disabled = state.busy || state.phase==="running";
+  for (const id of ["open", "source-path", "recent"]) field(id).disabled = state.busy || state.trackingArms || state.phase==="running";
   reference.disabled = rolling.disabled = !state.durationMs || state.busy;
   field("show-overlay").disabled = !state.result;
   field("show-tracking").disabled = !state.result;
   field("show-arms").disabled = !state.result || !state.run?.limbs?.joints;
   field("export-tracking").disabled = !state.result || state.busy;
-  field("export-mp4").disabled = state.busy || state.phase !== "ready" || !state.result;
-  field("scene-run").disabled = field("movement-run").disabled = state.busy;
+  field("export-mp4").disabled = state.busy || state.trackingArms || state.phase !== "ready" || !state.result;
+  field("scene-run").disabled = field("movement-run").disabled = state.busy || state.trackingArms;
   field("analyze").hidden = !state.faceEnabled || state.phase !== "error";
   field("rerun").hidden = !state.result || state.phase !== "ready" || !state.faceEnabled;
-  field("rerun").disabled = state.busy;
+  field("rerun").disabled = field("analyze").disabled = state.busy || state.trackingArms;
   field("load-intervals").disabled = field("compare").disabled = !state.result || state.busy;
   field("recover").disabled = !state.result || state.busy;
   field("mesh").disabled = !state.result || state.busy || !state.track?.scene?.template;
@@ -114,7 +114,8 @@ function drawOverlay(time = video.currentTime) {
   if (!result) return;
   const labels = reviewLabels(result, ms);
   if (!field("review-labels").hidden) {
-    for (const [i, id] of ["gaze-label","smile-status"].entries()) {
+    field("arm-label").hidden=labels.length<3;
+    for (const [i, id] of ["gaze-label","smile-status","arm-label"].slice(0,labels.length).entries()) {
       const node = field(id);
       if (node.dataset.kind !== labels[i].kind) {
         node.dataset.kind = labels[i].kind;
@@ -231,6 +232,21 @@ function seekButton(ms) {
   return button;
 }
 
+function refreshSummary() {
+  const result=state.result;
+  if (result) result.limbs=state.run?.limbs;
+  field("clip-summary").replaceChildren(...(result ? clipSummary(result) : []).map(([kind, label, value]) => {
+    const row = document.createElement("div");
+    row.dataset.kind = kind;
+    const name = document.createElement("dt");
+    const reading = document.createElement("dd");
+    name.textContent = label;
+    reading.textContent = value;
+    row.append(name, reading);
+    return row;
+  }));
+}
+
 async function renderResults() {
   const revision = ++renderVersion;
   const {track, durationMs} = state;
@@ -253,16 +269,7 @@ async function renderResults() {
   }
   state.result = result;
   field("review-strip").hidden = !result;
-  field("clip-summary").replaceChildren(...(result ? clipSummary(result) : []).map(([kind, label, value]) => {
-    const row = document.createElement("div");
-    row.dataset.kind = kind;
-    const name = document.createElement("dt");
-    const reading = document.createElement("dd");
-    name.textContent = label;
-    reading.textContent = value;
-    row.append(name, reading);
-    return row;
-  }));
+  refreshSummary();
   if (result) drawReviewLanes(lanes, result);
   clinic.render();
   const eventRows = field("event-rows");
@@ -455,8 +462,8 @@ function analysisFailed(project, error) {
   syncControls();
 }
 
-function syncGpuWorker(url) {
-  const panel=field("gpu-worker-panel");
+function syncGpuWorker(url,id="gpu-worker-panel") {
+  const panel=field(id);
   const address=typeof url==="string" && /^http:\/\/127\.0\.0\.1:[0-9]{1,5}\/[a-zA-Z0-9_-]+\/$/.test(url) ? url : null;
   if (!address) {
     panel.replaceChildren();
@@ -480,6 +487,10 @@ async function updateAnalysis(start = false, force = false) {
     const status = await request(`/api/analysis?id=${project.id}`, start && state.faceEnabled ? {force} : undefined);
     if (state.project !== project) return;
     state.phase = status.phase;
+    if (start && state.faceEnabled && ["running","ready"].includes(status.phase)) {
+      state.pendingArms=null;
+      clinic.automaticArms();
+    }
     syncGpuWorker(status.phase==="running" ? status.gpuWorker : null);
     const description = field("face-status");
     const progress = field("face-progress");
@@ -490,9 +501,10 @@ async function updateAnalysis(start = false, force = false) {
       if (state.project !== project) return;
       state.track = track;
       state.run = status.summary;
+      if (state.pendingArms) state.run.limbs=state.pendingArms;
       const {processed, backend, renderer, elapsedSeconds, gpuFallback} = status.summary;
       const device = gpuFallback ? "CPU fallback" : backend;
-      description.textContent = `Gaze and smile · ${processed.toLocaleString()} frames · ${device} · ${elapsedSeconds} s`
+      description.textContent = `Gaze and smile · ${processed.toLocaleString()} frames · ${device} · ${Number.isFinite(elapsedSeconds)?elapsedSeconds+" s":"Saved"}`
         + (status.summary.reverseMissing ? " · " + status.summary.reverseMissing + " reverse frames unavailable" : "")
         + (gpuFallback ? " · See Frame evidence for GPU details" : "");
       description.title = gpuFallback || renderer || "";

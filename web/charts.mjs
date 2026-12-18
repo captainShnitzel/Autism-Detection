@@ -6,7 +6,7 @@ const left = 43;
 const right = 12;
 export const reviewColors = {
   toward: "#338b80", away: "#d18438", uncertain: "#c2cad4",
-  mouth: "#288acc", smiling: "#7955af", absent: "#edf1f5", disengagement: "#ed455d",
+  candidate: "#c2547c", mouth: "#288acc", smiling: "#7955af", absent: "#edf1f5", disengagement: "#ed455d",
 };
 
 export function departureMarker(ctx, x, tip, size) {

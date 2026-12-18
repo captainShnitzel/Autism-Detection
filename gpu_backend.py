@@ -115,6 +115,7 @@ class WebTask:
     def __init__(self, connection, task):
         self.connection = connection
         self.task = task
+        self.fresh = True
         self.pixel_bytes = self.result_bytes = self.calls = self.exchanges = 0
         self.web_ms = self.exchange_ms = 0.0
 
@@ -134,7 +135,11 @@ class WebTask:
         if channels != 4 or rgba.dtype != np.uint8:
             raise ValueError("The GPU worker expects an RGBA frame.")
         start = perf_counter()
-        header = struct.pack("<4I", task, width, height, timestamp_ms)
+        # The first frame of a new arm track must discard any previous
+        # temporal state in this slot. Tasks 5–7 carry independent pixels.
+        wire_task = task + 3 if self.fresh and 5 <= task <= 7 else task
+        self.fresh = False
+        header = struct.pack("<4I", wire_task, width, height, timestamp_ms)
         if task in (1, 3):
             # Pose and fresh face detection reuse the current frame in the worker.
             self.connection.send(header)
@@ -158,9 +163,10 @@ class WebTask:
     def _convert(self, result):
         import numpy as np
 
-        if self.task == 1:
+        if self.task in (1, 5, 6, 7):
             return SimpleNamespace(pose_landmarks=[
-                [SimpleNamespace(x=x, y=y, visibility=v) for x, y, v in pose]
+                [SimpleNamespace(x=x, y=y, visibility=v, presence=rest[0] if rest else None)
+                 for x, y, v, *rest in pose]
                 for pose in result["poses"]
             ], pose_world_landmarks=[
                 [SimpleNamespace(x=x, y=y, z=z) for x, y, z in pose]
@@ -188,11 +194,14 @@ class WebTask:
 
 
 @contextmanager
-def web_models(model_path):
+def web_models(model_path, *, arms=False):
     mode = os.environ.get("GAZE_GPU_MODE", "auto").lower()
     if mode not in ("auto", "headless", "window", "embedded", "tab"):
         raise RuntimeError("GAZE_GPU_MODE must be auto, headless, window, embedded or tab.")
     files = assets(model_path)
+    if arms:
+        files.pop("face.task", None)
+        files["worker.mjs"] = b"globalThis.armWorker = true;\n" + files["worker.mjs"]
     if mode in ("embedded", "tab"):
         review_origin = os.environ.get("GAZE_REVIEW_ORIGIN") if mode == "embedded" else None
         if mode == "embedded" and not re.fullmatch(r"http://127\.0\.0\.1:[0-9]{1,5}", review_origin or ""):

@@ -2,7 +2,7 @@ import {coordinates,regionFrame,regionPicker} from "./regions.mjs";
 
 const percent=(n,total)=>(100*n/total).toFixed(1)+"%";
 
-export function installArmPanel({field,state,request,syncControls,drawOverlay},onReady) {
+export function installArmPanel({field,state,request,syncControls,drawOverlay,syncGpuWorker},onReady) {
   const video=field("video"), canvas=field("arm-frame"), setup=field("arm-setup");
   const mode=field("arm-mode"), body=field("arm-body"), head=field("arm-head");
   const toggle=field("show-arms"), run=field("movement-run"), key=field("arm-key");
@@ -25,10 +25,12 @@ export function installArmPanel({field,state,request,syncControls,drawOverlay},o
       message("The overlay still shows the saved run. Analyze again to apply these areas.");
     } else if (last?.joints) {
       const coverage=percent(last.overlayMs,last.durationMs);
-      const subject=last.body?"Selected infant":"Full frame";
-      message(subject+" · Visible arm segments "+coverage+" · Usable for movement "+
+      const subject=last.body?(last.selection==="auto"?"Auto-selected infant · Check both boxes":"Selected infant"):"Full frame";
+      message(subject+" · Visible arm segments "+coverage+" · Usable for reach "+
         percent(last.trackedMs,last.durationMs)+". "+
-        (last.overlayMs ? "Check the overlay before interpreting a reach." :
+        (last.overlayMs ? (last.body ?
+          "Direction uses the other person’s tracked position. Check each candidate in the video." :
+          "Two people in the video? Choose Selected infant to track the infant and caregiver separately.") :
           "No reliable segments found. Check the subject and search areas."));
     } else if (last) {
       message("This earlier analysis saved events only. Run arm analysis once to add the overlay.");
@@ -44,7 +46,7 @@ export function installArmPanel({field,state,request,syncControls,drawOverlay},o
     draw();
     describe();
   }
-  const resetPicker=regionPicker(canvas,video,()=>!state.busy && !setup.hidden,change,
+  const resetPicker=regionPicker(canvas,video,()=>!state.busy && !running && !setup.hidden,change,
     {radio:pickBody,input:body},{radio:pickHead,input:head});
   body.oninput=head.oninput=change;
   mode.onchange=()=>{
@@ -65,7 +67,7 @@ export function installArmPanel({field,state,request,syncControls,drawOverlay},o
       head.value=limbs?.head?.join(", ")??"";
       setup.open=false;
     }
-    if (!edited && !suggested && !limbs?.joints && scene?.mode==="visible") {
+    if (!edited && !suggested && !limbs?.body && scene?.mode==="visible" && !limbs?.overlayVersion) {
       mode.value="focus";
       head.value=scene.infantRegion.join(", ");
       suggested=true;
@@ -78,9 +80,15 @@ export function installArmPanel({field,state,request,syncControls,drawOverlay},o
     draw();
   }
 
-  run.onclick=async()=>{
-    const project=state.project, args={};
-    if (mode.value==="focus") {
+  const progress=field("arm-progress"), job=field("arm-job");
+  function showJob(text,error=false) {
+    job.textContent=text;
+    job.dataset.error=String(error);
+  }
+  async function analyze(automatic) {
+    if (running) return;
+    const project=state.project, args={automatic,force:!automatic};
+    if (!automatic && mode.value==="focus") {
       args.body=coordinates(body.value);
       args.head=coordinates(head.value);
       if (!args.body || !args.head) {
@@ -90,29 +98,65 @@ export function installArmPanel({field,state,request,syncControls,drawOverlay},o
       }
     }
     const controls=[mode,body,head,pickBody,pickHead];
-    state.busy=running=true;
+    state.trackingArms=running=true;
     for (const el of controls) el.disabled=true;
     syncControls();
+    progress.hidden=false;
+    progress.value=0;
     run.textContent="Tracking arms…";
-    message("Checking shoulder, elbow and wrist positions across the full clip…");
+    showJob("Arms · Preparing pose analysis…");
+    message("Checking shoulders, elbows and wrists across the full clip…");
     try {
-      const limbs=await request("/api/movement?id="+project.id,args);
+      const url="/api/movement?id="+project.id;
+      let answer=await request(url,args);
+      while (answer.phase==="running" && state.project===project) {
+        syncGpuWorker(answer.gpuWorker,"arm-gpu-panel");
+        if (answer.percent==null) progress.removeAttribute("value");
+        else progress.value=answer.percent;
+        const stage=answer.percent===99 ? "Finalizing" : answer.percent>=90 ? "Checking extension" : "Tracking";
+        showJob(["Arms",stage,answer.backend,answer.percent==null ? null : answer.percent+"%"].filter(Boolean).join(" · "));
+        await new Promise(resolve=>setTimeout(resolve,450));
+        answer=await request(url);
+      }
       if (state.project!==project) return;
-      state.run.limbs=limbs;
-      running=false;
-      onReady();
-      drawOverlay();
+      if (answer.phase!=="ready") throw Error(answer.message || "Arm tracking stopped.");
+      const limbs=answer.result;
+      state.pendingArms=limbs;
+      const backend=limbs.gpuFallback?"CPU fallback":limbs.backend;
+      job.title=limbs.gpuFallback||limbs.renderer||"";
+      showJob(["Arms",limbs.frames.toLocaleString()+" frames",backend,answer.cached?"Saved":limbs.elapsedSeconds+" s",
+        limbs.body?(limbs.selection==="auto"?"Auto-selected infant":"Selected infant"):"Full frame"].join(" · "));
+      if (state.run) {
+        state.run.limbs=limbs;
+        running=false;
+        onReady(automatic);
+        drawOverlay();
+      }
     } catch(e) {
-      message(e.message,true);
+      if (state.project===project) {
+        showJob("Arms · "+e.message+" Retry in Clinician review.",true);
+        message(e.message,true);
+      }
     } finally {
-      running=state.busy=false;
-      for (const el of controls) el.disabled=false;
-      run.textContent=last?.joints?"Update arm tracking":"Analyze arm movement";
-      syncControls();
+      if (state.project===project) {
+        state.trackingArms=running=false;
+        syncGpuWorker(null,"arm-gpu-panel");
+        progress.hidden=true;
+        for (const el of controls) el.disabled=false;
+        run.textContent=last?.joints?"Update arm tracking":"Analyze arm movement";
+        syncControls();
+      }
     }
-  };
+  }
+  run.onclick=()=>analyze(false);
   function reset() {
     last=null;
+    state.trackingArms=running=false;
+    state.pendingArms=null;
+    progress.hidden=true;
+    showJob("");
+    job.title="";
+    syncGpuWorker(null,"arm-gpu-panel");
     edited=suggested=false;
     resetPicker();
     body.value=head.value="";
@@ -123,5 +167,5 @@ export function installArmPanel({field,state,request,syncControls,drawOverlay},o
     canvas.width=0;
     message("");
   }
-  return {display,reset};
+  return {display,reset,automatic:()=>analyze(true)};
 }

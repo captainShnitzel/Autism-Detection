@@ -250,3 +250,18 @@ h1 small { font-size: .72rem; color: var(--muted); letter-spacing: 0; }
 #scene-events { max-height: 12rem; overflow: auto; line-height: 2.1; padding: .6rem; }
 #model-comparison .clinical-scroll { margin: 0; overflow: auto; }
 #scene-status:empty, #scene-note:empty, #scene-evidence:empty { display: none; }
+
+.arm-job { display:flex; align-items:center; gap:.65rem; padding:0 1rem .45rem; }
+.arm-job progress { height:.7rem; flex:1; accent-color:#137863; }
+#arm-job[data-error="true"] { color:#9f3414; }
+
+.review-labels [data-kind="candidate"] { background:#8b3154; }
+.review-labels [data-kind="reach"], .review-labels [data-kind="directed"] { background:#07584e; }
+.review-labels [data-kind="gesture"] { background:#635325; }
+.legend-possible::before { background:#c2547c; }
+.stage:has(#arm-label:not([hidden])) .review-labels { left:auto; right:2%; top:3%; bottom:auto; }
+.stage:has(#arm-label:not([hidden])) #clip-summary { font-size: min(1.43cqw,.88rem); }
+@container (max-width: 560px) {
+  .stage .review-labels { font-size:2cqw; }
+  .stage #clip-summary { font-size:1.8cqw; }
+}

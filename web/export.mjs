@@ -2,6 +2,7 @@ import {departureMarker, drawEyeOverlay, laneLayout, paintReviewLanes, reviewCol
 import {clipSummary, reviewLabels} from "./overlay.mjs";
 
 const backgrounds = {
+  candidate:"#8b3154", directed:"#07584e", reach:"#10695d", gesture:"#635325", neutral:"#37465c",
   toward:"#0b514b", away:"#8b410d", uncertain:"#37465c", mouth:"#165789", smiling:"#604194", absent:"#273447",
 };
 
@@ -52,7 +53,7 @@ function drawSummary(canvas, result, unit, margin, top) {
 
 function drawKey(ctx, width, y, unit) {
   const items = [["toward", "Toward"], ["away", "Away"], ["mouth", "Mouth only"], ["smiling", "Combined smile"],
-    ["absent", "No smile"], ["uncertain", "Uncertain"], ["disengagement", "Disengagement"]];
+    ["candidate", "Candidate"], ["absent", "No smile"], ["uncertain", "Uncertain"], ["disengagement", "Disengagement"]];
   const size = unit * .022, symbol = size * .78;
   ctx.font = font(size, 500);
   const widths = items.map(([, label]) => Math.ceil(ctx.measureText(label).width) + size * 1.15);
@@ -116,7 +117,7 @@ function drawLabels(canvas, unit, margin, bottom, labels) {
   const gap = Math.max(1, Math.floor(unit * .01));
   const rowHeight = Math.max(1, Math.round(unit * .06));
   canvas.width = Math.ceil(unit * .40);
-  canvas.height = 2*rowHeight + gap;
+  canvas.height = labels.length*rowHeight + (labels.length-1)*gap;
   const ctx = canvas.getContext("2d");
   ctx.font = font(unit * .033);
   ctx.textBaseline = "middle";
@@ -192,7 +193,7 @@ export function overlayRenderer(size, result, track = null, options = null) {
   const canvas = document.createElement("canvas");
   const unit = Math.min(width, height);
   const margin = Math.floor(unit * .018);
-  const above = armsBelow(options?.armJoints, height, unit, margin);
+  const above = armsBelow(options?.armJoints??result.limbs?.joints, height, unit, margin);
   const {strip, playhead, panelHeight} = timelineRenderer(canvas, result, width, height, unit, margin, above);
   const summary = drawSummary(canvas, result, unit, margin, above ? 2*margin+panelHeight : margin);
   const bottom = strip[1] - Math.max(1, Math.round(unit * .012));

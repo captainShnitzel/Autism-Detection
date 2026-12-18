@@ -145,3 +145,31 @@ test("a sustained cheek response may span the full clip and be present in only o
   assert.equal(r.jointMs,400);
   assert.equal(r.frames[0].cheekQuality,.75);
 });
+
+test("a short shallow dip can sustain an existing pull but cannot bridge missing fits",()=>{
+  const rows=recording([[5,35]],[[5,35]]);
+  for(const row of rows.slice(14,16)) row.expression.smileLeft=.105;
+  assert.deepEqual(detect(rows).au12,[span(200,1400)]);
+  for(const row of rows.slice(16,20)) row.expression.smileLeft=.105;
+  const r=detect(rows);
+  assert.equal(r.au12.length,2);
+  assert.ok(r.au12[0].endMs<=640);
+  rows[14].expression=null;
+  assert.equal(detect(rows).au12[0].endMs,560);
+});
+
+test("only a joint sustained rise is reviewable and confirmed smiles are excluded",()=>{
+  const rows=recording([],[[20,29]]);
+  assert.deepEqual(detect(rows).smileReview,[]);
+  for(const row of rows.slice(20,29)) row.expression.smileLeft=.60;
+  const r=detect(rows);
+  assert.deepEqual(r.smileReview,[span(800,1160)]);
+  assert.deepEqual(r.smile,[]);
+  assert.deepEqual(r.au12,[]);
+  assert.equal(r.frames[21].reviewSmile,true);
+  for(const row of rows.slice(20,29)) row.expression.blinkRight=.8;
+  assert.deepEqual(detect(rows).smileReview,[]);
+  const strong=detect(recording([[20,29]],[[20,29]]));
+  assert.equal(strong.smile.length,1);
+  assert.deepEqual(strong.smileReview,[]);
+});
