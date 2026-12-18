@@ -1,4 +1,10 @@
-# Gaze Review v0.2.9
+# Gaze Review v0.2.10
+
+## Changes in v0.2.10
+
+For a stable side-on head region, the local movement pass also checks three rotations of a head crop at 10 Hz. The first open refreshes older tracks with side-view motion evidence. If both facial regions cannot be scored jointly, repeated mouth and eye cues across multiple rotations appear as **Smile candidates**. They never establish a cheek raise or count as a confirmed smile.
+
+The standard mouth detector timestamps the strong part of the rise and withholds weak, short pulls cut off by tracking loss. The optional camera comparison can follow a confirmed mouth or cheek action through its release. It requires two strong samples from the selected infant model, continuous measurements and continued model support. Turn the assistance checkbox off for the standard path. The clinical interval CSV identifies assisted endings.
 
 ## Changes in v0.2.9
 

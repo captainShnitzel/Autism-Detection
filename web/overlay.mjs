@@ -23,7 +23,7 @@ export function clipSummary(result) {
     rows.push([kind,label,valid && events ? String(events.length) : "—"]);
   }
   if (e.smileReview || a) {
-    count("candidate","Smile candidates",e.smileReview,jointMs);
+    count("candidate","Smile candidates",e.smileReview,e.reviewMs??jointMs);
     count("au12","Mouth pulls",e.au12,e.mouthMs);
     count("au6","Cheek raises",e.au6,e.cheekMs);
     count("reach","Reaches",a?.reach,a?.trackedMs);

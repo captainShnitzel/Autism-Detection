@@ -95,7 +95,7 @@ export function installClinicalPanel({field,state,reference,request,seekButton,e
       row.insertCell().textContent=e.endMs==null ? "Point only" :
         e.unobservedMs ? (e.observedEndMs!=null ? "Profile end estimate. " : "")+seconds(e.unobservedMs)+" unobserved" : e.overlap!==undefined ? (e.overlap===null ? "AU6 unknown" : e.overlap ? "With AU6" : "Without AU6") :
         e.lagMs!=null ? "AU6 lag "+seconds(e.lagMs) :
-        e.side ? e.side+" arm"+(e.peakMs!=null ? " · peak "+seconds(e.peakMs) : "")+
+        e.method && !e.side ? e.method : e.side ? e.side+" arm"+(e.peakMs!=null ? " · peak "+seconds(e.peakMs) : "")+
           (e.method?" · "+e.method:"")+(e.towardCaregiver?" · toward caregiver":"") : "—";
     }
     const notes=[];
@@ -108,7 +108,7 @@ export function installClinicalPanel({field,state,reference,request,seekButton,e
     if (review.events[selected]?.some(e=>e.method==="profile flow"))
       notes.push("Profile flow uses image motion near a recently tracked shoulder. The wrist may be obscured at the peak.");
     if (selected==="caregiverReach") notes.push("This subset requires a second person in view. Direction cannot establish intent or contact.");
-    if (selected==="smileReview") notes.push("Mouth and cheek cues rose together. These extra candidates are excluded from combined smile counts.");
+    if (selected==="smileReview") notes.push(review.expressions.reviewMs ? "Side-view candidates use corner pull and eye narrowing across rotated crops. AU6 is unverified. These do not count as combined smiles." : "Mouth and cheek cues rose together. These extra candidates are excluded from combined smile counts.");
     if (score?.pointMatches) {
       const {tp,fp,fn,toleranceMs,rows}=score.pointMatches;
       notes.push(tp+" matched, "+fp+" extra and "+fn+" missed peaks at ±"+toleranceMs+" ms, paired one to one.");

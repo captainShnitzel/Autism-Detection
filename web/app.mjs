@@ -1,3 +1,4 @@
+import {expressionReview} from "./smiles.mjs";
 import {SmileAnalysis} from "./parallel.mjs";
 import {clipSummary, reviewLabels, frameAt} from "./overlay.mjs";
 import {exportMP4} from "./export.mjs";
@@ -234,7 +235,14 @@ function seekButton(ms) {
 
 function refreshSummary() {
   const result=state.result;
-  if (result) result.limbs=state.run?.limbs;
+  if (result) {
+    result.limbs=state.run?.limbs;
+    if(result.rawExpressions) {
+      result.expressions=expressionReview(result.rawExpressions,result.sceneAssisted?state.run?.sceneRun:null,
+        result.limbs?.profileReview);
+      drawReviewLanes(lanes,result);
+    }
+  }
   field("clip-summary").replaceChildren(...(result ? clipSummary(result) : []).map(([kind, label, value]) => {
     const row = document.createElement("div");
     row.dataset.kind = kind;
@@ -256,7 +264,8 @@ async function renderResults() {
       const expressions = smiles.start(track, durationMs);
       result = reviewGaze(track, durationMs, reference.value,
         {...readControls(), cameraIntervals:state.cameraIntervals, sceneRun:state.run?.sceneRun});
-      result.expressions = smiles.result ?? await expressions;
+      result.rawExpressions = smiles.result ?? await expressions;
+      result.expressions = result.rawExpressions;
       if (revision !== renderVersion) return;
     } catch (error) {
       if (revision !== renderVersion) return;
@@ -269,11 +278,10 @@ async function renderResults() {
   }
   state.result = result;
   field("assist-status").textContent=!result ? "" : result.sceneAssisted
-    ? "Gaze-LLE assistance active for the camera target."
+    ? "Gaze-LLE and expression assistance active for the camera target."
     : "Standard gaze analysis. Assistance needs a matching Near camera pass with no calibration windows.";
   field("review-strip").hidden = !result;
   refreshSummary();
-  if (result) drawReviewLanes(lanes, result);
   clinic.render();
   const eventRows = field("event-rows");
   const intervalRows = field("interval-rows");

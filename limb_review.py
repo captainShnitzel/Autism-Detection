@@ -373,6 +373,15 @@ def review_limbs(video_path, model_path=None, body=None, head=None, *, progress=
     setup = arm_motion.calibration(joints, extra.get("size"), head, body)
     cues = arm_motion.appearance(video_path, setup, head, extra["size"], progress) if setup else {}
     arm_motion.refine(result, [s[0] for s in samples], [s[1] for s in samples], extra, setup, cues)
+    result["profileReview"] = None
+    if setup:
+        from expression_profile import sample_profile, review_samples
+        try:
+            rows = sample_profile(video_path, head, setup[3], progress=progress)
+            result["profileReview"] = review_samples(rows, duration)
+        except (OSError, ImportError, RuntimeError, ValueError) as error:
+            # Keep a successful arm track when the optional crop pass fails.
+            result["profileReview"] = {"error":type(error).__name__,"validMs":0,"candidates":[]}
     if progress:
         progress(duration, 99)
     return result

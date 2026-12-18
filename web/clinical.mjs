@@ -18,7 +18,7 @@ export function clinicalReview(track, gazeResult, limbs=track.limbs) {
     smileReview:expressions.smileReview??[], caregiverReach:limbs?.caregiverReach??null,
     reach:limbs?.reach ?? null, gesture:limbs?.gesture ?? null};
   const coverage={gaze:gazeResult.observableMs,au12:mouthMs,au6:cheekMs,
-    smile:jointMs,synchrony:jointMs,smileReview:jointMs,reach:limbs?.trackedMs,
+    smile:jointMs,synchrony:jointMs,smileReview:expressions.reviewMs??jointMs,reach:limbs?.trackedMs,
     caregiverReach:limbs?.caregiverMs,gesture:limbs?.gestureMs??limbs?.trackedMs};
   const action = (events, validMs) => ({
     count:validMs ? events.length : null, validMs,

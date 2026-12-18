@@ -113,7 +113,7 @@ export function installArmPanel({field,state,request,syncControls,drawOverlay,sy
         syncGpuWorker(answer.gpuWorker,"arm-gpu-panel");
         if (answer.percent==null) progress.removeAttribute("value");
         else progress.value=answer.percent;
-        const stage=answer.percent===99 ? "Finalizing" : answer.percent>=90 ? "Checking extension" : "Tracking";
+        const stage=answer.percent===99 ? "Finalizing" : answer.percent>=96 ? "Side-view review" : answer.percent>=90 ? "Checking extension" : "Tracking";
         showJob(["Arms",stage,answer.backend,answer.percent==null ? null : answer.percent+"%"].filter(Boolean).join(" · "));
         await new Promise(resolve=>setTimeout(resolve,450));
         answer=await request(url);
@@ -124,6 +124,7 @@ export function installArmPanel({field,state,request,syncControls,drawOverlay,sy
       state.pendingArms=limbs;
       const backend=limbs.gpuFallback?"CPU fallback":limbs.backend;
       job.title=limbs.gpuFallback||limbs.renderer||"";
+      if (limbs.profileReview?.error) message("Profile expression analysis unavailable. Retry arm tracking to refresh.",true);
       showJob(["Arms",limbs.frames.toLocaleString()+" frames",backend,answer.cached?"Saved":limbs.elapsedSeconds+" s",
         limbs.body?(limbs.selection==="auto"?"Auto-selected infant":"Selected infant"):"Full frame"].join(" · "));
       if (state.run) {

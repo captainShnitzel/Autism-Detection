@@ -188,6 +188,7 @@ class Analysis:
                 raise ProjectError("Another analysis is in progress.", 409)
             if (current["phase"] == "ready" and saved.get("overlayVersion") == OVERLAY_VERSION
                     and isinstance(saved.get("joints"), dict) and not options.get("force")
+                    and (not saved.get("profileMs") or "profileReview" in saved)
                     and (saved.get("body"), saved.get("head")) == (body, head)):
                 self.movements[project_id] = {"phase": "ready", "result": saved, "cached": True}
                 return self.movements[project_id].copy()

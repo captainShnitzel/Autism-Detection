@@ -10,6 +10,7 @@ export const expressionSettings = Object.freeze({
 // Frame display is separate from the two action detectors. A null overlap
 // means one region was unscorable, even if the other action was confirmed.
 export function expressionState(frame) {
+  if (frame?.profileCandidate) return "candidate";
   if (frame?.smile == null) return "uncertain";
   if (frame.smile) return "smiling";
   if (frame.reviewSmile) return "candidate";
@@ -139,6 +140,17 @@ function episodes(frames, field, flag, on, off, minMs, maxRiseMs) {
   let first=null, trigger=null, confirmed=false, lastStrong=-Infinity;
   function close(j) {
     if (first==null) return;
+    if (confirmed && flag==="au12") {
+      // Timestamp an established corner pull at the strong part of its rise.
+      // The activation threshold and dwell time remain independent.
+      // A quiet baseline distinguishes a new rise from a clipped plateau.
+      const baseline=frames[first-1];
+      const rising=baseline?.end===frames[first].time && Number.isFinite(baseline[field]) &&
+        baseline[field]<mean(on,off);
+      if (rising) while (first<trigger && frames[first][field]<.9*on) first++;
+      if (rising && frames[j] && frames[j][field]==null && frames[j-1].end-frames[first].time<250 &&
+          frames.slice(first,j).every(f=>f[field]<.7)) confirmed=false;
+    }
     const startMs=frames[first].time, endMs=frames[j-1].end;
     if (confirmed) {
       intervals.push({startMs,endMs});
@@ -271,6 +283,11 @@ export function estimateSmiles(observations, durationMs, options={}) {
   const cheekField=dynamic ? "cheek" : "lift";
   const au6=episodes(frames,cheekField,"au6",dynamic?settings.cheekOn:settings.liftOn,
     dynamic?settings.cheekOff:settings.liftOff,settings.cheekMs,settings.maxRiseMs);
+  return describe(frames,method,au12,au6,settings);
+}
+
+function describe(frames,method,au12,au6,settings) {
+  const cheekField=method==="cheekSquint"?"cheek":"lift";
   const synchrony=overlapActions(au12,au6);
   let mouthMs=0, cheekMs=0, jointMs=0;
   for (const f of frames) {
@@ -286,4 +303,66 @@ export function estimateSmiles(observations, durationMs, options={}) {
   const smileReview=reviewSmiles(frames,cheekField,settings,synchrony);
   return {frames,method,au12,au6,synchrony,smile:synchrony,smileReview,mouthMs,cheekMs,jointMs,
     coactivation:classify(au12,frames)};
+}
+
+// A second model may follow the release of an already established action.
+// Never create an onset, fill missing face measurements or cross a new event.
+function supportedEnds(events,key,field,frames,samples) {
+  let i=0,j=0;
+  const strong=s=>s?.infant && score(s.actions?.[key]) && s.actions[key]>=.5;
+  return events.map(({startMs,endMs},n)=>{
+    while(i<samples.length && samples[i].time<endMs) i++;
+    const a=samples[i-2],b=samples[i-1];
+    if (!strong(a) || !strong(b) || a.time<startMs || b.time-a.time>250 ||
+        endMs-b.time>250) return {startMs,endMs};
+    const limit=Math.min(endMs+700,events[n+1]?.startMs??Infinity);
+    let last=endMs;
+    while(j<frames.length && frames[j].time<endMs) j++;
+    for(let k=i;k+1<samples.length;k++){
+      const s=samples[k], next=samples[k+1].time;
+      if (!s.infant || !score(s.actions?.[key]) || s.actions[key]<.35 || next>=limit ||
+          next-s.time>250 || s.time-last>100 || s.time-samples[k-1].time>250) break;
+      let p=j, at=last;
+      while (p<frames.length && frames[p].time<next) {
+        const f=frames[p++];
+        if(f.time!==at || !Number.isFinite(f[field]) || f.end<=f.time) break;
+        at=f.end;
+      }
+      if(at!==next) break;
+      last=next;
+      j=p;
+    }
+    return last===endMs ? {startMs,endMs} : {startMs,endMs:last,method:"assisted release"};
+  });
+}
+
+// Always start from the immutable worker result, including when switching
+// targets, replacing a scene pass, or finishing movement analysis.
+export function expressionReview(raw,scene,profile) {
+  const crop=profile?.validMs>0 && !raw.jointMs ? profile : null;
+  const samples=scene?.mode==="camera" ? scene.samples : null;
+  if(!crop && !samples?.length) return raw;
+  const frames=raw.frames.map(f=>({...f,reviewSmile:false,smile:null}));
+  const use=(key,field)=>{
+    const events=samples ? supportedEnds(raw[key],key,field,frames,samples) : raw[key];
+    let i=0;
+    for(const f of frames) {
+      while(i<events.length && events[i].endMs<=f.time) i++;
+      f[key]=i<events.length && events[i].startMs<=f.time;
+    }
+    return events;
+  };
+  const mouth=use("au12","mouthIntensity"), cheek=use("au6",raw.method==="cheekSquint"?"cheek":"lift");
+  const out=describe(frames,raw.method,mouth,cheek,expressionSettings);
+  out.mode=raw.mode;
+  if (crop) {
+    out.smileReview=crop.candidates;
+    out.reviewMs=crop.validMs;
+    let i=0;
+    for(const f of frames) {
+      while(i<crop.candidates.length && crop.candidates[i].endMs<=f.time) i++;
+      if(i<crop.candidates.length && crop.candidates[i].startMs<=f.time) f.profileCandidate=true;
+    }
+  }
+  return out;
 }
