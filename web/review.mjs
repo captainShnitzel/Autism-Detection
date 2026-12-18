@@ -1,11 +1,13 @@
 // The player and both command-line replays share the same release and defaults.
 import {detectGaze, settings} from "./gaze.mjs";
+import {lookEvents} from "./engagement.mjs";
+import {competingTargets} from "./scene-review.mjs";
 import {markDisplayGaps} from "./stabilize.mjs";
 
-export const version = "0.2.7";
+export const version = "0.2.8";
 export const defaults = Object.freeze({
   estimator: "geometry", recover: "all", stabilize: true, sideTurns: true,
-  mesh: true, fit: true, confirmReturns: true, fusion: true,
+  mesh: true, fit: true, confirmReturns: true, fusion: true, assist:true,
 });
 
 export function reviewGaze(track, durationMs, reference="camera", changes={}) {
@@ -13,13 +15,17 @@ export function reviewGaze(track, durationMs, reference="camera", changes={}) {
   const {stabilize, recover, fusion, mesh, fit, estimator, sideTurns, confirmReturns, cameraIntervals} = options;
   // Both signed components feed one angular distance. The old one-axis
   // classifiers are deliberately inaccessible to current review settings.
+  const scene=options.assist && reference==="camera" && !cameraIntervals?.length
+    ? competingTargets(options.sceneRun,track,durationMs) : null;
   const result = detectGaze(track.gaze, durationMs, reference, track.observations,
     false, recover !== "none", false, fusion, mesh, {
-      fit, estimator, sideTurns, confirmReturns, cameraIntervals,
+      fit, estimator, sideTurns, confirmReturns, cameraIntervals, competing:scene,
       supportedGapsOnly: recover === "supported", enhancedMotion: true,
       spherical: true, stabilize, radiusMs: 100, fastConfirm: stabilize, hysteresis: stabilize,
     });
   if (stabilize) markDisplayGaps(result.spans,result.frames,settings.maxTransitionGapMs);
+  result.lookEvents=lookEvents(result.intervals,result.spans,result.frames);
+  result.sceneAssisted=scene!==null;
   result.reviewVersion = version;
   return result;
 }

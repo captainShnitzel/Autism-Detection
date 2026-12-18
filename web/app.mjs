@@ -32,7 +32,7 @@ const state = {
 const smiles = new SmileAnalysis();
 const lanes = field("review-lanes");
 let renderVersion = 0;
-const clinic = installClinicalPanel({field, state, reference, request, seekButton, exportCsv, syncControls, drawOverlay, syncGpuWorker, refreshSummary});
+const clinic = installClinicalPanel({field, state, reference, request, seekButton, exportCsv, syncControls, drawOverlay, syncGpuWorker, refreshSummary, renderResults});
 const currentMs = () => Math.round((video.currentTime || 0) * 1000);
 const seconds = ms => (ms / 1000).toFixed(3);
 const rateText = rate => rate === null ? "—" : rate.toFixed(2);
@@ -255,7 +255,7 @@ async function renderResults() {
     try {
       const expressions = smiles.start(track, durationMs);
       result = reviewGaze(track, durationMs, reference.value,
-        {...readControls(), cameraIntervals:state.cameraIntervals});
+        {...readControls(), cameraIntervals:state.cameraIntervals, sceneRun:state.run?.sceneRun});
       result.expressions = smiles.result ?? await expressions;
       if (revision !== renderVersion) return;
     } catch (error) {
@@ -268,6 +268,9 @@ async function renderResults() {
     smiles.clear();
   }
   state.result = result;
+  field("assist-status").textContent=!result ? "" : result.sceneAssisted
+    ? "Gaze-LLE assistance active for the camera target."
+    : "Standard gaze analysis. Assistance needs a matching Near camera pass with no calibration windows.";
   field("review-strip").hidden = !result;
   refreshSummary();
   if (result) drawReviewLanes(lanes, result);
@@ -533,6 +536,7 @@ async function updateAnalysis(start = false, force = false) {
 }
 
 const controls = {
+  assist:"assist",
   stabilize:"stabilize", estimator:"estimator", recover:"recover", fit:"fit-eyes",
   sideTurns:"side-turns", mesh:"mesh", fusion:"fusion", confirmReturns:"confirm-returns",
 };
@@ -753,7 +757,7 @@ function renderMatches() {
     return;
   }
   const {keep} = exclusionMask(state.cameraIntervals, state.durationMs, score.toleranceMs);
-  const starts=state.result.intervals.filter(s=>s.startMs>0 && keep(s.startMs));
+  const starts=(state.result.lookEvents??state.result.intervals).filter(s=>s.startMs>0 && keep(s.startMs));
   const observed=starts.filter(s=>s.startObserved);
   const away=referenceKind()==="away";
   const other=away ? starts : state.result.events.filter(e=>keep(e.startMs));
@@ -794,7 +798,7 @@ function compare() {
     state.references[referenceKind()] = text;
     const events=target==="away" ? state.result.events :
       target==="boundary" ? lastTowardBoundaries(state.result.events) :
-      state.result.intervals.filter(s=>s.startMs>0 && (target==="toward" || s.startObserved));
+      (state.result.lookEvents??state.result.intervals).filter(s=>s.startMs>0 && (target==="toward" || s.startObserved));
     const limits = ranges ? intervalTolerances : tolerances;
     state.scores = limits.map(ms=>{
       if (ranges) return {...compareIntervals(state.result.events,times,ms,state.cameraIntervals,state.durationMs),target};

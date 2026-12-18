@@ -14,7 +14,7 @@ export const totalMs = events => events.reduce((n,e)=>n+e.endMs-e.startMs,0);
 export function clinicalReview(track, gazeResult, limbs=track.limbs) {
   const expressions=gazeResult.expressions ?? estimateSmiles(track.observations, gazeResult.durationMs);
   const {mouthMs,cheekMs,jointMs,au12,au6,synchrony,smile}=expressions;
-  const events={gaze:gazeResult.intervals, smile, au12, au6, synchrony,
+  const events={gaze:gazeResult.lookEvents??gazeResult.intervals, smile, au12, au6, synchrony,
     smileReview:expressions.smileReview??[], caregiverReach:limbs?.caregiverReach??null,
     reach:limbs?.reach ?? null, gesture:limbs?.gesture ?? null};
   const coverage={gaze:gazeResult.observableMs,au12:mouthMs,au6:cheekMs,
@@ -30,7 +30,7 @@ export function clinicalReview(track, gazeResult, limbs=track.limbs) {
     coactivation:expressions.coactivation,
     counts:Object.fromEntries(Object.keys(measures).map(k=>[k,coverage[k]?events[k]?.length??null:null])),
   };
-  return {durationMs:gazeResult.durationMs, expressions, events, coverage, summary};
+  return {durationMs:gazeResult.durationMs, expressions, events, coverage, summary, gazeSamples:gazeResult.intervals};
 }
 
 function merge(events, stop) {
@@ -89,6 +89,10 @@ export function scoreReview(review, references, calibrated=false) {
   for (const key of Object.keys(measures)) {
     if (key==="gaze" && calibrated) continue;
     const score=scoreMeasure(review.events[key]??[],references?.[key],review.durationMs);
+    if (key==="gaze" && score?.matches && review.gazeSamples && review.events.gaze.some(e=>e.unobservedMs)) {
+      const observed=scoreMeasure(review.gazeSamples,references[key],review.durationMs);
+      for(const k of ["sharedMs","unionMs","predictedMs","iou"]) score[k]=observed[k];
+    }
     if (score && !review.coverage[key]) {
       // Retain manual rows for review even before an optional detector runs.
       const {labels,points,pointOnly,referenceMs,stop}=score;

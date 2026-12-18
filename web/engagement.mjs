@@ -34,6 +34,36 @@ export function markBlinks(frames, baseline) {
   }
 }
 
+// Count a short confirmed closure within one look once. Keep the original
+// measured spans for time, coverage, frame labels and overlap scoring.
+export function lookEvents(intervals, spans, frames) {
+  const gaps=new Map(spans.filter(s=>s.kind==="uncertain").map(s=>[s.startMs,s]));
+  const output=[];
+  let i=0;
+  for(const next of intervals) {
+    const prev=output.at(-1), gap=gaps.get(prev?.endMs);
+    if (gap && prev.episode!=null && prev.episode===next.episode &&
+        gap.endMs===next.startMs && gap.endMs-gap.startMs<=100 &&
+        gap.displayContext==="toward" && prev.endReason==="unobservable") {
+      while(i<frames.length && frames[i].time<gap.startMs) i++;
+      let at=gap.startMs;
+      for(;i<frames.length && frames[i].time<gap.endMs;i++) {
+        const f=frames[i];
+        if (f.time!==at || f.reason!=="blink" || f.inferred ||
+            f.obs?.head?.source!=="face_mesh" || f.obs.passes!=="both") break;
+        at=f.end;
+      }
+      if (at===gap.endMs) {
+        output[output.length-1]={...next,startMs:prev.startMs,startObserved:prev.startObserved,
+          unobservedMs:(prev.unobservedMs??0)+gap.endMs-gap.startMs};
+        continue;
+      }
+    }
+    output.push({...next});
+  }
+  return output;
+}
+
 function continuation(gapFrames, gap) {
   if (gap.endMs - gap.startMs > memoryMs || !gapFrames.length) return false;
   let last = gap.startMs;

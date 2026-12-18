@@ -1,4 +1,10 @@
-# Gaze Review v0.2.7
+# Gaze Review v0.2.8
+
+## Changes in v0.2.8
+
+Clinical gaze counts group up to 100 ms of confirmed blink inside the same look when both passes track the face. The player preserves the missing time. Measured durations, coverage and time IoU exclude it. The clinical interval export shows the unobserved milliseconds.
+
+For optional assistance, install the research models and run **Experimental model comparison → Near camera** once. Two consecutive Gaze-LLE readings for another target in the scene can interrupt a camera look. The checkbox replays the original track without assistance when cleared. Visible caregiver runs, calibration windows and other target presets skip this correction. The CLI accepts a saved scene JSON after the movement file (use `-` for a missing movement file).
 
 Gaze Review estimates looks toward a selected target and possible smiles throughout a recording. The player and MP4 show a full-clip summary in the upper left and the current gaze, smile and movement labels in fixed positions. The **Full clip** panel includes the same counts and shows how much of the recording was scorable. The optional arm overlay marks the estimated shoulders, elbows and wrists. This research tool cannot establish eye contact, determine emotion or provide a diagnosis.
 
@@ -96,7 +102,7 @@ The browser needs no Node installation. For command-line replay with Node 22 or 
 
 ### Experimental model comparison
 
-The standard v0.2.4 measurement method, timelines and MP4 export stay in place. The optional panel compares three approaches on the same recording. Run the normal setup first. On Windows, install 64-bit Python 3.12 alongside any other Python version, then run the following in the repository folder.
+A saved near-camera run can now refine the camera timeline and MP4 when assistance is enabled. Other model outputs remain separate comparisons. The optional panel compares three approaches on the same recording. Run the normal setup first. On Windows, install 64-bit Python 3.12 alongside any other Python version, then run the following in the repository folder.
 
 ```powershell
 .\Setup-Research-Models.cmd

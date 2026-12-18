@@ -8,8 +8,8 @@ const percent = value => Number.isFinite(value) ? (100*value).toFixed(1)+"%" : "
 const stem = name => name.replace(/\.(mp4|mov|m4v|webm)$/i,"").trim().normalize().toLowerCase();
 const movement = key => key==="reach" || key==="caregiverReach" || key==="gesture";
 
-export function installClinicalPanel({field,state,reference,request,seekButton,exportCsv,syncControls,drawOverlay,syncGpuWorker,refreshSummary}) {
-  const scene=installScene({field,state,reference,request,seekButton,exportCsv,syncControls},render);
+export function installClinicalPanel({field,state,reference,request,seekButton,exportCsv,syncControls,drawOverlay,syncGpuWorker,refreshSummary,renderResults}) {
+  const scene=installScene({field,state,reference,request,seekButton,exportCsv,syncControls},renderResults);
   let rows=[], labels={}, selected="smile", review=null, scores={}, epoch=0;
   const sheet=field("workbook"), menu=field("workbook-row"), smile=field("smile-label");
   const arms=installArmPanel({field,state,request,syncControls,drawOverlay,syncGpuWorker},automatic=>{
@@ -93,7 +93,7 @@ export function installClinicalPanel({field,state,reference,request,seekButton,e
       row.insertCell().append(e.endMs==null ? "—" : seekButton(e.endMs));
       row.insertCell().textContent=e.endMs==null ? "—" : seconds(e.endMs-e.startMs);
       row.insertCell().textContent=e.endMs==null ? "Point only" :
-        e.overlap!==undefined ? (e.overlap===null ? "AU6 unknown" : e.overlap ? "With AU6" : "Without AU6") :
+        e.unobservedMs ? seconds(e.unobservedMs)+" unobserved" : e.overlap!==undefined ? (e.overlap===null ? "AU6 unknown" : e.overlap ? "With AU6" : "Without AU6") :
         e.lagMs!=null ? "AU6 lag "+seconds(e.lagMs) :
         e.side ? e.side+" arm"+(e.peakMs!=null ? " · peak "+seconds(e.peakMs) : "")+
           (e.method?" · "+e.method:"")+(e.towardCaregiver?" · toward caregiver":"") : "—";

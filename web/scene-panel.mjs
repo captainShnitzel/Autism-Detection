@@ -101,8 +101,8 @@ export function installScene({field,state,reference,request,seekButton,exportCsv
       if (project!==state.project) return;
       if (answer.phase!=="ready") throw Error(answer.message || "Model run interrupted.");
       state.run.sceneRun=answer.result;
-      status.textContent="Saved locally. A new run replaces only this comparison.";
-      render();
+      status.textContent="Saved locally. Check the assistance status for the active method.";
+      await render();
     } catch(error) { status.textContent=error.message; }
     finally {
       progress.hidden=true;

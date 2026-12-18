@@ -678,6 +678,11 @@ export function detectGaze(samples, durationMs, referenceId = "camera", observat
   if (observedThrough < durationMs) change(observedThrough, "uncertain");
   if (spanStart < durationMs) spans.push({startMs: spanStart, endMs: durationMs, kind});
 
+  if (options.competing?.length) {
+    const corrected=challengeCamera(spans,options.competing);
+    spans.length=0;
+    for(const s of corrected) spans.push(s);
+  }
   let inferredMs = 0;
   const bySpan = new Map();
   for (const frame of frames) {
@@ -689,7 +694,7 @@ export function detectGaze(samples, durationMs, referenceId = "camera", observat
       const ms = Math.max(0, frame.end - frame.time);
       inferredMs += ms;
     }
-    frame.decision = frame.kind === frame.raw ? frame.reason
+    frame.decision = span?.sceneCuts?.some(s=>frame.time>=s.startMs && frame.time<s.endMs) ? "scene_target" : frame.kind === frame.raw ? frame.reason
       : frame.kind === "uncertain" ? "too_brief" : "temporal_hold";
   }
 
@@ -730,6 +735,33 @@ export function detectGaze(samples, durationMs, referenceId = "camera", observat
     cameraBias:bias, socket, lids, turns, enhancedMotion:Boolean(options.enhancedMotion),
     fusion, pitchTieActive: Boolean(calibration && usePitchTie), spans:reviewed.spans, focus, ...result, frames, inferredMs, baseline,
     observableMs: observableMs - inferredMs};
+}
+
+// Rebuild continuous spans before return confirmation, timing and export.
+export function challengeCamera(spans,cuts) {
+  const out=[];
+  function add(startMs,endMs,kind,cut=false) {
+    if (startMs>=endMs) return;
+    let last=out.at(-1);
+    if (last?.kind===kind && last.endMs===startMs) last.endMs=endMs;
+    else { last={startMs,endMs,kind}; out.push(last); }
+    if (cut) (last.sceneCuts??=[]).push({startMs,endMs});
+  }
+  let i=0;
+  for (const {startMs,endMs,kind} of spans) {
+    let at=startMs;
+    if (kind==="toward") {
+      while (i<cuts.length && cuts[i].endMs<=at) i++;
+      for (let j=i;j<cuts.length && cuts[j].startMs<endMs;j++) {
+        const cut=cuts[j];
+        add(at,Math.min(endMs,cut.startMs),kind);
+        add(Math.max(at,cut.startMs),Math.min(endMs,cut.endMs),"away",true);
+        at=Math.max(at,cut.endMs);
+      }
+    }
+    add(at,endMs,kind);
+  }
+  return out;
 }
 
 export function gazeAt(spans, ms) {

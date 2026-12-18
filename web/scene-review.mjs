@@ -80,6 +80,18 @@ function validate(pass, durationMs) {
 const sampleEnd=(pass,i,duration)=>Math.min(duration,pass.samples[i+1]?.time??duration,
   pass.samples[i].time+pass.stepMs+50);
 
+// Only a sustained alternative on-screen target can challenge a camera look.
+// Visible-caregiver and mismatched passes never override a fixed reference.
+export function competingTargets(pass, track, durationMs) {
+  if (!pass || pass.mode!=="camera" || pass.durationMs!==durationMs ||
+      pass.frames!==track.gaze.length || !Array.isArray(pass.samples)) return null;
+  try { validate(pass,durationMs); } catch { return null; }
+  const times=new Set(track.gaze.map(row=>row[0]));
+  if (!pass.samples.every(s=>times.has(s.time))) return null;
+  return runs(pass.samples.map((s,i)=>({time:s.time,end:sampleEnd(pass,i,durationMs),
+    gaze:sceneEvidence(s,"camera")})),"gaze","away");
+}
+
 export function modelReview(pass, base) {
   const {mode, samples}=pass, {durationMs}=base;
   validate(pass,durationMs);
