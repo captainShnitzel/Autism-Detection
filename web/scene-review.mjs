@@ -1,4 +1,4 @@
-// An experimental pass independent of the original review and its export.
+// Scene evidence for optional camera assistance and independent model comparisons.
 // All thresholds are engineering defaults. Never use labels when forming events.
 import {frameAt} from "./overlay.mjs";
 import {overlapActions} from "./smiles.mjs";
@@ -9,7 +9,7 @@ const validScore = s => Number.isFinite(s) && s >= 0 && s <= 1;
 const inside = ({x,y}, [l,t,r,b], pad) =>
   x>=l-pad*(r-l) && x<=r+pad*(r-l) && y>=t-pad*(b-t) && y<=b+pad*(b-t);
 
-export function sceneEvidence(row, mode) {
+export function sceneEvidence(row, mode, cameraMinimum=.80) {
   const {infant, caregiver, target} = row;
   if (!infant || !target || ![target.inFrame,target.x,target.y,target.peak].every(validScore))
     return null;
@@ -19,7 +19,7 @@ export function sceneEvidence(row, mode) {
     // outside the acceptance region is ambiguous, not an observed departure.
     if (inside(target,caregiver,.25)) return "toward";
     if (!inside(target,caregiver,.50)) return "away";
-  } else if (mode==="camera" && target.inFrame>=.80 && target.peak>=.15 &&
+  } else if (mode==="camera" && target.inFrame>=cameraMinimum && target.peak>=.15 &&
              !inside(target,infant,.35)) {
     // An in-frame target can compete with the camera. Out of frame is not
     // specific to a person, so it can never add a toward-camera observation.
@@ -88,8 +88,25 @@ export function competingTargets(pass, track, durationMs) {
   try { validate(pass,durationMs); } catch { return null; }
   const times=new Set(track.gaze.map(row=>row[0]));
   if (!pass.samples.every(s=>times.has(s.time))) return null;
-  return runs(pass.samples.map((s,i)=>({time:s.time,end:sampleEnd(pass,i,durationMs),
-    gaze:sceneEvidence(s,"camera")})),"gaze","away");
+  // Start from two strong readings. A weaker target needs either a return
+  // to strong evidence at the next sample or a separate, off-axis eye vote.
+  // The eye vote can only extend the last sample, never start a new run.
+  let strong=0, through=-1;
+  const cells=pass.samples.map((s,i)=>{
+    if (s.time!==through) strong=0;
+    const end=sampleEnd(pass,i,durationMs);
+    through=end;
+    let gaze=sceneEvidence(s,"camera");
+    if (gaze==="away") strong++;
+    else if (strong>=2 && sceneEvidence(s,"camera",.60)==="away") {
+      const next=pass.samples[i+1];
+      const confirmed=next?.time===end && sceneEvidence(next,"camera")==="away";
+      if (confirmed || mobileVote(s,"camera")===false) gaze="away";
+      if (!confirmed) strong=0;
+    } else strong=0;
+    return {time:s.time,end,gaze};
+  });
+  return runs(cells,"gaze","away");
 }
 
 export function modelReview(pass, base) {

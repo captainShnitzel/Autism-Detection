@@ -1,4 +1,8 @@
-# Gaze Review v0.2.11
+# Gaze Review v0.2.12
+
+## Changes in v0.2.12
+
+Near camera assistance requires two strong Gaze-LLE samples before challenging a look. A weaker target can continue a challenge if the next adjacent sample is strong or MobileGaze independently indicates a turn away. A gap or missing target stops the extension. The comparison panel and sample CSV use unassisted geometry and expressions for the first vote even when assistance is active. The CSV retains the original `current` column names for compatibility.
 
 ## Changes in v0.2.11
 
@@ -116,7 +120,7 @@ The browser needs no Node installation. For command-line replay with Node 22 or 
 
 ### Experimental model comparison
 
-A saved near-camera run can now refine the camera timeline and MP4 when assistance is enabled. Other model outputs remain separate comparisons. The optional panel compares three approaches on the same recording. Run the normal setup first. On Windows, install 64-bit Python 3.12 alongside any other Python version, then run the following in the repository folder.
+A saved near-camera run can now refine the camera timeline and MP4 when assistance is enabled. Other model outputs remain separate comparisons. The panel compares the active review, the model trial, the sampled standard review and the majority vote on the same recording. Run the normal setup first. On Windows, install 64-bit Python 3.12 alongside any other Python version, then run the following in the repository folder.
 
 ```powershell
 .\Setup-Research-Models.cmd
@@ -139,7 +143,7 @@ The one-time setup creates `.venv-research`. It downloads about 3.25 GB of model
 
 **2 of 3** requires two explicit votes for the same result at the same sampled frame. Two agreeing votes win even if the third abstains. A split pair and one unknown stay unknown. The smile vote combines actions within each method first. A shared face detector can cause correlated failures. Agreement alone cannot establish eye contact or emotion.
 
-The optional pass samples every 200 ms using actual source timestamps. A sample ends at the next timestamp or after 250 ms at most. The vote retains single-sample decisions and breaks intervals at unknown samples. The separate model rows require two consecutive observations. Each infant AU uses a 0.5 cutoff, and the combined event uses the overlap of the two actions. **Current** uses the full original frame rate. **Current at 5 Hz** isolates the first voter using the same face checks, sampling and interval grouping as the majority.
+The optional pass samples every 200 ms using actual source timestamps. A sample ends at the next timestamp or after 250 ms at most. The vote retains single-sample decisions and breaks intervals at unknown samples. The separate model rows require two consecutive observations. Each infant AU uses a 0.5 cutoff, and the combined event uses the overlap of the two actions. **Active** shows the current review at full frame rate. **Standard at 5 Hz** isolates the unassisted first voter using the same face checks, sampling and interval grouping as the majority.
 
 - **Near camera** keeps the original gaze intervals except where Gaze-LLE repeatedly identifies a competing target in the image. A target must be outside the enlarged infant box with in-frame score ≥0.80 and heatmap peak ≥0.15. Off-screen predictions abstain, since many targets can lie outside the frame. MobileGaze votes toward within 20° and away at 27° or more.
 - **Visible in the scene** requires two distinct detected faces for a gaze decision. Gaze-LLE needs in-frame score ≥0.60 and peak ≥0.15. A peak inside the caregiver box plus 25% padding counts as toward. A peak outside 50% padding counts as away. The region between stays uncertain. The geometry and MobileGaze votes use their image-plane directions relative to the caregiver’s face, with weak projections withheld. The original geometry must also place the tracked nose on the infant. Inspect coverage before interpreting counts.

@@ -4,7 +4,7 @@ import {lookEvents,profileEndpoints} from "./engagement.mjs";
 import {competingTargets} from "./scene-review.mjs";
 import {markDisplayGaps} from "./stabilize.mjs";
 
-export const version = "0.2.11";
+export const version = "0.2.12";
 export const defaults = Object.freeze({
   estimator: "geometry", recover: "all", stabilize: true, sideTurns: true,
   mesh: true, fit: true, confirmReturns: true, fusion: true, assist:true,
@@ -30,6 +30,15 @@ export function reviewGaze(track, durationMs, reference="camera", changes={}) {
   result.sceneAssisted=scene!==null;
   result.reviewVersion = version;
   return result;
+}
+
+// Keep the geometry voter and the unmodified model trial independent of
+// assistance. Only the comparison needs a second geometry evaluation.
+export function comparisonInput(result,track,reference,changes) {
+  const {durationMs}=result;
+  const {frames,spans,intervals}=result.sceneAssisted
+    ? reviewGaze(track,durationMs,reference,{...changes,assist:false}) : result;
+  return {durationMs,frames,spans,intervals,expressions:result.rawExpressions??result.expressions};
 }
 
 // Historical comparison routines still read older schemas. Omit those

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {test} from "node:test";
 import {frameCsv} from "../web/diagnostics.mjs";
 import {parseFrameLabels} from "../web/framescore.mjs";
-import {reviewGaze,defaults,reviewColumns,version} from "../web/review.mjs";
+import {comparisonInput,reviewGaze,defaults,reviewColumns,version} from "../web/review.mjs";
 import {reliability,smoothAngles,stabilize,markDisplayGaps} from "../web/stabilize.mjs";
 import {residuals} from "../tools/stability.mjs";
 import {benchmark} from "../tools/compare.mjs";
@@ -23,6 +23,26 @@ function track(points, dt=33) {
 }
 
 const repeat=(n,p)=>Array.from({length:n},()=>p);
+test("the sampled control never borrows camera or action assistance",()=>{
+  const t=track(repeat(40,[0,0])), duration=1320;
+  const sceneRun={mode:"camera",frames:40,durationMs:duration,stepMs:200,
+    samples:[198,396,594].map(time=>({time,infant:[.1,.1,.2,.2],
+      target:{x:.85,y:.85,peak:.7,inFrame:.9}}))};
+  const settings={sceneRun};
+  const assisted=reviewGaze(t,duration,"camera",settings);
+  const original=reviewGaze(t,duration);
+  assert.equal(assisted.sceneAssisted,true);
+  assert.notDeepEqual(assisted.intervals,original.intervals);
+  assisted.rawExpressions={frames:[]};
+  assisted.expressions={frames:[{time:198,au6:true}]};
+  const input=comparisonInput(assisted,t,"camera",settings);
+  assert.deepEqual(input.intervals,original.intervals);
+  assert.deepEqual(input.spans,original.spans);
+  assert.deepEqual(input.frames,original.frames);
+  assert.equal(input.expressions,assisted.rawExpressions);
+  assert.equal(comparisonInput(original,t,"camera",{}).frames,original.frames);
+});
+
 const seq=(angles)=>angles.map((angle,i)=>angle==null ? null :
   {time:33*i,point:[angle,0],group:"face",weight:.9});
 

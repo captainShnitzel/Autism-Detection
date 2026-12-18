@@ -13,7 +13,7 @@ import {parseCameraIntervals, lastTowardBoundaries, exclusionMask, parseTimes, t
   intervalTolerances, defaultIntervalToleranceMs, defaultPointToleranceMs} from "./validation.mjs";
 import {drawModel} from "./charts.mjs";
 import {drawDensity} from "./fusion.mjs";
-import {defaults, reviewGaze, reviewColumns, version} from "./review.mjs";
+import {comparisonInput, defaults, reviewGaze, reviewColumns, version} from "./review.mjs";
 import {references} from "./gaze.mjs";
 
 const field = id => document.getElementById(id);
@@ -263,11 +263,12 @@ async function renderResults() {
   if (track && durationMs) {
     try {
       const expressions = smiles.start(track, durationMs);
-      result = reviewGaze(track, durationMs, reference.value,
-        {...readControls(), cameraIntervals:state.cameraIntervals, sceneRun:state.run?.sceneRun});
+      const options={...readControls(), cameraIntervals:state.cameraIntervals, sceneRun:state.run?.sceneRun};
+      result = reviewGaze(track, durationMs, reference.value, options);
       result.rawExpressions = smiles.result ?? await expressions;
       result.expressions = result.rawExpressions;
       if (revision !== renderVersion) return;
+      if (options.sceneRun) result.comparisonBase=comparisonInput(result,track,reference.value,options);
     } catch (error) {
       if (revision !== renderVersion) return;
       result = null;

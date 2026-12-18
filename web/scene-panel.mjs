@@ -59,7 +59,7 @@ export function installScene({field,state,reference,request,seekButton,exportCsv
       (last ? "Saved pass · In-frame score "+fmt(t?.inFrame)+" · AU12 "+fmt(s?.actions?.au12)+
         " · AU6 "+fmt(s?.actions?.au6) : "Dashed boxes are search areas.");
     if (cell) for (const k of ["gaze","smile"]) {
-      const voters=k==="gaze" ? ["Current","Gaze-LLE","MobileGaze"] : ["Current",backends[last.backend],"LibreFace"];
+      const voters=k==="gaze" ? ["Standard","Gaze-LLE","MobileGaze"] : ["Standard",backends[last.backend],"LibreFace"];
       evidence.append(document.createElement("br"),names[k]+" vote = "+val(k,cell[k])+" · "+
         voters.map((name,i)=>name+" "+val(k,cell.votes[k][i])).join(" · "));
     }
@@ -146,8 +146,9 @@ export function installScene({field,state,reference,request,seekButton,exportCsv
       draw();
       return;
     }
-    const trial=modelReview(pass,state.result);
-    votes=voteReview(pass,state.result,state.track);
+    const control=state.result.comparisonBase??state.result;
+    const trial=modelReview(pass,control);
+    votes=voteReview(pass,control,state.track);
     const sampled=voterReview(votes,0);
     draw();
     const {samples,predictions,caregiver:found}=trial.stats;
@@ -157,7 +158,7 @@ export function installScene({field,state,reference,request,seekButton,exportCsv
       (visible ? "Caregiver detected in "+found+". Missing targets stay unknown. The current fixed target is different."
         : "A sustained in-frame target can indicate a look away. Off-screen alone cannot establish a look toward the camera.")+
       " Two agreeing votes decide each sample. All other cases stay unknown. "+
-      "Current at 5 Hz uses the first voter alone with the same grouping as the vote. "+
+      "Standard at 5 Hz uses the first voter alone with the same grouping as the vote. "+
       "Matching requires overlap and both boundaries within ±500 ms. Dashes mean unscored.";
     const body=field("scene-scores"), events=field("scene-events");
     body.replaceChildren();
@@ -168,7 +169,7 @@ export function installScene({field,state,reference,request,seekButton,exportCsv
     for (const k of modelMeasures) {
       for (const {review,scores} of comparisons) {
         const s=scores[k], row=body.insertRow(), m=s?.matches;
-        const label=review===base ? "Current" : review===sampled ? "Current at 5 Hz" :
+        const label=review===base ? "Active" : review===sampled ? "Standard at 5 Hz" :
           review===votes ? "2 of 3" : k==="gaze" ? gaze : backends[pass.backend];
         for (const val of [names[k],label,pct(review.coverage[k]/review.durationMs),pct(s?.iou),
               m?.tp,m?.fp,m?.fn]) row.insertCell().textContent=val??"—";
