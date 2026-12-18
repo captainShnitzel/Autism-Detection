@@ -229,3 +229,12 @@ h1 small { font-size: .72rem; color: var(--muted); letter-spacing: 0; }
 #clinical th { white-space: nowrap; }
 #clinical .table-action { text-align: left; }
 #scene, #density { max-width: 100%; height: auto; }
+
+#model-comparison { border-block: 1px solid var(--line); background: #f8fbfc; }
+#model-comparison summary { cursor: pointer; font-weight: 650; padding: .9rem 1rem; }
+#model-comparison .compare-form { padding-bottom: 1rem; }
+#scene-frame { max-height: 400px; max-width: 100%; touch-action: none; cursor: crosshair; }
+#scene-regions .button-row { margin-top: .5rem; }
+#scene-events { max-height: 12rem; overflow: auto; line-height: 2.1; padding: .6rem; }
+#model-comparison .clinical-scroll { margin: 0; overflow: auto; }
+#scene-status:empty, #scene-note:empty, #scene-evidence:empty { display: none; }

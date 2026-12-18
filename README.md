@@ -1,11 +1,11 @@
-# Gaze Review v0.2.4
+# Gaze Review v0.2.5
 
 Gaze Review estimates looks toward a selected target and possible smiles throughout a recording. The player and MP4 show a full-clip summary in the upper left and the current gaze and smile labels in fixed positions below. This research tool cannot establish eye contact, determine emotion or provide a diagnosis.
 
 ## Gaze and smile review
 
 - Open a recording once. The face analysis collects expression scores and eye geometry on the same frames. A local browser worker classifies expressions while the player calculates gaze. Both use source timestamps. Changing the gaze reference, calibration or filters reuses the smile result. If a browser cannot run the worker, the page uses the same algorithm locally and reports the fallback in **Frame evidence and performance**.
-- The gaze label shows toward target, away or uncertain. The target is the selected reference. For parent-filmed footage, select **Near camera** only when the caregiver’s face is close to the lens. The program tracks one subject and does not follow a second, moving caregiver face. If the target position cannot be approximated, avoid interpreting these values as caregiver-directed gaze.
+- The gaze label shows toward target, away or uncertain. The target is the selected reference. For parent-filmed footage, select **Near camera** only when the caregiver’s face is close to the lens. The standard review uses one subject and a fixed target. When the caregiver moves within the picture, try **Experimental model comparison** below. If the target position cannot be approximated, avoid interpreting these values as caregiver-directed gaze.
 - **Mouth activity** (blue) marks a confirmed lip-corner pull (AU12) while the cheek and eye-region action (AU6) is inactive. **Combined smile** (purple) marks the overlap of both actions. **No smile detected** means both regions were measurable and AU12 was inactive. AU6 alone remains visible in the separate cheek results. **Smile uncertain** means one or both regions were unscorable. Gaze can remain uncertain throughout a smile.
 - **Full clip** shows the recording length, time looking toward the target, observed gaze returns and disengagements. **Mouth only** reports the duration of blue segments. **Combined smiles** reports the count and duration of purple segments. These times exclude uncertain frames. A dash means there was no scorable time. **Preview labels** controls both the summary and the current labels.
 - Click either timeline lane to seek. Expand **Frame evidence and performance** to see the position plot, angles, vectors, individual actions and tracking quality.
@@ -13,7 +13,7 @@ Gaze Review estimates looks toward a selected target and possible smiles through
 - **Preview tracking** starts on. Blue shows head direction and pink shows gaze. A dashed blue arrow marks an inferred head direction. The mouth has up to 40 fitted points. Orange follows the outer lip, ivory follows the inner lip and gold marks the two corners. Dots can appear even if the corresponding action is unscorable. Turn off **Preview tracking** and **Preview labels** for an unobstructed view.
 - To inspect a missed smile, pause and expand **Frame evidence and performance**. Check the left and right mouth scores, mouth activity (AU12) and eye-region activity (AU6), including whether the lower-lid proxy was used. You can hide each set of dots and each vector separately. The dots show the face fit. The smile classifier still uses expression scores and eye-region evidence, with the same thresholds as v0.2.0.
 - **Export MP4…** opens a native Save As window. Choose a new file. The MP4 includes the summary, both current labels, the two-lane timeline beneath them, the color key and any source audio. Leave **Include tracking in MP4** off for the clinician copy. Turn it on to include the selected dots and vectors. Preview visibility is independent of export. Protect exported video just like the original.
-- When upgrading, restart the server and hard-refresh the page. Version 0.2.4 reuses measurements from v0.2.1 through v0.2.3. Earlier tracks lack lip positions and require one automatic reanalysis on opening. No additional model or dependencies are required.
+- When upgrading, restart the server and hard-refresh the page. Version 0.2.5 reuses measurements from v0.2.1 through v0.2.4. Earlier tracks lack lip positions and require one automatic reanalysis on opening. Only the optional model comparison needs a second installation.
 
 ## Start on Windows
 
@@ -49,7 +49,7 @@ Opening a clip and **Restore recommended settings** use the same configuration i
 
 The first row contains headings. Each subsequent row describes one uniquely named clip. Original Hebrew headings and their English equivalents are supported. A minimal sheet can contain just **Video name** and **Overall smile**. Other available columns are **Gaze toward face**, **AU12**, **AU6**, **Synchrony**, **Reach** and **Gesture**. Use start-end pairs in seconds separated by commas, for example `0.2-1.8, 4-5.2`. Times may also use minutes and seconds (`1:12.5`) or two dots (`1.12.5`). Both mean 72.5 seconds. A single dot always indicates decimal seconds. Enter `na` for observed absence and leave unscored cells blank. A timestamp without an end is a point. Duration scoring stops at the first such point in that measure. A point alone has no duration score. A nearby reach peak or event start is reported only for inspection.
 
-Time IoU divides the shared positive duration by the union of positive durations, using half-open intervals. Unobserved reference-positive time reduces agreement. Missing or unavailable channels are left unscored. Coverage is shown separately. Version 0.2.4 uses **±500 ms** for each interval boundary in clinician review and by default for away-interval comparisons. Two intervals must overlap for a positive duration. Each can match at most once. A difference of exactly 500 ms passes and 501 ms fails. The tolerance changes only the comparison. Raw detections, durations and time IoU stay the same. Point-only comparison keeps its ±1 s default. Full-clip gaze comparison pauses when camera calibration intervals are entered. The analysis never reads reference labels. The pilot defaults were selected using development clips, so scores on those clips are descriptive. Assess generalization on unseen children with labels independently coded before seeing the software output.
+Time IoU divides the shared positive duration by the union of positive durations, using half-open intervals. Unobserved reference-positive time reduces agreement. Missing or unavailable channels are left unscored. Coverage is shown separately. Version 0.2.5 keeps **±500 ms** for each interval boundary in clinician review and by default for away-interval comparisons. Two intervals must overlap for a positive duration. Each can match at most once. A difference of exactly 500 ms passes and 501 ms fails. The tolerance changes only the comparison. Raw detections, durations and time IoU stay the same. Point-only comparison keeps its ±1 s default. Full-clip gaze comparison pauses when camera calibration intervals are entered. The analysis never reads reference labels. The pilot defaults were selected using development clips, so scores on those clips are descriptive. Assess generalization on unseen children with labels independently coded before seeing the software output.
 
 ### What the estimates mean
 
@@ -78,6 +78,49 @@ The browser needs no Node installation. For command-line replay with Node 22 or 
 ```powershell
 .\.venv\Scripts\python.exe .\clinician_reference.py ".\private\coding.xlsx" "Clip A" |
   node .\tools\clinical.mjs ".\private\track.json.gz" 30000
+```
+
+### Experimental model comparison
+
+The standard v0.2.4 measurement method, timelines and MP4 export stay in place. The optional panel compares three approaches on the same recording. Run the normal setup first. On Windows, install 64-bit Python 3.12 alongside any other Python version, then run the following in the repository folder.
+
+```powershell
+.\Setup-Research-Models.cmd
+.\Run-Gaze-Review.cmd
+```
+
+The one-time setup creates `.venv-research`. It downloads about 3.25 GB of model assets, plus Python packages and PyTorch. It checks SHA-256 digests and retains about 425 MB of model assets under `models/research`. To reuse an official PyAFAR v4 archive, run `.\Setup-Research-Models.cmd --pyafar-zip "D:\Models\models.zip"`. Setup selects CUDA 12.8 wheels when it finds `nvidia-smi`. Set `$env:GAZE_DEVICE = "cpu"` before setup and launch to request CPU. The panel reports the device used by Gaze-LLE. Other comparison models run on CPU. Disconnect before opening private clips. The worker reads the local recording and saved weights.
+
+1. Open **Clinician review → Experimental model comparison** after face analysis finishes. Choose **Near camera** only if the caregiver is at the lens. Use the same preset in **Gaze settings**.
+2. If the caregiver appears elsewhere in the picture, choose **Visible in the scene**. Pause at a useful frame. Drag separate blue and gold search areas around the infant and caregiver respectively. Allow room for movement over the whole recording. The boxes stay fixed while detections inside them can move. If people swap places or leave the regions, review the output carefully. These regions assign roles by location.
+3. Select **PyAFAR infant · mesh** and **Run comparison**. Review solid face boxes, the pink predicted target, the vote breakdown and the interval links. **PyAFAR infant · face box** is an alternative alignment for difficult shots. It uses the same classifiers and never adds an extra vote.
+4. Load the coding sheet and select the corresponding video. Labels affect scoring only. The table shows observed time as a fraction of clip duration, time IoU, and one-to-one matches with actual overlap and **±500 ms** on both boundaries. Dashes indicate unavailable scores. A blank gaze field cannot validate a side view. The original fixed-target gaze is unscored against a moving caregiver. Calibration windows disable gaze scoring.
+5. **Model samples CSV** exports source timestamps, face boxes, scores, angular estimates, all votes and the decision. A 1 means toward or present, a 0 means away or absent, and a blank means unknown. The newest successful comparison replaces the previous one locally. Export before switching variants. Reanalyzing the base track clears its comparison.
+
+| Measure | First vote | Second vote | Third vote |
+| --- | --- | --- | --- |
+| Gaze | Existing geometry | Gaze-LLE scene target | MobileGaze head crop |
+| AU12 and AU6 | Existing expression estimator | Selected infant model | LibreFace AU presence |
+| Combined smile | Existing combined result | Both infant actions active | Both LibreFace actions active |
+
+**2 of 3** requires two explicit votes for the same result at the same sampled frame. Two agreeing votes win even if the third abstains. A split pair and one unknown stay unknown. The smile vote combines actions within each method first. A shared face detector can cause correlated failures. Agreement alone cannot establish eye contact or emotion.
+
+The optional pass samples every 200 ms using actual source timestamps. A sample ends at the next timestamp or after 250 ms at most. The vote retains single-sample decisions and breaks intervals at unknown samples. The separate model rows require two consecutive observations. Each infant AU uses a 0.5 cutoff, and the combined event uses the overlap of the two actions. **Current** uses the full original frame rate. **Current at 5 Hz** isolates the first voter using the same face checks, sampling and interval grouping as the majority.
+
+- **Near camera** keeps the original gaze intervals except where Gaze-LLE repeatedly identifies a competing target in the image. A target must be outside the enlarged infant box with in-frame score ≥0.80 and heatmap peak ≥0.15. Off-screen predictions abstain, since many targets can lie outside the frame. MobileGaze votes toward within 20° and away at 27° or more.
+- **Visible in the scene** requires two distinct detected faces for a gaze decision. Gaze-LLE needs in-frame score ≥0.60 and peak ≥0.15. A peak inside the caregiver box plus 25% padding counts as toward. A peak outside 50% padding counts as away. The region between stays uncertain. The geometry and MobileGaze votes use their image-plane directions relative to the caregiver’s face, with weak projections withheld. The original geometry must also place the tracked nose on the infant. Inspect coverage before interpreting counts.
+
+**Model provenance.** The included loader uses the released [PyAFAR](https://github.com/AffectAnalysisGroup/PyAFAR) infant classifiers (HoG features with LightGBM) and a local face alignment pipeline. The original [Infant AFAR](https://github.com/AffectAnalysisGroup/AFARtoolbox) neural networks require separate weights. If available, place trusted `infantAFAR_AU6.onnx` and `infantAFAR_AU12.onnx` in `models/research` and choose **Infant AFAR · local ONNX**. This adapter expects one logit per action and approximates the original ZFace/FETA registration with five landmarks. Its preprocessing and performance still need validation with the original files. No fallback silently substitutes different classifiers.
+
+The comparison also uses [Gaze-LLE](https://github.com/fkryan/gazelle) with [DINOv2 ViT-B/14](https://github.com/facebookresearch/dinov2), [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet), [MobileGaze](https://github.com/yakhyo/gaze-estimation) and [LibreFace](https://github.com/ihp-lab/OpenSense/tree/5a2ce87cb8e8754361e19d1bedfbd363f9eabec9/Utilities/LibreFace). Review the upstream terms, including PyAFAR’s noncommercial license and LibreFace’s USC research license, before use. The thresholds are experimental and need independent evaluation.
+
+For command-line replay, use the original compressed track and recording from the same run. The example assumes a near-camera target. Use `--mode visible --infant L T R B --caregiver L T R B` with normalized left, top, right and bottom coordinates for a side view. The JSON includes each voter on the shared 5 Hz timestamps in `controls5Hz` to help separate the effect of voting from sampling and event grouping. For near-camera clips the Gaze-LLE voter can only supply away or unknown.
+
+```powershell
+.\.venv-research\Scripts\python.exe .\scene_pass.py ".\private\clip.mp4" --mode camera |
+  Set-Content -Encoding utf8 ".\private\models.json"
+.\.venv\Scripts\python.exe .\clinician_reference.py ".\private\coding.xlsx" "Clip A" |
+  node .\tools\compare_models.mjs ".\private\track.json.gz" ".\private\models.json"
 ```
 
 ### Experimental side-view review

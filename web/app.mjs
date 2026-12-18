@@ -65,7 +65,7 @@ function syncControls() {
   field("show-tracking").disabled = !state.result;
   field("export-tracking").disabled = !state.result || state.busy;
   field("export-mp4").disabled = state.busy || state.phase !== "ready" || !state.result;
-  field("movement-run").disabled = state.busy;
+  field("scene-run").disabled = field("movement-run").disabled = state.busy;
   field("analyze").hidden = !state.faceEnabled || state.phase !== "error";
   field("rerun").hidden = !state.result || state.phase !== "ready" || !state.faceEnabled;
   field("rerun").disabled = state.busy;

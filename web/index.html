@@ -141,6 +141,50 @@
             </div>
             <p class="muted" id="coding-status" role="status"></p>
           </div>
+          <details id="model-comparison">
+            <summary>Experimental model comparison</summary>
+            <div class="compare-form">
+              <p class="muted">Run Setup-Research-Models.cmd once. Compare the current method, the new models and a two-out-of-three vote. This local pass leaves the player, counts and MP4 unchanged.</p>
+              <div class="button-row">
+                <label for="scene-mode">Caregiver</label>
+                <select id="scene-mode">
+                  <option value="camera">Near camera</option>
+                  <option value="visible">Visible in the scene</option>
+                </select>
+                <label for="scene-backend">Smile model</label>
+                <select id="scene-backend">
+                  <option value="pyafar">PyAFAR infant · mesh</option>
+                  <option value="pyafar-box">PyAFAR infant · face box</option>
+                  <option value="infant-onnx">Infant AFAR · local ONNX</option>
+                </select>
+              </div>
+              <div id="scene-regions" hidden>
+                <p class="muted">Pause where both faces are visible. Drag a search area for each person. Include room for movement and keep the areas separate. You can also edit the four coordinates from 0 to 1 (left, top, right, bottom).</p>
+                <div class="button-row">
+                  <label><input name="role" type="radio" id="pick-infant" checked> Infant</label>
+                  <input id="scene-infant" aria-label="Infant search area" placeholder="Left, top, right, bottom">
+                  <label><input name="role" type="radio" id="pick-caregiver"> Caregiver</label>
+                  <input id="scene-caregiver" aria-label="Caregiver search area" placeholder="Left, top, right, bottom">
+                </div>
+              </div>
+              <canvas id="scene-frame" hidden aria-label="Face tracks and predicted gaze target"></canvas>
+              <p id="scene-evidence" class="muted"></p>
+              <div class="button-row">
+                <button type="button" id="scene-run" class="primary">Run comparison</button>
+                <button type="button" id="scene-save" class="secondary" hidden>Model samples CSV</button>
+                <progress id="scene-progress" aria-label="Model progress" max="100" hidden></progress>
+              </div>
+              <p id="scene-status" role="status"></p>
+              <p class="muted" id="scene-note"></p>
+              <div class="clinical-scroll" id="scene-results" hidden>
+                <table>
+                  <thead><tr><th>Measure</th><th>Method</th><th>Coverage</th><th>Time IoU</th><th>Matched</th><th>Extra</th><th>Missed</th></tr></thead>
+                  <tbody id="scene-scores"></tbody>
+                </table>
+                <div id="scene-events"></div>
+              </div>
+            </div>
+          </details>
           <div class="clinical-scroll"><table id="clinical-measures">
             <thead><tr><th>Measure</th><th>Estimate</th><th>Manual</th><th>Time IoU</th><th>Coverage</th></tr></thead>
             <tbody id="measure-rows"></tbody>

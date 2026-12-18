@@ -36,3 +36,10 @@ private/
 *.m4a
 *.zip
 *_reference.txt
+
+# Isolated model environment and research weights
+.venv-research/
+*.onnx
+*.pt
+*.pth
+*.dat

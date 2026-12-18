@@ -17,6 +17,7 @@ from urllib.parse import parse_qs, urlsplit
 from face_analysis import GAZE_TRACK_VERSION, MODEL_PATH, requested_passes, run_face_worker, setup_available
 from projects import ProjectError, Projects, VIDEO_TYPES, file_identity
 from video_export import VideoExports
+import research_worker
 
 
 WEB = Path(__file__).resolve().parent / "web"
@@ -29,6 +30,8 @@ ASSETS = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/cs
           "/parallel.mjs": ("parallel.mjs", "text/javascript"),
           "/gaze-summary.mjs": ("gaze-summary.mjs", "text/javascript"),
           "/overlay.mjs": ("overlay.mjs", "text/javascript"),
+          "/scene-review.mjs": ("scene-review.mjs", "text/javascript"),
+          "/scene-panel.mjs": ("scene-panel.mjs", "text/javascript"),
           "/clinical.mjs": ("clinical.mjs", "text/javascript"),
           "/clinical-panel.mjs": ("clinical-panel.mjs", "text/javascript"),
           "/turns.mjs": ("turns.mjs", "text/javascript"),
@@ -71,6 +74,7 @@ class Analysis:
         self.lock = threading.Lock()
         self.active = None
         self.states = {}
+        self.scene_states = {}
 
     def status(self, project_id):
         project = self.projects.read(project_id)
@@ -94,15 +98,61 @@ class Analysis:
         path, _, identity = self.projects.video(project_id)
         with self.lock:
             if self.active == project_id:
-                return self.states[project_id].copy()
+                return self.states.get(project_id, status).copy()
             if not force and self.states.get(project_id, {}).get("phase") == "ready":
                 return self.states[project_id].copy()
             if self.active is not None:
                 return {"phase": "waiting"}
             self.active = project_id
+            self.scene_states.pop(project_id, None)
             self.states[project_id] = {"phase": "running", "passes": requested_passes(), "positionMs": 0, "percent": 0}
         threading.Thread(target=self.run, args=(project_id, path, identity), daemon=True).start()
         return self.status(project_id)
+
+    def start_scene(self, project_id, options):
+        path, _, identity = self.projects.video(project_id)
+        try:
+            args = research_worker.command(path, options)
+        except (ImportError, ValueError) as exc:
+            raise ProjectError(str(exc)) from exc
+        current = self.status(project_id)
+        with self.lock:
+            if self.active is not None or current["phase"] != "ready":
+                raise ProjectError("Wait for the current analysis to finish.", 409)
+            self.active = project_id
+            status = {"phase":"running", "percent":0}
+            self.scene_states[project_id] = status
+            summary = self.states.get(project_id, current)["summary"]
+        threading.Thread(target=self.run_scene, args=(project_id, path, identity, args, summary),
+                         daemon=True).start()
+        return status
+
+    def scene_status(self, project_id):
+        with self.lock:
+            return self.scene_states.get(project_id, {"phase":"idle"})
+
+    def run_scene(self, project_id, path, identity, args, summary):
+        def report(ms, duration):
+            with self.lock:
+                self.scene_states[project_id] = {
+                    "phase":"running", "percent":min(99,round(100*ms/duration)) if duration else None}
+        status = {"phase":"error", "message":"The comparison could not be saved."}
+        try:
+            result = research_worker.run(args, report)
+            if file_identity(path) != identity or result["frames"] != summary["processed"]:
+                raise ValueError("Recording changed during the model pass. Reopen the source video.")
+            # Keep the original compressed measurements byte-for-byte intact.
+            updated = {**summary, "sceneRun":result}
+            self.projects.save_track(project_id, updated, self.projects.track(project_id))
+            with self.lock:
+                self.states[project_id] = {"phase":"ready", "summary":updated}
+            status = {"phase":"ready", "result":result}
+        except (OSError, KeyError, sqlite3.Error, ProjectError, ValueError) as exc:
+            status = {"phase":"error", "message":str(exc)}
+        finally:
+            with self.lock:
+                self.scene_states[project_id] = status
+                self.active = None
 
     def add_movement(self, project_id):
         """Keep the optional CPU pass separate from GPU timing and face tracking."""
@@ -261,6 +311,8 @@ class Handler(BaseHTTPRequestHandler):
             if isinstance(path, str):
                 path = path.strip().removeprefix('"').removesuffix('"')
             self.send_json(projects.open(path))
+        elif route == "/api/scene":
+            self.send_json(self.server.analysis.start_scene(project_id, data))
         elif route == "/api/movement":
             self.send_json(self.server.analysis.add_movement(project_id))
         elif route == "/api/annotations":
@@ -297,6 +349,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(projects.read(project_id))
         elif route == "/api/analysis":
             self.send_json(self.server.analysis.status(project_id))
+        elif route == "/api/scene":
+            self.send_json(self.server.analysis.scene_status(project_id))
         elif route == "/api/track":
             self.send_data(projects.track(project_id), "application/json", extra={"Content-Encoding": "gzip"})
         elif route == "/video":
