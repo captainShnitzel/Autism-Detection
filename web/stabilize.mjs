@@ -69,6 +69,28 @@ export function smoothAngles(rows, radiusMs=100) {
   });
 }
 
+// Suppress residual frame jitter within one continuous fit. Use real frame
+// times and a centered window. Fast turns receive almost no extra smoothing.
+export function settle(rows,radiusMs) {
+  const points=smoothAngles(rows,radiusMs);
+  if (!radiusMs) return points;
+  return points.map((p,i)=>{
+    const l=points[i-1],r=points[i+1];
+    if (!l || !p || !r || rows[i-1].group!==rows[i].group || rows[i+1].group!==rows[i].group)
+      return p;
+    const a=rows[i].time-rows[i-1].time,b=rows[i+1].time-rows[i].time;
+    if (a<=0 || b<=0 || Math.max(a,b)>Math.min(70,radiusMs)) return p;
+    const excursion=Math.max(separation(p,l),separation(p,r));
+    // Protect the ambiguous band between camera and away thresholds.
+    const radius=Math.hypot(...p);
+    if (excursion>8 || (radius>=16 && radius<=28)) return p;
+    const speed=1000*separation(l,r)/(a+b);
+    const gain=(.5-.22*rows[i].weight)/(1+(speed/90)**4);
+    return [p[0]+gain*(b*delta(l[0],p[0])+a*delta(r[0],p[0]))/(a+b),
+      p[1]+gain*(b*(l[1]-p[1])+a*(r[1]-p[1]))/(a+b)];
+  });
+}
+
 export function stabilize(samples, observations, radiusMs) {
   const quality=observations.map(reliability);
   const heads=[],directions=[];
@@ -81,7 +103,7 @@ export function stabilize(samples, observations, radiusMs) {
     directions.push(aligned && q?.eyes>0 && valid(row.slice(1)) && open ?
       {time,group:group+"-"+o.eyes?.eyes_used,weight:Math.sqrt(q.head*q.eyes),point:row.slice(1)} : null);
   }
-  const head=smoothAngles(heads,radiusMs), gaze=smoothAngles(directions,radiusMs);
+  const head=settle(heads,radiusMs), gaze=settle(directions,radiusMs);
   return {
     observations: observations.map((o,i)=>!o ? o : {...o,reliability:quality[i],
       rawHead:o.head,head:head[i]?{...o.head,yaw_deg:head[i][0],pitch_deg:head[i][1]}:o.head}),

@@ -13,7 +13,7 @@ export function parseIntervals(text, durationMs) {
 
 // End is the end of the observed away span. It may precede a tracking gap
 // and does not by itself establish that the subject looked back.
-export function compareIntervals(events, pairs, toleranceMs = defaultIntervalToleranceMs, cameraIntervals = [], durationMs = Number.MAX_SAFE_INTEGER) {
+export function compareIntervals(events, pairs, toleranceMs = defaultIntervalToleranceMs, cameraIntervals = [], durationMs = Number.MAX_SAFE_INTEGER, observed = null) {
   if (!Number.isSafeInteger(toleranceMs) || toleranceMs < 0) throw new Error("Invalid tolerance in ms.");
   if (!Number.isSafeInteger(durationMs) || durationMs <= 0) throw new Error("Use a positive duration in ms.");
   const {overlap} = exclusionMask(cameraIntervals, durationMs, toleranceMs);
@@ -24,6 +24,16 @@ export function compareIntervals(events, pairs, toleranceMs = defaultIntervalTol
       // Half-open intervals touching a mask at one endpoint share no time.
       return overlap(start, end) === 0;
     }).sort((a, b) => a[0] - b[0]);
+  }
+  function hasMeasurement(start,end) {
+    if (!observed) return true;
+    let lo=0,hi=observed.length;
+    while(lo<hi) {
+      const mid=(lo+hi)>>>1;
+      if(observed[mid].endMs<=start) lo=mid+1;
+      else hi=mid;
+    }
+    return lo<observed.length && observed[lo].startMs<end;
   }
   const actual = eligible(events.map(e => [e.startMs, e.endMs]));
   const expected = eligible(pairs);
@@ -41,7 +51,8 @@ export function compareIntervals(events, pairs, toleranceMs = defaultIntervalTol
     for (let j = 1; j <= actual.length; j++) {
       const [a, b] = actual[j - 1];
       const first = Math.abs(a - start), last = Math.abs(b - end);
-      const valid = a < end && start < b && first <= toleranceMs && last <= toleranceMs;
+      const valid = a < end && start < b && first <= toleranceMs && last <= toleranceMs &&
+        hasMeasurement(Math.max(a,start),Math.min(b,end));
       const paired = valid ? diagonal + reward - first - last : -1;
       const above = scores[j], left = scores[j - 1];
       const best = Math.max(paired, above, left);

@@ -1,4 +1,8 @@
-# Gaze Review v0.2.8
+# Gaze Review v0.2.9
+
+## Changes in v0.2.9
+
+A centered filter uses the speed of neighboring readings to reduce jitter in steady gaze and head directions. It stops at gaps and changes of source. Camera review can estimate a short endpoint from a continuing profile after three consistent binocular crop readings. It stops at the first conflicting reading or at 100 ms. This estimate is marked in the review and clinical CSV. The measured timeline, time overlap and coverage continue to exclude the missing eyes. A match must overlap a measured part of the look.
 
 ## Changes in v0.2.8
 

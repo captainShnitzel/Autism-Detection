@@ -93,7 +93,7 @@ export function installClinicalPanel({field,state,reference,request,seekButton,e
       row.insertCell().append(e.endMs==null ? "—" : seekButton(e.endMs));
       row.insertCell().textContent=e.endMs==null ? "—" : seconds(e.endMs-e.startMs);
       row.insertCell().textContent=e.endMs==null ? "Point only" :
-        e.unobservedMs ? seconds(e.unobservedMs)+" unobserved" : e.overlap!==undefined ? (e.overlap===null ? "AU6 unknown" : e.overlap ? "With AU6" : "Without AU6") :
+        e.unobservedMs ? (e.observedEndMs!=null ? "Profile end estimate. " : "")+seconds(e.unobservedMs)+" unobserved" : e.overlap!==undefined ? (e.overlap===null ? "AU6 unknown" : e.overlap ? "With AU6" : "Without AU6") :
         e.lagMs!=null ? "AU6 lag "+seconds(e.lagMs) :
         e.side ? e.side+" arm"+(e.peakMs!=null ? " · peak "+seconds(e.peakMs) : "")+
           (e.method?" · "+e.method:"")+(e.towardCaregiver?" · toward caregiver":"") : "—";

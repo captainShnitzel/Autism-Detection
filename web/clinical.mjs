@@ -91,6 +91,9 @@ export function scoreReview(review, references, calibrated=false) {
     const score=scoreMeasure(review.events[key]??[],references?.[key],review.durationMs);
     if (key==="gaze" && score?.matches && review.gazeSamples && review.events.gaze.some(e=>e.unobservedMs)) {
       const observed=scoreMeasure(review.gazeSamples,references[key],review.durationMs);
+      const bounds=merge(score.labels.filter(e=>e.endMs!=null),score.stop).map(e=>[e.startMs,e.endMs]);
+      score.matches=compareIntervals(merge(review.events.gaze,score.stop),bounds,score.matches.toleranceMs,[],
+        review.durationMs,review.gazeSamples);
       for(const k of ["sharedMs","unionMs","predictedMs","iou"]) score[k]=observed[k];
     }
     if (score && !review.coverage[key]) {

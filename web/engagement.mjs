@@ -64,6 +64,36 @@ export function lookEvents(intervals, spans, frames) {
   return output;
 }
 
+// Estimate only the end of an established camera look when the last eye
+// reading and the independently recovered profile agree. Preserve the
+// measured end, the unscored frames and any confirmed departure.
+export function profileEndpoints(looks,frames,cone) {
+  let i=0;
+  return looks.map(e=>{
+    if(e.endReason!=="unobservable" || e.endMs-e.startMs<300) return e;
+    while(i<frames.length && frames[i].time<e.endMs) i++;
+    const prev=frames[i-1], anchor=prev?.obs?.head;
+    if(!anchor || i<3 || frames[i]?.time!==e.endMs || prev.end!==e.endMs ||
+        !frames.slice(i-3,i).every((f,k)=>f.raw==="toward" && f.kind==="toward" &&
+          f.support==="two_eyes" && !f.inferred && f.obs?.passes==="crop_pair" &&
+          f.obs.head?.source==="profile_retry" && f.end===frames[i-2+k].time &&
+          f.time>=e.startMs && f.end-f.time<=60 && Number.isFinite(f.filtered) && f.filtered<cone)) return e;
+    let end=e.endMs;
+    for(let j=i;j<frames.length;j++) {
+      const f=frames[j], h=f.obs?.head;
+      if(f.kind!=="uncertain" || f.raw!=="uncertain" || f.reason!=="profile_consensus" ||
+          f.obs?.passes!=="missing" || h?.source!=="profile_retry" || f.inferred ||
+          f.time!==end || f.end<=end || f.end-e.endMs>100 ||
+          !(Math.hypot(h.yaw_deg,h.pitch_deg)<cone) ||
+          !(Math.hypot(h.yaw_deg-anchor.yaw_deg,h.pitch_deg-anchor.pitch_deg)<6)) break;
+      end=f.end;
+    }
+    if(end===e.endMs) return e;
+    return {...e, observedEndMs:e.endMs,endMs:end,method:"profile end estimate",
+      unobservedMs:(e.unobservedMs??0)+end-e.endMs};
+  });
+}
+
 function continuation(gapFrames, gap) {
   if (gap.endMs - gap.startMs > memoryMs || !gapFrames.length) return false;
   let last = gap.startMs;
