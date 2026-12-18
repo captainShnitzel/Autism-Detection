@@ -104,7 +104,11 @@ export function installClinicalPanel({field,state,reference,request,seekButton,e
     if (selected==="synchrony" || selected==="smile")
       notes.push("Combined smile and AU overlap use the same estimated times with separate manual labels.");
     if (selected==="smile" && labels.smile==null) notes.push("An independent overall smile annotation is needed to score this estimate.");
-    if (movement(selected)) notes.push("Check the video at each peak. The windows show movement evidence and cannot establish intent.");
+    if (movement(selected)) {
+      notes.push("Check the video at each peak. The windows show movement evidence and cannot establish intent.");
+      if(state.result.limbs?.projectedMs) notes.push("Full projected arm chains cover "+
+        percent(state.result.limbs.projectedMs/state.durationMs)+". The coverage column uses the original pose validity rule.");
+    }
     if (review.events[selected]?.some(e=>e.method==="profile flow"))
       notes.push("Profile flow uses image motion near a recently tracked shoulder. The wrist may be obscured at the peak.");
     if (selected==="caregiverReach") notes.push("This subset requires a second person in view. Direction cannot establish intent or contact.");
@@ -154,7 +158,7 @@ export function installClinicalPanel({field,state,reference,request,seekButton,e
   function render() {
     field("observation-summary").hidden=field("clinical").hidden=!state.result;
     if (!state.result) return;
-    review=clinicalReview(state.track,state.result,state.run?.limbs);
+    review=clinicalReview(state.track,state.result,state.result.limbs);
     renderSummary(review.summary);
     arms.display();
     const method=review.expressions.method;

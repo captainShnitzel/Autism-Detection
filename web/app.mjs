@@ -1,3 +1,4 @@
+import {movementReview} from "./movement.mjs";
 import {expressionReview} from "./smiles.mjs";
 import {SmileAnalysis} from "./parallel.mjs";
 import {clipSummary, reviewLabels, frameAt} from "./overlay.mjs";
@@ -236,7 +237,7 @@ function seekButton(ms) {
 function refreshSummary() {
   const result=state.result;
   if (result) {
-    result.limbs=state.run?.limbs;
+    result.limbs=movementReview(state.track,state.run?.limbs);
     if(result.rawExpressions) {
       result.expressions=expressionReview(result.rawExpressions,result.sceneAssisted?state.run?.sceneRun:null,
         result.limbs?.profileReview);

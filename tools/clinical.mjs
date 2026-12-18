@@ -3,6 +3,7 @@
 import {readFileSync} from "node:fs";
 import {gunzipSync} from "node:zlib";
 import {reviewGaze,version,defaults} from "../web/review.mjs";
+import {movementReview} from "../web/movement.mjs";
 import {estimateSmiles,expressionReview} from "../web/smiles.mjs";
 import {clinicalReview,scoreReview} from "../web/clinical.mjs";
 
@@ -21,7 +22,7 @@ try {
   if (arms && (arms.frames!==track.gaze.length || Math.abs(arms.durationMs-ms)>100))
     throw Error("Movement results do not match the track length.");
   result.expressions=expressionReview(estimateSmiles(track.observations,ms),result.sceneAssisted?sceneRun:null,arms?.profileReview);
-  const review=clinicalReview(track,result,arms);
+  const review=clinicalReview(track,result,movementReview(track,arms));
   const labels=JSON.parse(readFileSync(0,"utf8").replace(/^\uFEFF/,""));
   const {events,coverage,expressions,summary}=review;
   console.log(JSON.stringify({version,defaults,sceneAssisted:result.sceneAssisted,durationMs:ms,method:expressions.method,events,coverage,summary,

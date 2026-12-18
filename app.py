@@ -37,6 +37,7 @@ ASSETS = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/cs
           "/clinical.mjs": ("clinical.mjs", "text/javascript"),
           "/clinical-panel.mjs": ("clinical-panel.mjs", "text/javascript"),
           "/regions.mjs": ("regions.mjs", "text/javascript"),
+          "/movement.mjs": ("movement.mjs", "text/javascript"),
           "/arm-panel.mjs": ("arm-panel.mjs", "text/javascript"),
           "/turns.mjs": ("turns.mjs", "text/javascript"),
           "/intervals.mjs": ("intervals.mjs", "text/javascript"),

@@ -1,4 +1,8 @@
-# Gaze Review v0.2.10
+# Gaze Review v0.2.11
+
+## Changes in v0.2.11
+
+The player, review, CLI and MP4 share the same analysis of saved shoulder, elbow and wrist positions. A synchronized extension in both arms can add one possible reach. It does not establish target identity. A stable side-view track keeps its specialized movement analysis. The gesture detector now groups repeated bends, checks the trajectory around raised-hand movements and separates the final reach. Both passes use display pixels and observed timestamps. Coverage for the original pose measurements and projected arm chains is reported separately.
 
 ## Changes in v0.2.10
 
