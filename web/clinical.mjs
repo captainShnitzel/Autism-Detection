@@ -1,4 +1,5 @@
 import {compareIntervals} from "./intervals.mjs";
+import {defaultIntervalToleranceMs} from "./validation.mjs";
 import {gazeSummary} from "./gaze-summary.mjs";
 import {estimateSmiles, expressionLabels, expressionState, mouthOnlyMs} from "./smiles.mjs";
 
@@ -42,7 +43,7 @@ function merge(events, stop) {
 // Compare positive time on the full labeled timeline. Unobserved reference
 // positives remain misses. A point with no end censors duration scoring from
 // that point onward. Never fabricate an interval to the end of the recording.
-export function scoreMeasure(predictions, references, durationMs, toleranceMs=250) {
+export function scoreMeasure(predictions, references, durationMs, toleranceMs=defaultIntervalToleranceMs) {
   if (references==null || predictions==null) return null;
   const labels=references.map(([a,b])=>{
     const startMs=Math.round(1000*a), endMs=b==null ? null : Math.round(1000*b);

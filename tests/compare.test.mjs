@@ -31,6 +31,18 @@ function fixture() {
 
 const params = {durationMs:4600, departures:[2250, 3200], toleranceMs:100};
 
+test("interval benchmarks default to 500 ms and preserve explicit tolerances and point defaults",()=>{
+  const args={durationMs:4600,awayIntervals:[[1800,2800]],history:false};
+  const track=fixture();
+  const report=benchmark(track,args);
+  assert.equal(report.toleranceMs,500);
+  assert.equal(report.variants.opening.awayIntervals.toleranceMs,500);
+  for (const ms of [0,250,1000]) {
+    assert.equal(benchmark(track,{...args,toleranceMs:ms}).variants.opening.awayIntervals.toleranceMs,ms);
+  }
+  assert.equal(benchmark(track,{durationMs:4600,departures:[1800],history:false}).toleranceMs,1000);
+});
+
 test("reference times only affect scoring, and resumptions stay separate from observed onsets", () => {
   const track = fixture(), before = JSON.stringify(track);
   const run = benchmark(track, {...params, starts:[600,1600,2800]});

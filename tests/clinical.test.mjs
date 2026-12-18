@@ -71,6 +71,35 @@ test("a missed positive second remains in the denominator, even during a dropout
   assert.equal(r.iou,.5);
   assert.equal(r.matches.tp,0);
 });
+test("clinical intervals accept either boundary up to 500 ms without padding the estimates",()=>{
+  const ref=[[1,3]], duration=4000, actual=[span(500,3500)];
+  const score=scoreMeasure(actual,ref,duration);
+  assert.equal(score.matches.toleranceMs,500);
+  assert.equal(score.matches.tp,1);
+  assert.equal(score.predictedMs,3000);
+  assert.equal(score.referenceMs,2000);
+  assert.equal(score.sharedMs,2000);
+  assert.equal(score.iou,2/3);
+  assert.equal(scoreMeasure([span(1500,2500)],ref,duration).matches.tp,1);
+  for (const bad of [span(499,3000),span(1000,3501),span(1501,3000),span(1000,2499)]) {
+    assert.equal(scoreMeasure([bad],ref,duration).matches.tp,0);
+  }
+  assert.equal(scoreMeasure([span(100,500)],[[.5,.9]],duration).matches.tp,0);
+  const strict=scoreMeasure(actual,ref,duration,250);
+  assert.equal(strict.matches.tp,0);
+  assert.equal(strict.iou,score.iou);
+  assert.deepEqual(actual,[span(500,3500)]);
+});
+test("workbook scoring uses the same tolerance for every measured interval",()=>{
+  const keys=["gaze","smile","au12","au6","synchrony","reach","gesture"];
+  const map=make=>Object.fromEntries(keys.map(k=>[k,make()]));
+  const review={durationMs:3000,events:map(()=>[span(600,1700)]),coverage:map(()=>3000)};
+  const scores=scoreReview(review,map(()=>[[1,2]]));
+  for(const key of keys) {
+    assert.equal(scores[key].matches.toleranceMs,500);
+    assert.equal(scores[key].matches.tp,1);
+  }
+});
 test("labels cannot alter estimates or turn AU overlap into an overall smile annotation",()=>{
   const track={observations:clip()};
   const rr=clinicalReview(track,{durationMs:2000,intervals:[span(200,800)],observableMs:1900});

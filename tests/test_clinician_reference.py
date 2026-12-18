@@ -46,6 +46,27 @@ class ClinicianReference(unittest.TestCase):
             self.assertIsNone(result["au12"])
             self.assertIsNone(result["au6"])
 
+    def test_mixed_time_formats_and_social_smile(self):
+        rows = self.read(
+            ["video", "הופעה+משך חיוך חברתי", "reach", "gaze", "AU12", "AU6", "synchrony"],
+            ["side", "8.2-9.15, 58.6–1.01.01, 1.14.27-1.18.02", "1.20.8, 1.25.02, 2:00.45"],
+            ["front", "na", None, "1.25-1:04", "2.1-2.2", ".5-2.3", "2.1-2.2"],
+        )
+        self.assertEqual(rows["side"]["smile"], [(8.2, 9.15), (58.6, 61.01), (74.27, 78.02)])
+        self.assertEqual(rows["side"]["reach"], [(80.8, None), (85.02, None), (120.45, None)])
+        for field in ("gaze", "au12", "au6", "synchrony", "gesture"):
+            self.assertIsNone(rows["side"][field])
+        self.assertEqual(rows["front"]["smile"], [])
+        self.assertEqual(rows["front"]["gaze"], [(1.25, 64)])
+        self.assertIsNone(rows["front"]["reach"])
+
+    def test_clock_typos_and_ambiguous_columns(self):
+        for value in ("1.60.04", "0:60", "1.1.5", "2.03.", "1:20.1.3", "1.05.6-64"):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "B2"):
+                self.read(["video", "reach"], ["clip", value])
+        with self.assertRaisesRegex(ValueError, "Duplicate column"):
+            self.read(["video", "overall smile", "social smile"], ["clip", "0-1", "na"])
+
     def test_bad_annotations_report_the_cell(self):
         for value in ("1-0", "2-2", "-0.5", "0-2, na", "1-2-3", "1-", "=1+2"):
             with self.subTest(value=value), self.assertRaisesRegex(ValueError, "B2"):

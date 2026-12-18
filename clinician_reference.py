@@ -1,8 +1,9 @@
-"""Read clinician-coded time intervals in seconds, independent of model outputs."""
+"""Read clinician-coded times and normalize them to seconds, independently of model outputs."""
 
 from __future__ import annotations
 
 from contextlib import nullcontext
+from decimal import Decimal
 from io import BytesIO
 from zipfile import ZipFile
 import math
@@ -24,11 +25,23 @@ _HEADINGS = {
     "reach": ("הושטת יד", "reach", "reaching"),
     "gesture": ("ג'סטה", "מחווה", "gesture", "gestures"),
     "smile": ("חיוך", "חיוך כולל", "חיוך+משך", "חיוך+משכים", "הופעה+משך חיוך",
-              "smile", "smiles", "overall smile", "smile intervals"),
+              "smile", "smiles", "overall smile", "smile intervals",
+              # Whole-smile reference only. This supplies no AU or gaze labels.
+              "חיוך חברתי", "הופעה+משך חיוך חברתי", "social smile", "social smile intervals"),
 }
 _BIDI = str.maketrans("", "", "\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
 _SECONDS = r"(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)"
-_EVENT = re.compile(rf"({_SECONDS})(?:\s*[-–—−־]\s*({_SECONDS}))?")
+# One dot always means decimal seconds. Two dots denote M.SS.fraction.
+# A colon makes the minutes explicit even when there is no fractional part.
+_TIME = rf"(?:[0-9]+\.[0-5][0-9]\.[0-9]+|[0-9]+:[0-5][0-9](?:\.[0-9]+)?|{_SECONDS})"
+_EVENT = re.compile(rf"({_TIME})(?:\s*[-–—−־]\s*({_TIME}))?")
+
+
+def _seconds(value: str) -> float:
+    if ":" in value or value.count(".") == 2:
+        minutes, seconds = value.replace(":", ".", 1).split(".", 1)
+        return float(60 * Decimal(minutes) + Decimal(seconds))
+    return float(value)
 
 
 def _text(value):
@@ -52,9 +65,10 @@ def _parse(value, location: str) -> Events:
     for part in re.split(r"[,;]|[\r\n]+", text):
         match = _EVENT.fullmatch(part.strip())
         if not match:
-            raise ValueError(f"{location} expects seconds, start-end pairs, na or a blank")
-        start = float(match[1])
-        end = float(match[2]) if match[2] is not None else None
+            raise ValueError(f"{location} expects times (seconds, M:SS or M.SS.fraction), "
+                             "start-end pairs, na or a blank")
+        start = _seconds(match[1])
+        end = _seconds(match[2]) if match[2] is not None else None
         if not math.isfinite(start) or (end is not None and (not math.isfinite(end) or end <= start)):
             raise ValueError(f"{location} requires finite times and end after start")
         events.append((start, end))

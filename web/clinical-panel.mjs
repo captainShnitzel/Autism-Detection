@@ -118,7 +118,8 @@ export function installClinicalPanel({field,state,reference,request,seekButton,e
     if (selected==="smile" && labels.smile==null) notes.push("An independent overall smile annotation is needed to score this estimate.");
     if (movement(selected)) notes.push("Review wrist motion in the video. The windows cannot establish intent. Coverage requires at least one visible arm.");
     if (score?.matches) notes.push(score.matches.tp+" matched, "+score.matches.fp+" extra and "+
-      score.matches.fn+" missed intervals at ±250 ms on both boundaries.");
+      score.matches.fn+" missed intervals at ±"+score.matches.toleranceMs+" ms on both boundaries. "+
+      "Intervals must overlap. This tolerance affects matching only.");
     if (score?.points.length) {
       for (const point of score.points) if (point.nearestMs!=null) {
         notes.push("Closest "+(selected==="reach"?"peak":"start")+" to "+seconds(point.startMs)+

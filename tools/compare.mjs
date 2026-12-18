@@ -7,12 +7,14 @@ import {compareIntervals,parseIntervals} from "../web/intervals.mjs";
 import {parseFrameLabels,scoreFrames} from "../web/framescore.mjs";
 import {reviewGaze,defaults} from "../web/review.mjs";
 import {detectGaze} from "../web/gaze.mjs";
-import {compareEvents, lastTowardBoundaries, exclusionMask, parseCameraIntervals, parseTimes} from "../web/validation.mjs";
+import {compareEvents, lastTowardBoundaries, exclusionMask, parseCameraIntervals, parseTimes,
+  defaultIntervalToleranceMs, defaultPointToleranceMs} from "../web/validation.mjs";
 
 const usage = 'node tools/compare.mjs track.json.gz duration-ms ("departure times" | --intervals away.txt) ' +
-  '[--camera "start-end,start-end"] [--starts "onset times"] [--tolerance-ms 1000] [--frames labels.csv] [--history]';
+  '[--camera "start-end,start-end"] [--starts "onset times"] [--tolerance-ms N] [--frames labels.csv] [--history]';
 
-export function benchmark(track, {durationMs, departures, awayIntervals, starts, frameLabels, cameraIntervals = [], toleranceMs = 1000, history=true}) {
+export function benchmark(track, {durationMs, departures, awayIntervals, starts, frameLabels, cameraIntervals = [],
+  toleranceMs = awayIntervals ? defaultIntervalToleranceMs : defaultPointToleranceMs, history=true}) {
   const {gaze, observations} = track;
   if (awayIntervals) {
     if (departures != null) throw new Error("Choose departure times or an interval file.");
@@ -117,15 +119,18 @@ export function benchmark(track, {durationMs, departures, awayIntervals, starts,
 function main() {
   const {values, positionals} = parseArgs({allowPositionals: true, options: {
     history:{type:"boolean", default:false}, intervals: {type:"string"}, frames: {type:"string"}, starts: {type: "string"}, camera: {type: "string", default: ""},
-    "tolerance-ms": {type: "string", default: "1000"}, help: {type: "boolean"},
+    "tolerance-ms": {type: "string"}, help: {type: "boolean"},
   }});
-  if (values.help) return console.log(usage + "\nEnter reference and camera times in seconds or mm:ss.sss.");
+  if (values.help) return console.log(usage + "\nEnter reference and camera times in seconds or mm:ss.sss." +
+    "\nThe default tolerance is ±" + defaultIntervalToleranceMs + " ms on both interval boundaries" +
+    " and ±" + defaultPointToleranceMs + " ms for point-only runs.");
   if (positionals.length !== (values.intervals == null ? 3 : 2)) throw new Error(usage);
   const [path, duration, times] = positionals;
   const durationMs = Number(duration);
   const track = JSON.parse(gunzipSync(readFileSync(path)));
   const output = benchmark(track, {
-    history:values.history, durationMs, toleranceMs: Number(values["tolerance-ms"]),
+    history:values.history, durationMs,
+    toleranceMs: values["tolerance-ms"] == null ? undefined : Number(values["tolerance-ms"]),
     ...(values.intervals == null ? {departures: parseTimes(times, durationMs)} :
       {awayIntervals: parseIntervals(readFileSync(values.intervals,"utf8"), durationMs)}),
     frameLabels: values.frames == null ? undefined : parseFrameLabels(readFileSync(values.frames,"utf8"),durationMs),

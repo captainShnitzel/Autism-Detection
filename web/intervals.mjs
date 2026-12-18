@@ -1,4 +1,4 @@
-import {exclusionMask, parseCameraIntervals} from "./validation.mjs";
+import {defaultIntervalToleranceMs, exclusionMask, parseCameraIntervals} from "./validation.mjs";
 
 // Reuse the time grammar only. Reference labels are never calibration data.
 export function parseIntervals(text, durationMs) {
@@ -13,7 +13,7 @@ export function parseIntervals(text, durationMs) {
 
 // End is the end of the observed away span. It may precede a tracking gap
 // and does not by itself establish that the subject looked back.
-export function compareIntervals(events, pairs, toleranceMs, cameraIntervals = [], durationMs = Number.MAX_SAFE_INTEGER) {
+export function compareIntervals(events, pairs, toleranceMs = defaultIntervalToleranceMs, cameraIntervals = [], durationMs = Number.MAX_SAFE_INTEGER) {
   if (!Number.isSafeInteger(toleranceMs) || toleranceMs < 0) throw new Error("Invalid tolerance in ms.");
   if (!Number.isSafeInteger(durationMs) || durationMs <= 0) throw new Error("Use a positive duration in ms.");
   const {overlap} = exclusionMask(cameraIntervals, durationMs, toleranceMs);

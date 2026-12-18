@@ -1,12 +1,17 @@
 // Manual calibration intervals are distinct from reference event timestamps.
 // Only the latter are used in the one-to-one comparison after detection.
-export const tolerances = [500, 1000, 2000];
+export const defaultIntervalToleranceMs = 500;
+export const defaultPointToleranceMs = 1000;
+export const tolerances = [defaultIntervalToleranceMs, defaultPointToleranceMs, 2000];
+export const intervalTolerances = [100, 250, ...tolerances];
 
 export function parseTimes(text, durationMs) {
   const tokens = text.trim().split(/[,;\s]+/).filter(Boolean);
   if (!tokens.length) throw new Error("Enter at least one reference time.");
   const times = tokens.map(token => {
-    const match = /^(?:(\d+):([0-5]\d)|([0-9]+))(?:\.(\d{1,3}))?$/.exec(token);
+    // Keep decimal seconds unambiguous. Only M.SS.fraction has two dots.
+    const clock = token.replace(/^(\d+)\.([0-5]\d\.\d{1,3})$/, "$1:$2");
+    const match = /^(?:(\d+):([0-5]\d)|([0-9]+))(?:\.(\d{1,3}))?$/.exec(clock);
     if (!match) throw new Error(`Check “${token}”. Use minutes:seconds or seconds.`);
     const seconds = match[3] ? Number(match[3]) : Number(match[1]) * 60 + Number(match[2]);
     const ms = seconds * 1000 + Number((match[4] ?? "").padEnd(3, "0"));

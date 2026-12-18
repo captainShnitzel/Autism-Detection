@@ -1,4 +1,4 @@
-# Gaze Review v0.2.3
+# Gaze Review v0.2.4
 
 Gaze Review estimates looks toward a selected target and possible smiles throughout a recording. The player and MP4 show a full-clip summary in the upper left and the current gaze and smile labels in fixed positions below. This research tool cannot establish eye contact, determine emotion or provide a diagnosis.
 
@@ -13,7 +13,7 @@ Gaze Review estimates looks toward a selected target and possible smiles through
 - **Preview tracking** starts on. Blue shows head direction and pink shows gaze. A dashed blue arrow marks an inferred head direction. The mouth has up to 40 fitted points. Orange follows the outer lip, ivory follows the inner lip and gold marks the two corners. Dots can appear even if the corresponding action is unscorable. Turn off **Preview tracking** and **Preview labels** for an unobstructed view.
 - To inspect a missed smile, pause and expand **Frame evidence and performance**. Check the left and right mouth scores, mouth activity (AU12) and eye-region activity (AU6), including whether the lower-lid proxy was used. You can hide each set of dots and each vector separately. The dots show the face fit. The smile classifier still uses expression scores and eye-region evidence, with the same thresholds as v0.2.0.
 - **Export MP4…** opens a native Save As window. Choose a new file. The MP4 includes the summary, both current labels, the two-lane timeline beneath them, the color key and any source audio. Leave **Include tracking in MP4** off for the clinician copy. Turn it on to include the selected dots and vectors. Preview visibility is independent of export. Protect exported video just like the original.
-- When upgrading, restart the server and hard-refresh the page. Version 0.2.3 reuses v0.2.1 and v0.2.2 measurements. Earlier tracks lack lip positions and require one automatic reanalysis on opening. No additional model or dependencies are required.
+- When upgrading, restart the server and hard-refresh the page. Version 0.2.4 reuses measurements from v0.2.1 through v0.2.3. Earlier tracks lack lip positions and require one automatic reanalysis on opening. No additional model or dependencies are required.
 
 ## Start on Windows
 
@@ -41,15 +41,15 @@ Opening a clip and **Restore recommended settings** use the same configuration i
 
 1. Pick the reference closest to the face of interest. **Near camera** approximates a face close to the lens. The software cannot identify whom the child sees. The green gaze intervals are positive looks. An uncertain frame alone does not establish a departure.
 2. Open **Clinician review** below the player. Use **Load coding sheet** to read the first worksheet of a local .xlsx file. Select the matching video if the filename differs. The sheet is parsed in memory by the local Python server and clears on clip change or reload.
-3. To evaluate a human-coded smile as a whole, add an **Overall smile** or **חיוך** column, or paste intervals into **Overall smile times** and choose **Compare**. Keep these judgments independent of the estimated component actions. A missing whole-smile label leaves that score blank even if both component labels are present.
+3. To evaluate a human-coded smile as a whole, use the **Overall smile** column. The reader also accepts **Social smile**, **חיוך** and **הופעה+משך חיוך חברתי** for this field. Use one heading per field. You can also paste intervals into **Overall smile times** and choose **Compare**. Keep these judgments independent of the estimated component actions. A missing whole-smile label leaves that score blank even if both component labels are present.
 4. Select any measure to review start, end and span. Select a time to seek. Use **Analyze arm movement** for the optional full-length CPU pose pass after face analysis. Its windows flag movement for review. Visibility of one arm does not establish what happened with the other. Crawling, balance and occlusion can mimic gestures or obscure a reach. This pass assumes one subject. Results are cached with the clip until reanalysis.
 5. Use **Clinical summary CSV** for duration, scorable time, return rates, each action’s events per valid minute, and the coactivation counts and proportion. Export **Clinical intervals CSV** for timings, source, per-mouth-event overlap, onset lag and movement windows. **Expression frames CSV** includes raw bilateral scores and estimates with blanks for unavailable signals. Columns ending in `_ms` use milliseconds. Clinical exports can include manual labels.
 
 ### Coding and comparison
 
-The first row contains headings. Each subsequent row describes one uniquely named clip. Original Hebrew headings and their English equivalents are supported. A minimal sheet can contain just **Video name** and **Overall smile**. Other available columns are **Gaze toward face**, **AU12**, **AU6**, **Synchrony**, **Reach** and **Gesture**. Use start-end pairs in seconds separated by commas, for example `0.2-1.8, 4-5.2`. Enter `na` for observed absence and leave unscored cells blank. A timestamp without an end is a point. Duration scoring stops at the first such point in that measure. A point alone has no duration score. A nearby reach peak or event start is reported only for inspection.
+The first row contains headings. Each subsequent row describes one uniquely named clip. Original Hebrew headings and their English equivalents are supported. A minimal sheet can contain just **Video name** and **Overall smile**. Other available columns are **Gaze toward face**, **AU12**, **AU6**, **Synchrony**, **Reach** and **Gesture**. Use start-end pairs in seconds separated by commas, for example `0.2-1.8, 4-5.2`. Times may also use minutes and seconds (`1:12.5`) or two dots (`1.12.5`). Both mean 72.5 seconds. A single dot always indicates decimal seconds. Enter `na` for observed absence and leave unscored cells blank. A timestamp without an end is a point. Duration scoring stops at the first such point in that measure. A point alone has no duration score. A nearby reach peak or event start is reported only for inspection.
 
-Time IoU divides the shared positive duration by the union of positive durations, using half-open intervals. Unobserved reference-positive time reduces agreement. Missing or unavailable channels are left unscored. Coverage is shown separately. A strict interval match requires overlap and start and end each within 250 ms, one to one. This tolerance is an engineering choice. Full-clip gaze comparison pauses when camera calibration intervals are entered. The analysis never reads reference labels. The pilot defaults were selected using development clips, so scores on those clips are descriptive. Assess generalization on unseen children with labels independently coded before seeing the software output.
+Time IoU divides the shared positive duration by the union of positive durations, using half-open intervals. Unobserved reference-positive time reduces agreement. Missing or unavailable channels are left unscored. Coverage is shown separately. Version 0.2.4 uses **±500 ms** for each interval boundary in clinician review and by default for away-interval comparisons. Two intervals must overlap for a positive duration. Each can match at most once. A difference of exactly 500 ms passes and 501 ms fails. The tolerance changes only the comparison. Raw detections, durations and time IoU stay the same. Point-only comparison keeps its ±1 s default. Full-clip gaze comparison pauses when camera calibration intervals are entered. The analysis never reads reference labels. The pilot defaults were selected using development clips, so scores on those clips are descriptive. Assess generalization on unseen children with labels independently coded before seeing the software output.
 
 ### What the estimates mean
 
@@ -67,7 +67,7 @@ Time IoU divides the shared positive duration by the union of positive durations
 
 Each action rate divides its event count by its own usable minutes. Any positive intersection of confirmed actions contributes its exact duration to combined smile time. Touching endpoints contribute zero. The **Combined smile** and **AU12 + AU6 overlap** rows use the same estimates with different manual comparison columns. Do not sum them. Lag is the AU6 start minus the AU12 start.
 
-Version 0.2.3 keeps the detection thresholds and overlap rule. The expression CSV adds `display_state` with the player label. The clinical summary CSV adds `mouth_only_ms` and retains `possible_smile_ms` for combined smile time. An AU12 event can span several blue and purple segments and still counts once. When cheeks are unscorable, valid mouth evidence still contributes to the independent AU12 measure while the player shows **Smile uncertain**.
+The expression CSV includes `display_state` with the player label. The clinical summary CSV includes `mouth_only_ms` and `possible_smile_ms` for combined smile time. An AU12 event can span several blue and purple segments and still counts once. When cheeks are unscorable, valid mouth evidence still contributes to the independent AU12 measure while the player shows **Smile uncertain**.
 
 For the coactivation proportion, count each AU12 event once. A positive intersection qualifies even when AU6 begins earlier or ends later. Count a negative only if cheek measurements cover the entire mouth event. Otherwise mark it unknown. Divide the number with overlap by the number with or without overlap. Unknown events stay outside the denominator. Empty denominators appear as dashes or blank CSV cells.
 
@@ -79,6 +79,18 @@ The browser needs no Node installation. For command-line replay with Node 22 or 
 .\.venv\Scripts\python.exe .\clinician_reference.py ".\private\coding.xlsx" "Clip A" |
   node .\tools\clinical.mjs ".\private\track.json.gz" 30000
 ```
+
+### Experimental side-view review
+
+For a fixed camera, `tools/profile_review.py` searches for moments that resemble a manually chosen example. Run it separately from the automatic detector. The output ranks windows for visual review and has no effect on measurements, event counts or MP4 overlays. A visual resemblance cannot establish gaze direction, a social smile or a directed reach.
+
+Use a small search region containing the visible facial features and a tighter reference patch inside it. Both arguments take left, top, width and height in original pixels. The sample period needs both example and comparison frames. Start the review after the sample period. The command below uses synthetic coordinates and times. Adjust them to the local recording.
+
+```powershell
+.\.venv\Scripts\python.exe .\tools\profile_review.py ".\private\clip.mp4" --region 100 60 120 100 --patch 140 90 40 36 --sample 1 5 --example 2 3 --review-from 6
+```
+
+Use upright footage near 30 fps. The tool uses NumPy and PyAV. With FFmpeg on PATH you can select `--decoder ffmpeg`. It keeps the cropped clip in memory. Processing cost grows with crop area and clip length. It samples reference patches every 200 ms and ranks later windows by how strongly and how long they resemble the example compared with nearby frames. Crop position, head turns, occlusion, camera motion and scale changes can all affect results. The rank score sets review priority. It has no probability interpretation. Keep outputs and annotations private.
 
 <details>
 <summary>Archived controls and experiments through v0.1.25</summary>
@@ -142,7 +154,7 @@ Each detected departure can match one reference. A match requires positive overl
 For the command line, use the saved track and duration from the replay instructions below. Substitute your own paths and duration.
 
 ```powershell
-node .\tools\compare.mjs track.json.gz 30000 --intervals reference.txt --tolerance-ms 250
+node .\tools\compare.mjs track.json.gz 30000 --intervals reference.txt --tolerance-ms 500
 ```
 
 Use `variants.opening.awayIntervals` for the new opening settings and `variants.control.awayIntervals` with side-turn recovery off. Compare `variants.lids.awayIntervals` and `variants.turns.awayIntervals` for the same interval labels. The separate `disengagements` score uses only interval starts. The original list of departure timestamps is still supported.
@@ -333,7 +345,7 @@ try {
 }
 ```
 
-Use `--starts "…"` for a separate onset list, `--camera "…"` for manual calibration intervals, or `--tolerance-ms 500` to change the default ±1 s. Without separate start labels, onset matching is a diagnostic check against departure times. The JSON reports matched, extra and missed events, signed errors, F1, coverage and replay time for each variant. Compare calibrated runs with the control in the same output because both exclude the calibration windows. The elapsed times exclude video processing.
+Use `--starts "…"` for a separate onset list, `--camera "…"` for manual calibration intervals, or `--tolerance-ms N` to specify a tolerance in milliseconds. The default is ±500 ms with `--intervals` and ±1 s for point-only input. Without separate start labels, onset matching is a diagnostic check against departure times. The JSON reports matched, extra and missed events, signed errors, F1, coverage and replay time for each variant. Compare calibrated runs with the control in the same output because both exclude the calibration windows. The elapsed times exclude video processing.
 
 The command reports `opening` (the recommended settings) and `unstabilized` on the same data. Add `--frames labels.csv` for frame scores or `--history` for earlier variants, including `previous` (v0.1.25 opening settings) and `turns` (its v0.1.24 review button). With `--camera`, compare `openingCalibrated` and `unstabilizedCalibrated` on the same windows. All variants exclude calibration intervals and timing margins. Incomplete annotations can raise the unmatched rate.
 

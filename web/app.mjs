@@ -7,7 +7,8 @@ import {drawEyeOverlay, drawTimeline, drawReviewLanes, reviewTimeAtPointer, time
 import {parseFrameLabels, scoreFrames, prediction} from "./framescore.mjs";
 import {frameText, frameCsv, runCsv, comparisonCsv, methodColumns, methodValues, trackingState} from "./diagnostics.mjs";
 import {parseIntervals, compareIntervals} from "./intervals.mjs";
-import {parseCameraIntervals, lastTowardBoundaries, exclusionMask, parseTimes, tolerances, compareEvents} from "./validation.mjs";
+import {parseCameraIntervals, lastTowardBoundaries, exclusionMask, parseTimes, tolerances, compareEvents,
+  intervalTolerances, defaultIntervalToleranceMs, defaultPointToleranceMs} from "./validation.mjs";
 import {drawModel} from "./charts.mjs";
 import {drawDensity} from "./fusion.mjs";
 import {defaults, reviewGaze, reviewColumns, version} from "./review.mjs";
@@ -780,7 +781,7 @@ function compare() {
     const events=target==="away" ? state.result.events :
       target==="boundary" ? lastTowardBoundaries(state.result.events) :
       state.result.intervals.filter(s=>s.startMs>0 && (target==="toward" || s.startObserved));
-    const limits = ranges ? [100, 250, ...tolerances] : tolerances;
+    const limits = ranges ? intervalTolerances : tolerances;
     state.scores = limits.map(ms=>{
       if (ranges) return {...compareIntervals(state.result.events,times,ms,state.cameraIntervals,state.durationMs),target};
       const {keep}=exclusionMask(state.cameraIntervals,state.durationMs,ms);
@@ -803,7 +804,11 @@ function compare() {
 
 field("compare-form").onsubmit = event => { event.preventDefault(); compare(); };
 field("clear-comparison").onclick = () => clearComparison(true);
-field("tolerance").onchange = renderMatches;
+let pointToleranceMs = defaultPointToleranceMs;
+field("tolerance").onchange = () => {
+  if (referenceKind() !== "intervals") pointToleranceMs = Number(field("tolerance").value);
+  renderMatches();
+};
 field("reference-times").oninput = () => {
   state.references[referenceKind()]=field("reference-times").value;
   clearComparison();
@@ -817,9 +822,9 @@ function updateReferenceMode() {
   field("point-head").hidden = ranges;
   field("interval-head").hidden = !ranges;
   const tolerance = field("tolerance");
-  for (const option of tolerance.options) if (Number(option.value) < 500) option.hidden = !ranges;
-  if (ranges) tolerance.value = "250";
-  else if (Number(tolerance.value) < 500) tolerance.value = "1000";
+  const limits = ranges ? intervalTolerances : tolerances;
+  tolerance.replaceChildren(...limits.map(ms => new Option("±" + ms / 1000 + " s", String(ms))));
+  tolerance.value = String(ranges ? defaultIntervalToleranceMs : pointToleranceMs);
 }
 field("load-intervals").onclick = () => field("interval-file").click();
 field("interval-file").onchange = async event => {
