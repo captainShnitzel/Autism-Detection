@@ -1,4 +1,5 @@
 import {clinicalReview, scoreReview, eventCsv, expressionCsv, clinicalSummaryCsv, measures, totalMs} from "./clinical.mjs";
+import {installArmPanel} from "./arm-panel.mjs";
 import {installScene} from "./scene-panel.mjs";
 import {parseIntervals} from "./intervals.mjs";
 
@@ -7,11 +8,11 @@ const percent = value => Number.isFinite(value) ? (100*value).toFixed(1)+"%" : "
 const stem = name => name.replace(/\.(mp4|mov|m4v|webm)$/i,"").trim().normalize().toLowerCase();
 const movement = key => key==="reach" || key==="gesture";
 
-export function installClinicalPanel({field,state,reference,request,seekButton,exportCsv,syncControls}) {
+export function installClinicalPanel({field,state,reference,request,seekButton,exportCsv,syncControls,drawOverlay}) {
   const scene=installScene({field,state,reference,request,seekButton,exportCsv,syncControls},render);
   let rows=[], labels={}, selected="smile", review=null, scores={}, epoch=0;
   const sheet=field("workbook"), menu=field("workbook-row"), smile=field("smile-label");
-  const analyze=field("movement-run");
+  const arms=installArmPanel({field,state,request,syncControls,drawOverlay},()=>{selected="reach"; render();});
   const status=(text="",error=false)=>{
     field("coding-status").textContent=text;
     field("coding-status").dataset.error=String(error);
@@ -74,26 +75,6 @@ export function installClinicalPanel({field,state,reference,request,seekButton,e
       render();
     } catch(e) { status(e.message+" Previous labels retained.",true); }
   };
-  analyze.onclick=async()=>{
-    const project=state.project;
-    state.busy=true;
-    analyze.disabled=true;
-    syncControls();
-    analyze.textContent="Checking arm movement…";
-    try {
-      const limbs=await request("/api/movement?id="+project.id,{});
-      if (state.project!==project) return;
-      state.run.limbs=limbs;
-      selected="reach";
-      render();
-    } catch(e) { status(e.message,true); }
-    finally {
-      state.busy=false;
-      analyze.disabled=false;
-      analyze.textContent="Analyze arm movement";
-      syncControls();
-    }
-  };
   function detail() {
     field("detail-heading").textContent=measures[selected];
     const score=scores[selected], body=field("clinical-rows");
@@ -155,7 +136,7 @@ export function installClinicalPanel({field,state,reference,request,seekButton,e
     if (!state.result) return;
     review=clinicalReview(state.track,state.result,state.run?.limbs);
     renderSummary(review.summary);
-    analyze.hidden=Boolean(state.run?.limbs);
+    arms.display();
     const method=review.expressions.method;
     field("expression-note").textContent="Blue marks mouth activity (AU12) without cheek activity (AU6). "+
       "Purple marks a combined smile when the two overlap. Missing evidence stays uncertain. "+
@@ -192,5 +173,5 @@ export function installClinicalPanel({field,state,reference,request,seekButton,e
     ...clinicalSummaryCsv(review,reference.value,state.result.reviewVersion));
   field("clinical-export").onclick=()=>exportCsv("clinical-intervals.csv",...eventCsv(review,scores,reference.value));
   field("expression-export").onclick=()=>exportCsv("expression-frames.csv",...expressionCsv(state.track,review));
-  return {render,reset(){clear(); scene.reset(); review=null; selected="smile";}};
+  return {render,reset(){clear(); scene.reset(); arms.reset(); review=null; selected="smile";}};
 }

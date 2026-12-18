@@ -15,6 +15,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from face_analysis import GAZE_TRACK_VERSION, MODEL_PATH, requested_passes, run_face_worker, setup_available
+from limb_review import OVERLAY_VERSION, arm_regions
 from projects import ProjectError, Projects, VIDEO_TYPES, file_identity
 from video_export import VideoExports
 import research_worker
@@ -34,6 +35,8 @@ ASSETS = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/cs
           "/scene-panel.mjs": ("scene-panel.mjs", "text/javascript"),
           "/clinical.mjs": ("clinical.mjs", "text/javascript"),
           "/clinical-panel.mjs": ("clinical-panel.mjs", "text/javascript"),
+          "/regions.mjs": ("regions.mjs", "text/javascript"),
+          "/arm-panel.mjs": ("arm-panel.mjs", "text/javascript"),
           "/turns.mjs": ("turns.mjs", "text/javascript"),
           "/intervals.mjs": ("intervals.mjs", "text/javascript"),
           "/framescore.mjs": ("framescore.mjs", "text/javascript"),
@@ -154,20 +157,32 @@ class Analysis:
                 self.scene_states[project_id] = status
                 self.active = None
 
-    def add_movement(self, project_id):
+    def add_movement(self, project_id, options=None):
         """Keep the optional CPU pass separate from GPU timing and face tracking."""
+        options = options or {}
+        try:
+            body, head = arm_regions(options.get("body"), options.get("head"))
+        except (ValueError, OverflowError) as exc:
+            raise ProjectError(str(exc)) from exc
         path, _, identity = self.projects.video(project_id)
         status = self.status(project_id)
         with self.lock:
             if self.active is not None or status["phase"] != "ready":
                 raise ProjectError("Complete gaze analysis before reviewing arm movement.", 409)
-            if "limbs" in status["summary"]:
-                return status["summary"]["limbs"]
+            # Older projects contain events only. Rebuild just the pose pass
+            # when a track is missing or the user changes the subject area.
+            saved = status["summary"].get("limbs") or {}
+            if (saved.get("overlayVersion") == OVERLAY_VERSION
+                    and isinstance(saved.get("joints"), dict)
+                    and (saved.get("body"), saved.get("head")) == (body, head)):
+                return saved
             self.active = project_id
         try:
-            run = subprocess.run([sys.executable, str(WEB.parent / "limb_review.py"), str(path),
-                                  "--model", str(self.model.with_name("pose_landmarker_lite.task"))],
-                                 capture_output=True, encoding="utf-8", errors="replace")
+            args = [sys.executable, str(WEB.parent / "limb_review.py"), str(path),
+                    "--model", str(self.model.with_name("pose_landmarker_lite.task"))]
+            if body:
+                args.extend(["--body", *map(str, body), "--head", *map(str, head)])
+            run = subprocess.run(args, capture_output=True, encoding="utf-8", errors="replace")
             if run.returncode:
                 raise ProjectError("Pose analysis failed. Check the local pose model and video.")
             limbs = json.loads(run.stdout)
@@ -314,7 +329,7 @@ class Handler(BaseHTTPRequestHandler):
         elif route == "/api/scene":
             self.send_json(self.server.analysis.start_scene(project_id, data))
         elif route == "/api/movement":
-            self.send_json(self.server.analysis.add_movement(project_id))
+            self.send_json(self.server.analysis.add_movement(project_id, data))
         elif route == "/api/annotations":
             # Only the workbook chosen in the tab is read. Never accept a path.
             try:

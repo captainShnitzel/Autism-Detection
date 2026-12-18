@@ -1,16 +1,11 @@
 import {modelReview, modelMeasures, voteReview, voterReview} from "./scene-review.mjs";
+import {coordinates,regionPicker,regionFrame} from "./regions.mjs";
+export {coordinates} from "./regions.mjs";
 import {scoreReview} from "./clinical.mjs";
 
 const pct=n=>Number.isFinite(n) ? (100*n).toFixed(1)+"%" : "—";
 const names={gaze:"Gaze",smile:"Smile",au12:"AU12",au6:"AU6"};
 const backends={pyafar:"PyAFAR · mesh","pyafar-box":"PyAFAR · box","infant-onnx":"Infant AFAR · ONNX"};
-
-export function coordinates(value) {
-  const box=value.trim().split(/[\s,]+/).map(Number);
-  if (box.length!==4 || !box.every(v=>Number.isFinite(v) && v>=0 && v<=1) ||
-      box[2]-box[0]<.04 || box[3]-box[1]<.04) return null;
-  return box;
-}
 
 export function sampleAt(samples, ms) {
   let lo=0, hi=samples.length;
@@ -28,29 +23,14 @@ export function installScene({field,state,reference,request,seekButton,exportCsv
   const status=field("scene-status"), note=field("scene-note"), progress=field("scene-progress");
   const run=field("scene-run"), save=field("scene-save"), video=field("video");
   const canvas=field("scene-frame"), infant=field("scene-infant"), caregiver=field("scene-caregiver");
-  let last=null, votes=null, anchor=null;
-  function point(event) {
-    const box=canvas.getBoundingClientRect();
-    const unit=x=>Math.max(0,Math.min(1,x));
-    return [unit((event.clientX-box.left)/box.width),unit((event.clientY-box.top)/box.height)];
-  }
+  let last=null, votes=null;
   function draw() {
     if (!panel.open || !video.videoWidth || video.readyState<2) return;
     const editing=mode.value==="visible";
     field("scene-regions").hidden=!editing;
     canvas.hidden=!editing && !last;
     if (canvas.hidden) { field("scene-evidence").textContent=""; return; }
-    const w=canvas.width=720, h=canvas.height=Math.round(w*video.videoHeight/video.videoWidth);
-    const ctx=canvas.getContext("2d");
-    ctx.drawImage(video,0,0,w,h);
-    const rect=(xy,color,dashed=false)=>{
-      if (!xy) return;
-      const [x,y,right,bottom]=xy;
-      ctx.strokeStyle=color;
-      ctx.lineWidth=dashed ? 2 : 3;
-      ctx.setLineDash(dashed ? [7,5] : []);
-      ctx.strokeRect(x*w,y*h,(right-x)*w,(bottom-y)*h);
-    };
+    const {ctx,w,h,rect}=regionFrame(canvas,video);
     const blue="#48dafa", gold="#ffcc54";
     if (editing) {
       rect(coordinates(infant.value),blue,true);
@@ -84,27 +64,8 @@ export function installScene({field,state,reference,request,seekButton,exportCsv
         voters.map((name,i)=>name+" "+val(k,cell.votes[k][i])).join(" · "));
     }
   }
-  const chosen=()=>field("pick-infant").checked ? infant : caregiver;
-  function move(e) {
-    if (!anchor) return;
-    const [x,y]=point(e), [a,b]=anchor;
-    chosen().value=[Math.min(a,x),Math.min(b,y),Math.max(a,x),Math.max(b,y)].map(v=>v.toFixed(3)).join(", ");
-    draw();
-  }
-  canvas.onpointerdown=e=>{
-    if (mode.value!=="visible" || state.busy) return;
-    video.pause();
-    canvas.setPointerCapture(e.pointerId);
-    anchor=point(e);
-  };
-  canvas.onpointermove=move;
-  canvas.onpointerup=e=>{
-    if (!anchor) return;
-    move(e);
-    if (chosen()===infant && coordinates(infant.value)) field("pick-caregiver").checked=true;
-    anchor=null;
-  };
-  canvas.onpointercancel=()=>{anchor=null;};
+  const resetPicker=regionPicker(canvas,video,()=>mode.value==="visible" && !state.busy,draw,
+    {radio:field("pick-infant"),input:infant},{radio:field("pick-caregiver"),input:caregiver});
   infant.oninput=caregiver.oninput=mode.onchange=panel.ontoggle=draw;
   for (const event of ["timeupdate","loadeddata","seeked"]) video.addEventListener(event,draw);
 
@@ -222,7 +183,8 @@ export function installScene({field,state,reference,request,seekButton,exportCsv
     }
   }
   function reset() {
-    last=votes=anchor=null;
+    last=votes=null;
+    resetPicker();
     mode.value="camera";
     backend.value="pyafar";
     infant.value=caregiver.value=note.textContent=status.textContent=field("scene-evidence").textContent="";

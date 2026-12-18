@@ -128,6 +128,52 @@ export function timeAtPointer(canvas, clientX, durationMs) {
   return Math.max(0, Math.min(durationMs, Math.round(durationMs * fraction)));
 }
 
+const armColors = ["#31efc2", "#ffab40"];
+
+// Draw only adjacent observed joints. A visible shoulder and wrist alone
+// cannot tell us where the elbow is, even if a nearby frame has all three.
+function drawArms(ctx, links, bounds, scale, radius, surface) {
+  const [left,top,width,height] = bounds;
+  const toPixel = p => {
+    if (p?.length !== 2 || !p.every(v => Number.isFinite(v) && v >= 0 && v <= 1)) return null;
+    return [left+p[0]*width, top+p[1]*height];
+  };
+  const outline = "#0b1c31";
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(...bounds);
+  ctx.clip();
+  ctx.lineCap = ctx.lineJoin = "round";
+  for (const [i,color] of armColors.entries()) {
+    if (links[i]?.length !== 3) continue;
+    const chain = links[i].map(toPixel);
+    const [shoulder,elbow,wrist] = chain;
+    if (!elbow || (!shoulder && !wrist)) continue;
+    ctx.beginPath();
+    ctx.moveTo(...(shoulder || elbow));
+    ctx.lineTo(...elbow);
+    if (wrist) ctx.lineTo(...wrist);
+    ctx.lineWidth = 4.4*scale;
+    ctx.strokeStyle = outline;
+    ctx.stroke();
+    ctx.lineWidth = 2.3*scale;
+    ctx.strokeStyle = color;
+    ctx.stroke();
+    chain.forEach((p,j)=>{
+      if (!p) return;
+      surface?.include(...p);
+      ctx.beginPath();
+      ctx.arc(...p,(radius+(j===2 ? 3 : 1.7))*scale,0,2*Math.PI);
+      ctx.fillStyle = j===2 ? outline : color;
+      ctx.fill();
+      ctx.lineWidth = (j===2 ? 2.1 : 1.3)*scale;
+      ctx.strokeStyle = j===2 ? color : outline;
+      ctx.stroke();
+    });
+  }
+  ctx.restore();
+}
+
 // Use the same source coordinates in the player, frame plot and optional MP4 layer.
 export function drawEyeOverlay(
   canvas,
@@ -136,7 +182,7 @@ export function drawEyeOverlay(
   mediaTime,
   gazeKind,
   {radius = 2.2, opacity = 1, visible = true, frames, showHead, showGaze, vectorScale = 1,
-    showEyes = true, showMouth = true, surface} = {},
+    showEyes = true, showMouth = true, armJoints, surface} = {},
 ) {
 
   const {context, width, height} = surface ?? canvasContext(canvas);
@@ -195,6 +241,9 @@ export function drawEyeOverlay(
 
   context.save();
   context.globalAlpha = opacity;
+
+  const links = ms-sample[0] < 100 && armJoints?.[sample[0]];
+  if (links) drawArms(context, links, [offsetX,offsetY,contentWidth,contentHeight], dotScale, radius, surface);
 
   // Draw a hollow circle when only the head is located.
   if (showEyes && sample.length < 3 && center) {

@@ -77,6 +77,7 @@
             <button id="analyze" type="button" class="secondary" hidden>Retry analysis</button>
             <label class="check"><input id="show-overlay" type="checkbox" checked disabled> Preview labels</label>
             <label class="check"><input id="show-tracking" type="checkbox" checked disabled> Preview tracking</label>
+            <label class="check"><input id="show-arms" type="checkbox" disabled> Arm overlay</label>
             <label class="check"><input id="export-tracking" type="checkbox" disabled> Include tracking in MP4</label>
             <span id="face-status" class="muted" role="status">Open a video to analyze the full clip.</span>
             <progress id="face-progress" max="100" hidden aria-label="Gaze and smile analysis progress"></progress>
@@ -124,7 +125,33 @@
 
         <section class="panel" id="clinical" hidden aria-labelledby="clinical-title">
           <div class="panel-head"><h2 id="clinical-title">Clinician review</h2>
-            <button id="movement-run" class="secondary" type="button">Analyze arm movement</button>
+          </div>
+          <div id="arm-panel">
+            <div class="button-row">
+              <label for="arm-mode">Arm tracking</label>
+              <select id="arm-mode">
+                <option value="full">Full frame · one person</option>
+                <option value="focus">Selected infant · two people</option>
+              </select>
+              <button id="movement-run" class="secondary" type="button">Analyze arm movement</button>
+            </div>
+            <details id="arm-setup" hidden>
+              <summary>Set infant area</summary>
+              <p class="muted">Pause the video. Drag a blue box around the infant including the head and both arms, then a gold box around the head. Allow for movement. The boxes stay fixed throughout the clip.</p>
+              <div class="button-row">
+                <label><input name="arm-region" id="pick-body" type="radio" checked> Body</label>
+                <input id="arm-body" aria-label="Infant body bounds" placeholder="Left, top, right, bottom">
+                <label><input name="arm-region" id="pick-head" type="radio"> Head</label>
+                <input id="arm-head" aria-label="Infant head bounds" placeholder="Left, top, right, bottom">
+              </div>
+              <canvas id="arm-frame" aria-label="Draw the infant body and head areas"></canvas>
+              <p class="muted">Coordinates run from 0 to 1 in left, top, right, bottom order. The nose must stay in the head box for the pose to count.</p>
+            </details>
+            <p id="arm-status" class="muted" role="status"></p>
+            <p id="arm-key" class="muted" hidden>
+              <span>Left arm</span><span>Right arm</span>
+              The ring marks the wrist. Side labels are the model's estimates.
+            </p>
           </div>
           <p id="expression-note" class="panel-note muted"></p>
           <div class="compare-form">

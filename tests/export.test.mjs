@@ -161,3 +161,24 @@ test("cancelling Save As does not render and a changed track closes the encoder"
   await assert.rejects(exportMP4(request, "clip", {samples}), /Analysis changed/);
   assert.deepEqual(calls.at(-1), {token:"job", cancel:true});
 });
+
+test("arm-only MP4 patches cover the wrist and elbow and keep the timeline off a low subject",t=>{
+  const {images,strokes}=canvasStub(t);
+  const track={samples:[[0],[40],[80]],indices:[]};
+  const armJoints={0:[[[.5,.79],[.25,.88],[.1,.98]],null],80:[null,[[.2,.81],[.25,.9],null]]};
+  const render=overlayRenderer([800,500],result,track,{armJoints});
+  const first=render(0), middle=render(40), last=render(80);
+  assert.equal(first.length,6);
+  assert.equal(middle.length,5);
+  assert.equal(last.length,6);
+  assert.ok(strokes.includes("#31efc2") && strokes.includes("#ffab40"));
+  const [, [x,y,id],summary,labels,strip]=first;
+  assert.ok(x<80 && x+images.get(id).w>400 && y<395 && y+images.get(id).h>490);
+  assert.ok(strip[1]+images.get(strip[2]).h<summary[1]);
+  assert.ok(summary[0]+images.get(summary[2]).w<labels[0]);
+  assert.deepEqual(middle[3],strip);
+  assert.deepEqual(last[4],strip);
+  const clean=overlayRenderer([800,500],result,track,null)(0);
+  assert.equal(clean.length,5);
+  assert.ok(clean[3][1]>400);
+});

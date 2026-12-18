@@ -32,7 +32,7 @@ const state = {
 const smiles = new SmileAnalysis();
 const lanes = field("review-lanes");
 let renderVersion = 0;
-const clinic = installClinicalPanel({field, state, reference, request, seekButton, exportCsv, syncControls});
+const clinic = installClinicalPanel({field, state, reference, request, seekButton, exportCsv, syncControls, drawOverlay});
 const currentMs = () => Math.round((video.currentTime || 0) * 1000);
 const seconds = ms => (ms / 1000).toFixed(3);
 const rateText = rate => rate === null ? "—" : rate.toFixed(2);
@@ -63,6 +63,7 @@ function syncControls() {
   reference.disabled = rolling.disabled = !state.durationMs || state.busy;
   field("show-overlay").disabled = !state.result;
   field("show-tracking").disabled = !state.result;
+  field("show-arms").disabled = !state.result || !state.run?.limbs?.joints;
   field("export-tracking").disabled = !state.result || state.busy;
   field("export-mp4").disabled = state.busy || state.phase !== "ready" || !state.result;
   field("scene-run").disabled = field("movement-run").disabled = state.busy;
@@ -91,6 +92,7 @@ function syncControls() {
 
 function plotOptions() {
   return {
+    armJoints: field("show-arms").checked ? state.run?.limbs?.joints : null,
     showEyes: field("eye-dots").checked,
     showMouth: field("mouth-dots").checked,
     showHead: field("head-vector").checked,
@@ -983,7 +985,7 @@ field("mute").onclick = () => {
   field("mute").textContent = video.muted ? "Unmute" : "Mute";
   field("mute").setAttribute("aria-pressed", String(video.muted));
 };
-for (const id of ["show-overlay", "show-tracking", "eye-dots", "mouth-dots",
+for (const id of ["show-overlay", "show-tracking", "show-arms", "eye-dots", "mouth-dots",
   "head-vector", "gaze-vector", "vector-scale", "marker-size", "marker-opacity"]) {
   field(id).oninput = () => drawOverlay();
 }

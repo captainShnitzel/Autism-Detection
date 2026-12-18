@@ -1,15 +1,19 @@
-"""Optional CPU pose pass for review of arm motion in single-subject videos.
+"""Optional CPU pose pass for review of one subject's arm motion.
 
 Proposals are intervals to inspect, not labels of intent. A missing arm cannot
 contribute evidence of motion or of absence. All times use the video PTS.
 """
+from contextlib import ExitStack
 from dataclasses import dataclass
 from math import dist, hypot, isfinite
 from pathlib import Path
 from statistics import median
 
+from frame_pipeline import converted
+
 SIDES = ("left", "right")
 MAX_STEP_MS = 100
+OVERLAY_VERSION = 1
 
 
 @dataclass(frozen=True)
@@ -68,32 +72,95 @@ def measure_arms(result, width, height):
     return arms
 
 
-def _frames(source, detector):
+def arm_regions(body=None, head=None):
+    """Use display coordinates for both boxes, even on a rotated phone video."""
+    if body is None and head is None:
+        return None, None
+    if body is None or head is None:
+        raise ValueError("Mark both the infant's body and head, or use the full frame.")
+    from scene_models import overlap, region
+
+    body, head = region(body), region(head)
+    if not overlap(body, head):
+        raise ValueError("The head area must overlap the body area.")
+    return list(body), list(head)
+
+
+def arm_frame(result, crop, width, height, head=None):
+    """Separate drawable segments from stricter body-relative movement measures."""
+    empty = {}, None
+    if len(result.pose_landmarks) != 1:
+        return empty
+    points = result.pose_landmarks[0]
+    if len(points) < 17:
+        return empty
+    x, y, right, bottom = crop
+    w, h = right - x, bottom - y
+
+    def point(i):
+        p = points[i]
+        if not _visible(p):
+            return None
+        return [round((x + p.x*w) / width, 5), round((y + p.y*h) / height, 5)]
+
+    if head:
+        nose = point(0)
+        l, t, r, b = head
+        if not nose or not (l <= nose[0] <= r and t <= nose[1] <= b):
+            return empty
+
+    links = []
+    # Endpoints closer than the marker diameters would look like a single
+    # high-confidence dot on a foreshortened or poorly resolved limb.
+    min_length = max(4, .012 * min(width, height))
+
+    def resolved(end, elbow):
+        if end and hypot((end[0]-elbow[0])*width, (end[1]-elbow[1])*height) >= min_length:
+            return end
+        return None
+
+    for i in range(2):
+        shoulder, elbow, wrist = (point(j + i) for j in (11, 13, 15))
+        if not elbow:
+            links.append(None)
+            continue
+        shoulder, wrist = resolved(shoulder, elbow), resolved(wrist, elbow)
+        links.append([shoulder, elbow, wrist] if shoulder or wrist else None)
+    return measure_arms(result, w, h), links if any(links) else None
+
+
+def _frames(source, new_detector, body, head, joints):
     import av
-    import cv2
     import mediapipe as mp
+    import numpy as np
 
     origin = (source.start_time or 0) / av.time_base
-    rotation = {90: cv2.ROTATE_90_COUNTERCLOCKWISE, 180: cv2.ROTATE_180,
-                270: cv2.ROTATE_90_CLOCKWISE}
-    last = -1
-    for frame in source.decode(video=0):
-        if frame.time is None:
-            continue
-        t = round((frame.time - origin) * 1000)
-        if t <= last:
-            continue
-        last = t
-        rgb = frame.to_ndarray(format="rgb24")
-        rotate = rotation.get(frame.rotation % 360)
-        if rotate is not None:
-            rgb = cv2.rotate(rgb, rotate)
-        image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
-        result = detector.detect_for_video(image, t)
-        yield t, measure_arms(result, rgb.shape[1], rgb.shape[0])
+    detector = None
+    for ms, rgb in converted(source, origin, False):
+        height, width = rgb.shape[:2]
+        crop = tuple(round(v * size) for v, size in
+                     zip(body or (0, 0, 1, 1), (width, height, width, height)))
+        x, y, right, bottom = crop
+        if min(right - x, bottom - y) < 16:
+            raise ValueError("Use a larger body area.")
+        image = mp.Image(image_format=mp.ImageFormat.SRGB,
+                         data=np.ascontiguousarray(rgb[y:bottom, x:right]))
+        if detector is None:
+            detector = new_detector()
+            started = last_seen = ms
+        result = detector.detect_for_video(image, ms)
+        measures, links = arm_frame(result, crop, width, height, head)
+        if links:
+            last_seen = ms
+            joints[str(ms)] = links
+        elif head and result.pose_landmarks and ms-last_seen > 240 and ms-started > 650:
+            # A video tracker can keep following a different person or an
+            # occluder indefinitely. Reacquire without filling in the gap.
+            detector = None
+        yield ms, measures
 
 
-def _track(video_path, model_path):
+def _track(video_path, model_path, body, head, joints):
     import av
     import mediapipe as mp
 
@@ -102,10 +169,15 @@ def _track(video_path, model_path):
     options = vision.PoseLandmarkerOptions(
         base_options=mp.tasks.BaseOptions(model_asset_path=str(model)),
         running_mode=vision.RunningMode.VIDEO, num_poses=1)
-    with av.open(str(video_path)) as source, vision.PoseLandmarker.create_from_options(options) as detector:
+    with av.open(str(video_path)) as source, ExitStack() as active:
         if not source.streams.video:
             raise ValueError("The file has no video stream.")
-        samples = list(_frames(source, detector))
+
+        def new_detector():
+            active.close()
+            return active.enter_context(vision.PoseLandmarker.create_from_options(options))
+
+        samples = list(_frames(source, new_detector, body, head, joints))
         duration = round((source.duration or 0) * 1000 / av.time_base)
         if not samples:
             raise ValueError("The video has no readable timestamps.")
@@ -212,9 +284,17 @@ def summarize_arms(samples, duration_ms):
     return output
 
 
-def review_limbs(video_path, model_path=None):
+def review_limbs(video_path, model_path=None, body=None, head=None):
     """Run a dedicated CPU pass independent of the gaze tracker and human labels."""
-    return summarize_arms(*_track(video_path, model_path))
+    body, head = arm_regions(body, head)
+    joints = {}
+    samples, duration = _track(video_path, model_path, body, head, joints)
+    result = summarize_arms(samples, duration)
+    drawn = sum(min(MAX_STEP_MS, (samples[i+1][0] if i+1 < len(samples) else duration) - t)
+                for i, (t, _) in enumerate(samples) if str(t) in joints)
+    result.update(overlayVersion=OVERLAY_VERSION, joints=joints, overlayMs=drawn,
+                  body=body, head=head)
+    return result
 
 
 if __name__ == "__main__":
@@ -224,5 +304,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("video", type=Path)
     parser.add_argument("--model", type=Path, help="Local Pose Landmarker task file")
+    parser.add_argument("--body", type=float, nargs=4, help="Infant body area, normalized L T R B")
+    parser.add_argument("--head", type=float, nargs=4, help="Infant head area, normalized L T R B")
     args = parser.parse_args()
-    print(json.dumps(review_limbs(args.video, args.model), indent=2, allow_nan=False))
+    print(json.dumps(review_limbs(args.video, args.model, args.body, args.head),
+                     separators=(",", ":"), allow_nan=False))

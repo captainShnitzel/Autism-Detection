@@ -25,7 +25,7 @@ function panel(canvas, width, height, unit) {
   return ctx;
 }
 
-function drawSummary(canvas, result, unit, margin) {
+function drawSummary(canvas, result, unit, margin, top) {
   const rows = clipSummary(result);
   const pad = unit * .018, line = unit * .034;
   const width = Math.round(unit * .43);
@@ -47,7 +47,7 @@ function drawSummary(canvas, result, unit, margin) {
       ctx.fillRect(pad, line * 1.42, width - 2*pad, Math.max(1, unit * .001));
     }
   }
-  return [margin, margin, png(canvas)];
+  return [margin, top, png(canvas)];
 }
 
 function drawKey(ctx, width, y, unit) {
@@ -79,9 +79,9 @@ function drawKey(ctx, width, y, unit) {
 
 // Cache the two bands, key and markers once. Only the x position of the
 // small playhead patch changes on each source timestamp, including VFR.
-function timelineRenderer(canvas, result, width, height, unit, margin) {
+function timelineRenderer(canvas, result, width, height, unit, margin, above) {
   const panelWidth = width - 2 * margin, panelHeight = Math.ceil(unit * .128);
-  const panelY = height - margin - panelHeight;
+  const panelY = above ? margin : height - margin - panelHeight;
   const x = Math.round(unit * .103), y = Math.round(unit * .009);
   const w = panelWidth - x - Math.round(unit * .018), h = Math.round(unit * .078);
   const {top, lane, lower} = laneLayout(h);
@@ -104,7 +104,7 @@ function timelineRenderer(canvas, result, width, height, unit, margin) {
   ctx.fillStyle = "#152537";
   ctx.fillRect(edge, 0, 2 * edge, canvas.height);
   const cursor = png(canvas);
-  return {strip, playhead(ms) {
+  return {strip, panelHeight, playhead(ms) {
     const fraction = Math.max(0, Math.min(1, ms / result.durationMs));
     return [margin + x + Math.round(w * fraction) - 2*edge, panelY + y + top, cursor];
   }};
@@ -170,20 +170,44 @@ function trackingRenderer([w, h], track, result, options) {
   };
 }
 
+// Choose one fixed layout for the entire export. A baby lying low in the
+// frame can otherwise have both wrists covered by the opaque timeline.
+function armsBelow(armJoints, height, unit, margin) {
+  if (!armJoints) return false;
+  const edge = (margin + Math.ceil(unit*.128) + 8*unit/500) / height;
+  let top=0, bottom=0, total=0;
+  for (const pair of Object.values(armJoints)) {
+    const points=pair.flat().filter(Boolean);
+    if (!points.length) continue;
+    total++;
+    if (points.some(p=>p[1]<edge)) top++;
+    if (points.some(p=>p[1]>1-edge)) bottom++;
+  }
+  return bottom>top && bottom>total*.1;
+}
+
 export function overlayRenderer(size, result, track = null, options = null) {
   const [width, height] = size;
   const markers = track && options ? trackingRenderer(size, track, result, options) : null;
   const canvas = document.createElement("canvas");
   const unit = Math.min(width, height);
   const margin = Math.floor(unit * .018);
-  const summary = drawSummary(canvas, result, unit, margin);
-  const {strip, playhead} = timelineRenderer(canvas, result, width, height, unit, margin);
+  const above = armsBelow(options?.armJoints, height, unit, margin);
+  const {strip, playhead, panelHeight} = timelineRenderer(canvas, result, width, height, unit, margin, above);
+  const summary = drawSummary(canvas, result, unit, margin, above ? 2*margin+panelHeight : margin);
   const bottom = strip[1] - Math.max(1, Math.round(unit * .012));
   const cache = new Map();
   return ms => {
     const labels = reviewLabels(result, ms);
     const key = labels.map(item => item.kind).join("/");
-    if (!cache.has(key)) cache.set(key, drawLabels(canvas, unit, margin, bottom, labels));
+    if (!cache.has(key)) {
+      const badges = drawLabels(canvas, unit, margin, bottom, labels);
+      if (above) {
+        badges[0] = width - margin - canvas.width;
+        badges[1] = summary[1];
+      }
+      cache.set(key, badges);
+    }
     const layer = markers?.(ms, labels[0].kind);
     const row = layer ? [ms, layer] : [ms];
     row.push(summary, cache.get(key), strip, playhead(ms));

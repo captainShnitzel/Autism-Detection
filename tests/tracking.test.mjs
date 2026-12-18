@@ -3,6 +3,15 @@ import assert from "node:assert/strict";
 import {drawEyeOverlay} from "../web/charts.mjs";
 import {frameText, frameCsv, trackingState} from "../web/diagnostics.mjs";
 import {detectGaze} from "../web/gaze.mjs";
+import {coordinates} from "../web/regions.mjs";
+
+test("area entry accepts normalized boxes and refuses omitted coordinates",()=>{
+  assert.deepEqual(coordinates(" 0, 0.1, .9, 1 "),[0,.1,.9,1]);
+  assert.deepEqual(coordinates(".1 .2 .6 .8"),[.1,.2,.6,.8]);
+  for (const value of [", .1,.9,1","0,,.9,1","1, 0, .8, 1","0 0 .01 .1","0, .5, 1, 2"]) {
+    assert.equal(coordinates(value),null);
+  }
+});
 
 function review(o) {
   const track = {gaze:[[100]], observations:[{timestamp_ms:100, passes:"missing", ...o}]};
@@ -113,4 +122,32 @@ test("raw sensor support remains identifiable when a blink withholds the gaze ve
   const {frame} = review({reason:"monocular", tracking:{head:"measured",gaze:"monocular"}});
   frame.reason = frame.decision = "blink";
   assert.match(frameText(frame)[2], /Gaze monocular \(vector withheld\)/);
+});
+
+test("arm segments use display coordinates and the source PTS even with missing face data",()=>{
+  const dots=[], paths=[], bounds=[];
+  const context=new Proxy({
+    moveTo(x,y){paths.push([x,y]);},lineTo(x,y){paths.push([x,y]);},
+    arc(x,y){dots.push([x,y]);},
+  }, {get:(obj,key)=>obj[key]??(()=>{})});
+  const surface={context,width:800,height:400,include(x,y){bounds.push([x,y]);}};
+  const track={samples:[[0],[37],[70],[250]],indices:[]};
+  const arms={0:[[[0,.5],[.5,.25],[1,.1]],null],
+    70:[null,[null,[.3,.25],[.35,.4]]],250:[[[.4,.3],null,[.3,.1]],null]};
+  function draw(ms,armJoints=arms) {
+    dots.length=paths.length=bounds.length=0;
+    drawEyeOverlay(null,{videoWidth:200,videoHeight:400},track,ms/1000,"uncertain",
+      {surface,armJoints,showEyes:false,showMouth:false});
+    assert.deepEqual(bounds,dots);
+    return dots.slice();
+  }
+  assert.deepEqual(draw(0),[[300,200],[400,100],[500,40]]);
+  assert.deepEqual(paths,dots);
+  assert.deepEqual(draw(36),draw(0));
+  assert.deepEqual(draw(37),[]);
+  assert.deepEqual(draw(70),[[360,100],[370,160]]);
+  assert.deepEqual(draw(170),[]);
+  assert.deepEqual(draw(250),[]);
+  assert.deepEqual(draw(0,null),[]);
+  assert.deepEqual(draw(0,{0:[[[.1,.2],[NaN,.5],[.3,.5]],null]}),[]);
 });
