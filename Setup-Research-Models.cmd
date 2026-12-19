@@ -61,18 +61,10 @@ if /I "%GAZE_DEVICE%"=="cpu" set "INDEX=cpu"
 "%PY%" -m pip install --only-binary=:all: torch==2.8.0 torchvision==0.23.0 --index-url https://download.pytorch.org/whl/%INDEX%
 if errorlevel 1 goto failed
 set "REQ=requirements-research.txt"
-set "OTHER=onnxruntime-gpu"
 if /I "%INDEX%"=="cu128" if not "%GAZE_ORT_CUDA%"=="0" (
     set "REQ=requirements-research-gpu.txt"
-    set "OTHER=onnxruntime"
 )
-rem The two wheels share one import directory. Repair a mixed installation.
-"%PY%" -m pip show %OTHER% >nul 2>nul
-if not errorlevel 1 (
-    "%PY%" -m pip uninstall -y onnxruntime onnxruntime-gpu
-    if errorlevel 1 goto failed
-)
-"%PY%" -m pip install --only-binary=:all: -r "%REQ%"
+"%PY%" setup_research_runtime.py "%REQ%"
 if errorlevel 1 goto failed
 "%PY%" -c "import torch, onnxruntime as ort; print('Available ONNX providers', ort.get_available_providers())"
 if errorlevel 1 goto failed

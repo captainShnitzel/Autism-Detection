@@ -1,2 +1,2 @@
 -r requirements-research-core.txt
-onnxruntime-gpu==1.22.1
+onnxruntime-gpu==1.22.0
