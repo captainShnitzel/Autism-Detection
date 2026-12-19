@@ -96,6 +96,8 @@ class Session:
         self.stop = threading.Event()
         self.stats = {"ramLimit": self.limit, "diskLimit": self.disk, "passes": 0, "decoded": 0, "cached": 0, "ramBytes": 0,
                       "diskBytes": 0, "decoder": "software", "state": "loading"}
+        from video_decode import wants_nvdec
+        self.nvdec = wants_nvdec()
         self.thread = threading.Thread(target=self._produce, daemon=True, name="frame-producer")
         self.thread.start()
 
@@ -123,7 +125,8 @@ class Session:
 
     def _produce(self):
         import av
-        from frame_pipeline import thread_budget, oriented_pixels
+        from frame_pipeline import oriented_pixels
+        from video_decode import decoding
 
         with self.index.open("a", encoding="utf8", newline="\n") as index:
             def publish(data):
@@ -131,9 +134,8 @@ class Session:
                 index.flush()
 
             try:
-                with av.open(str(self.path)) as source:
+                with decoding(self.path, self.nvdec, self.stats) as (source, frames):
                     stream = source.streams.video[0]
-                    stream.codec_context.thread_count = thread_budget(2)
                     self.stats["estimatedRGBBytes"] = (stream.frames * stream.codec_context.width
                                                        * stream.codec_context.height * 3)
                     if self.limit + self.disk == 0 or (self.disk and self.stats["estimatedRGBBytes"] > self.limit + self.disk):
@@ -142,7 +144,7 @@ class Session:
                     self.stats["passes"] += 1
                     previous = -1
                     rows = []
-                    for frame in source.decode(video=0):
+                    for frame in frames:
                         if self.stop.is_set():
                             raise InterruptedError("Session closed")
                         if frame.time is None:

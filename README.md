@@ -1,4 +1,8 @@
-# Gaze Review v0.2.18
+# Gaze Review v0.2.19
+
+## Changes in v0.2.19
+
+Add opt-in NVDEC to the shared decoder with a first-frame pixel, orientation and timestamp check. Set GAZE_NVDEC=1 to try it. CPU mode and rejected streams use software.
 
 ## Changes in v0.2.18
 
