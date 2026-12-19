@@ -120,12 +120,14 @@ The browser needs no Node installation. For command-line replay with Node 22 or 
 
 ### Experimental model comparison
 
-A saved near-camera run can now refine the camera timeline and MP4 when assistance is enabled. Other model outputs remain separate comparisons. The panel compares the active review, the model trial, the sampled standard review and the majority vote on the same recording. Run the normal setup first. On Windows, install 64-bit Python 3.12 alongside any other Python version, then run the following in the repository folder.
+A saved near-camera run can now refine the camera timeline and MP4 when assistance is enabled. Other model outputs remain separate comparisons. The panel compares the active review, the model trial, the sampled standard review and the majority vote on the same recording. After the normal setup, run these commands from the repository folder on Windows.
 
 ```powershell
 .\Setup-Research-Models.cmd
 .\Run-Gaze-Review.cmd
 ```
+
+The research installer checks for a working Python 3.12 x64 environment and reuses it. If the runtime is missing, setup tries Python Install Manager (`pymanager` or `py`) and then WinGet for the current user. It verifies the interpreter again before installing packages. The standard `.venv` stays separate. If setup reports an incompatible `.venv-research`, close the app, rename that folder to keep a backup and run setup again.
 
 The one-time setup creates `.venv-research`. It downloads about 3.25 GB of model assets, plus Python packages and PyTorch. It checks SHA-256 digests and retains about 425 MB of model assets under `models/research`. To reuse an official PyAFAR v4 archive, run `.\Setup-Research-Models.cmd --pyafar-zip "D:\Models\models.zip"`. Setup selects CUDA 12.8 wheels when it finds `nvidia-smi`. Set `$env:GAZE_DEVICE = "cpu"` before setup and launch to request CPU. The panel reports the device used by Gaze-LLE. Other comparison models run on CPU. Disconnect before opening private clips. The worker reads the local recording and saved weights.
 
