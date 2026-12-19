@@ -1,4 +1,5 @@
 """Recover head orientation when the primary face fit drops out."""
+import native_tasks
 
 from contextlib import contextmanager
 from statistics import median
@@ -19,7 +20,7 @@ def recovery_models(model_path):
     vision = mp.tasks.vision
 
     pose_options = vision.PoseLandmarkerOptions(
-        base_options=mp.tasks.BaseOptions(
+        base_options=native_tasks.options(
             model_asset_path=str(
                 model_path.with_name("pose_landmarker_lite.task")
             )
@@ -29,7 +30,7 @@ def recovery_models(model_path):
     )
 
     face_options = vision.FaceLandmarkerOptions(
-        base_options=mp.tasks.BaseOptions(
+        base_options=native_tasks.options(
             model_asset_path=str(model_path)
         ),
         running_mode=vision.RunningMode.IMAGE,

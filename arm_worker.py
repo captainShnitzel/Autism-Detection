@@ -1,4 +1,5 @@
 """Isolate native pose inference and stream its progress to the local server."""
+import native_tasks
 
 import json
 import os
@@ -24,7 +25,9 @@ def _attempt(path, model, body, head, gpu, origin, notify, discover):
     elif discover:
         args.append("--discover")
     env = {**os.environ, **frame_store.child_env(), "PYTHONUTF8": "1"}
-    if gpu:
+    if gpu == "native":
+        args.append("--native")
+    elif gpu:
         args.append("--gpu")
         if origin:
             env["GAZE_REVIEW_ORIGIN"] = origin
@@ -56,10 +59,21 @@ def _attempt(path, model, body, head, gpu, origin, notify, discover):
 def run(path, model, body, head, origin, notify, discover=False):
     preference = scheduler.preference()
     failure = None
+    native_error = None
     if preference != "cpu":
+        if native_tasks.requested():
+            try:
+                notify({"backend": "Trying native GPU"})
+                return _attempt(path, model, body, head, "native", origin, notify, discover)
+            except (OSError, RuntimeError, ValueError) as exc:
+                native_error = str(exc)[:500]
+                scheduler.checkpoint()
         try:
             notify({"backend": "Starting GPU"})
-            return _attempt(path, model, body, head, True, origin, notify, discover)
+            result = _attempt(path, model, body, head, True, origin, notify, discover)
+            if native_error:
+                result["nativeFallback"] = native_error
+            return result
         except (OSError, RuntimeError, ValueError) as exc:
             failure = str(exc)
         finally:
@@ -72,6 +86,8 @@ def run(path, model, body, head, origin, notify, discover=False):
 
     progress({"percent": 0, "positionMs": 0})
     result = _attempt(path, model, body, head, False, origin, progress, discover)
+    if native_error:
+        result["nativeFallback"] = native_error
     if failure:
         result["gpuFallback"] = failure
     return result

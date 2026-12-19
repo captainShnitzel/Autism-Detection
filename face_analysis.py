@@ -1,3 +1,4 @@
+import native_tasks
 import gzip
 import hashlib
 import importlib.metadata
@@ -118,7 +119,7 @@ def analysis_models(model_path, use_gpu):
     from head_recovery import recovery_models
 
     options = mp.tasks.vision.FaceLandmarkerOptions(
-        base_options=mp.tasks.BaseOptions(model_asset_path=str(model_path)),
+        base_options=native_tasks.options(model_asset_path=str(model_path)),
         running_mode=mp.tasks.vision.RunningMode.VIDEO,
         num_faces=1,
         output_face_blendshapes=True,
@@ -128,7 +129,7 @@ def analysis_models(model_path, use_gpu):
         mp.tasks.vision.FaceLandmarker.create_from_options(options) as landmarker,
         recovery_models(model_path) as (pose, retry),
     ):
-        yield landmarker, pose, retry, "CPU"
+        yield landmarker, pose, retry, native_tasks.backend()
 
 
 def requested_passes():
@@ -348,7 +349,7 @@ def analyze_face(video_path, model_path, update_progress, use_gpu=False):
                                     for o in observations)
     counts["pairedExpressionFrames"] = sum("expression_passes" in o for o in observations)
     summary = {**counts, "passes": passes, "reverseRenderer": reverse_renderer, "processed": len(samples), "detected": detected, "gazeTrackVersion": GAZE_TRACK_VERSION,
-               "backend": "WebGL GPU" if use_gpu else "CPU", "renderer": renderer,
+               "backend": "WebGL GPU" if use_gpu else native_tasks.backend(), "renderer": renderer,
                "mediaPipeVersion": mp.__version__, "modelSha256": model_hash}
     payload = {
         "scene": scene,
@@ -387,9 +388,20 @@ def analyze_face(video_path, model_path, update_progress, use_gpu=False):
 def run_face_worker(video_path, model_path, update_progress, *, gpu_worker=None, review_origin=None):
     if scheduler.preference() == "cpu":
         return run_attempt(video_path, model_path, update_progress, "--track")
+    native_error = None
+    if native_tasks.requested():
+        try:
+            return run_attempt(video_path, model_path, update_progress, "--native")
+        except (OSError, RuntimeError, ValueError) as error:
+            native_error = str(error)[:500]
+            scheduler.checkpoint()
+            update_progress(0, 0)
     try:
-        return run_attempt(video_path, model_path, update_progress, "--gpu",
-                           gpu_worker=gpu_worker, review_origin=review_origin)
+        summary, data = run_attempt(video_path, model_path, update_progress, "--gpu",
+                                    gpu_worker=gpu_worker, review_origin=review_origin)
+        if native_error:
+            summary["nativeFallback"] = native_error
+        return summary, data
     except RuntimeError as error:
         # A context loss invalidates temporal tracking. Restart from frame zero.
         print(f"GPU analysis unavailable, restarting on CPU: {error}", file=sys.stderr)
@@ -397,6 +409,8 @@ def run_face_worker(video_path, model_path, update_progress, *, gpu_worker=None,
             gpu_worker(None)
         update_progress(0, 0)
         summary, data = run_attempt(video_path, model_path, update_progress, "--track")
+        if native_error:
+            summary["nativeFallback"] = native_error
         summary["gpuFallback"] = str(error)[:1200]
         return summary, data
 
@@ -455,7 +469,9 @@ def run_attempt(video_path, model_path, update_progress, mode, *, gpu_worker=Non
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 5 and sys.argv[1] in ("--track", "--gpu"):
+    if len(sys.argv) == 5 and sys.argv[1] in ("--track", "--gpu", "--native"):
+        if sys.argv[1] == "--native":
+            native_tasks.enable()
         def report(position, percent):
             print(json.dumps({"positionMs": position, "percent": percent}), flush=True)
 

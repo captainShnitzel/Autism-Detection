@@ -1,4 +1,5 @@
 """Conservative initial crop suggestion for a reclined child and a second person."""
+import native_tasks
 
 from math import dist
 from statistics import median
@@ -63,7 +64,7 @@ def scout(video_path, model, report):
 
     v = mp.tasks.vision
     opts = v.PoseLandmarkerOptions(
-        base_options=mp.tasks.BaseOptions(model_asset_path=str(model)),
+        base_options=native_tasks.options(model_asset_path=str(model)),
         running_mode=v.RunningMode.VIDEO,
         num_poses=2,
     )

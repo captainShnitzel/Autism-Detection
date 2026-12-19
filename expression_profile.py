@@ -1,4 +1,5 @@
 """Multi-view expression evidence for a fixed side-view head region."""
+import native_tasks
 from pathlib import Path
 
 def sample_profile(path, head, direction, model=None, progress=None):
@@ -10,7 +11,7 @@ def sample_profile(path, head, direction, model=None, progress=None):
     v = mp.tasks.vision
     model = model or Path(__file__).with_name("models") / "face_landmarker.task"
     opts = v.FaceLandmarkerOptions(
-        base_options=mp.tasks.BaseOptions(model_asset_path=str(model)),
+        base_options=native_tasks.options(model_asset_path=str(model)),
         running_mode=v.RunningMode.IMAGE, num_faces=2,
         min_face_detection_confidence=.25, min_face_presence_confidence=.4,
         output_face_blendshapes=True,

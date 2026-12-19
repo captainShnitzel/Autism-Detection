@@ -3,6 +3,7 @@
 Proposals are intervals to inspect, not labels of intent. A missing arm cannot
 contribute evidence of motion or of absence. All times use the video PTS.
 """
+import native_tasks
 from contextlib import ExitStack
 from dataclasses import dataclass
 from math import dist, hypot, isfinite
@@ -234,7 +235,7 @@ def _track(video_path, model_path, body, head, joints, extra=None, progress=None
             import mediapipe as mp
             vision = mp.tasks.vision
             options = vision.PoseLandmarkerOptions(
-                base_options=mp.tasks.BaseOptions(model_asset_path=str(model)),
+                base_options=native_tasks.options(model_asset_path=str(model)),
                 running_mode=vision.RunningMode.VIDEO, num_poses=1)
             streams = [active.enter_context(ExitStack()) for _ in range(3)]
 
@@ -368,7 +369,7 @@ def review_limbs(video_path, model_path=None, body=None, head=None, *, progress=
     drawn = sum(min(MAX_STEP_MS, (samples[i+1][0] if i+1 < len(samples) else duration) - t)
                 for i, (t, _) in enumerate(samples) if str(t) in joints)
     result.update(overlayVersion=OVERLAY_VERSION, joints=joints, overlayMs=drawn,
-                  body=body, head=head, backend="WebGL GPU" if gpu else "CPU",
+                  body=body, head=head, backend="WebGL GPU" if gpu else native_tasks.backend(),
                   renderer=extra.get("renderer"), selection=selection)
     setup = arm_motion.calibration(joints, extra.get("size"), head, body)
     cues = arm_motion.appearance(video_path, setup, head, extra["size"], progress) if setup else {}
@@ -399,11 +400,14 @@ if __name__ == "__main__":
     parser.add_argument("--discover", action="store_true", help="Look for a stable reclined subject")
     parser.add_argument("--gpu", action="store_true", help="Use the local WebGL pose worker")
     parser.add_argument("--progress", action="store_true", help="Emit progress as JSON lines")
+    parser.add_argument("--native", action="store_true", help="Request native MediaPipe GPU")
     args = parser.parse_args()
+    if args.native:
+        native_tasks.enable()
 
     def report(t, percent):
         print(json.dumps({"positionMs": t, "percent": percent,
-                          "backend": "WebGL GPU" if args.gpu else "CPU"}), flush=True)
+                          "backend": "WebGL GPU" if args.gpu else native_tasks.backend()}), flush=True)
 
     print(json.dumps(review_limbs(args.video, args.model, args.body, args.head, gpu=args.gpu, discover=args.discover,
                                   progress=report if args.progress else None),

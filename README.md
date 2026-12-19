@@ -1,4 +1,8 @@
-# Gaze Review v0.2.21
+# Gaze Review v0.2.22
+
+## Changes in v0.2.22
+
+Evaluate the same face and pose models with the native MediaPipe GPU delegate in an isolated worker. Run python native_tasks.py to probe. GAZE_NATIVE_GPU=1 tries native before WebGL and CPU. A delegate request alone does not prove hardware execution.
 
 ## Changes in v0.2.21
 
