@@ -369,7 +369,11 @@ async function renderResults() {
     field("timing-stats").textContent = Object.entries(run.timingsSeconds ?? {})
       .map(([step, duration]) => step + " " + duration.toFixed(2) + " s").join(" · ");
     field("device-detail").textContent = [
-      "MediaPipe " + run.mediaPipeVersion, run.renderer, run.gpuFallback,
+      "MediaPipe " + run.mediaPipeVersion,
+      run.systemLoad?.processTree?.rssMiB && "Process tree peak RSS " + run.systemLoad.processTree.rssMiB.peak + " MiB",
+      run.systemLoad?.cpuPct && "System CPU mean " + run.systemLoad.cpuPct.mean + "%",
+      ...Object.values(run.systemLoad?.nvidia ?? {}).map(g =>
+        [g.gpuPct && "GPU mean " + g.gpuPct.mean + "%", g.usedMiB && "VRAM peak " + g.usedMiB.peak + " MiB"].filter(Boolean).join(" / ")), run.renderer, run.gpuFallback,
       run.webTaskMs != null && "Browser tasks " + (run.webTaskMs / 1000).toFixed(2) + " s within the steps above",
       run.gpuCalls != null && run.gpuCalls + " inference calls in " + run.gpuExchanges + " local exchanges",
       run.roundTripMs != null && (run.roundTripMs/1000).toFixed(2) + " s round trip including browser tasks",

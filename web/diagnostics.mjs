@@ -232,8 +232,20 @@ export function frameCsv(track, result, reference) {
 }
 
 export function runCsv(summary) {
-  const {timingsSeconds, ...values} = summary;
-  return [["metric", "value"], [...Object.entries(values),
+  const {timingsSeconds, limbs, sceneRun, ...values} = summary;
+  const rows = [];
+  function flatten(metric, value) {
+    if (value && typeof value === "object") {
+      for (const [k, v] of Object.entries(value)) flatten(metric + "." + k, v);
+    } else rows.push([metric, value]);
+  }
+  for (const [k, v] of Object.entries(values)) flatten(k, v);
+  for (const [key, stage] of [["arms", limbs], ["research", sceneRun]]) {
+    for (const k of ["backend", "device", "elapsedSeconds", "gpuFallback", "performance", "providers"]) {
+      if (stage?.[k] != null) flatten(key + "." + k, stage[k]);
+    }
+  }
+  return [["metric", "value"], [...rows,
     ...Object.entries(timingsSeconds ?? {}).map(([name, seconds]) => [name + "_seconds", seconds])]];
 }
 

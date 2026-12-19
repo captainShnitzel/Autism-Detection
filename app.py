@@ -19,6 +19,7 @@ from limb_review import OVERLAY_VERSION, arm_regions
 from projects import ProjectError, Projects, VIDEO_TYPES, file_identity
 from video_export import VideoExports
 import research_worker
+from load_monitor import LoadMonitor
 import arm_worker
 
 
@@ -242,8 +243,10 @@ class Analysis:
 
         try:
             started = time.monotonic()
-            summary, track = run_face_worker(path, self.model, progress,
-                                             gpu_worker=gpu_worker, review_origin=self.origin)
+            with LoadMonitor() as monitor:
+                summary, track = run_face_worker(path, self.model, progress,
+                                                 gpu_worker=gpu_worker, review_origin=self.origin)
+            summary["systemLoad"] = monitor.report()
             summary["elapsedSeconds"] = round(time.monotonic() - started, 2)
             if file_identity(path) != identity:
                 raise ValueError("The video changed during analysis. Open the source video again.")

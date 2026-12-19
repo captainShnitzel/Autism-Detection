@@ -1,4 +1,8 @@
-# Gaze Review v0.2.12
+# Gaze Review v0.2.13
+
+## Changes in v0.2.13
+
+Report process tree CPU, threads, memory, disk rates and NVIDIA video engines. Export nested counters as individual CSV rows.
 
 ## Changes in v0.2.12
 
