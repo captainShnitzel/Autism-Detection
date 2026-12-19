@@ -80,14 +80,37 @@ function validate(pass, durationMs) {
 const sampleEnd=(pass,i,duration)=>Math.min(duration,pass.samples[i+1]?.time??duration,
   pass.samples[i].time+pass.stepMs+50);
 
+function matchingRun(pass, track, durationMs) {
+  if (!pass || (pass.backend!=null && pass.backend!=="pyafar") || pass.durationMs!==durationMs ||
+      pass.frames!==track.gaze.length || !Array.isArray(pass.samples)) return false;
+  try { validate(pass,durationMs); } catch { return false; }
+  const times=new Set(track.gaze.map(row=>row[0]));
+  return pass.samples.every(s=>times.has(s.time));
+}
+
+function sameSubject(s,track,index) {
+  const i=track?.indices?.indexOf(1)??-1, face=track?.samples?.[index];
+  if (i<0 || face?.[0]!==s.time || !Array.isArray(s.infant) ||
+      s.infant.length!==4 || !s.infant.every(validScore)) return false;
+  const x=face[i*2+1], y=face[i*2+2];
+  return validScore(x) && validScore(y) && inside({x,y},s.infant,.20);
+}
+
+// Changing the gaze reference does not change a facial action. In scenes
+// with two roles the primary track must identify the marked infant first.
+export function expressionPass(pass,track,durationMs) {
+  if (!matchingRun(pass,track,durationMs)) return null;
+  if (pass.mode==="camera") return pass;
+  const indices=new Map(track.gaze.map((row,i)=>[row[0],i]));
+  const samples=pass.samples.map(s=>sameSubject(s,track,indices.get(s.time)) ? s :
+    {...s,actions:null,subjectMismatch:true});
+  return samples.some(s=>s.actions) ? {...pass,samples,subjectChecked:true} : null;
+}
+
 // Only a sustained alternative on-screen target can challenge a camera look.
 // Visible-caregiver and mismatched passes never override a fixed reference.
 export function competingTargets(pass, track, durationMs) {
-  if (!pass || (pass.backend!=null && pass.backend!=="pyafar") || pass.mode!=="camera" || pass.durationMs!==durationMs ||
-      pass.frames!==track.gaze.length || !Array.isArray(pass.samples)) return null;
-  try { validate(pass,durationMs); } catch { return null; }
-  const times=new Set(track.gaze.map(row=>row[0]));
-  if (!pass.samples.every(s=>times.has(s.time))) return null;
+  if (pass?.mode!=="camera" || pass.expressionsOnly || !matchingRun(pass,track,durationMs)) return null;
   // Start from two strong readings. A weaker target needs either a return
   // to strong evidence at the next sample or a separate, off-axis eye vote.
   // The eye vote can only extend the last sample, never start a new run.
@@ -183,10 +206,7 @@ function originalVotes(s,pass,base,track,frame) {
   const visible=pass.mode==="visible";
   let gaze=frame.inferred ? null : boolGaze(frame.kind);
   if (visible) {
-    const i=track?.indices?.indexOf(1)??-1, face=track?.samples?.[frame.index];
-    if (i<0 || face?.[0]!==s.time) return empty;
-    const x=face[i*2+1], y=face[i*2+2];
-    if (!validScore(x) || !validScore(y) || !inside({x,y},s.infant,.20)) return empty;
+    if (!sameSubject(s,track,frame.index)) return empty;
     const vector=frame.motion?.gazeVector;
     gaze=!frame.inferred && vector ? projectedVote(s,vector[0],-vector[1]) : null;
   }

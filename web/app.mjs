@@ -242,7 +242,7 @@ function refreshSummary() {
   if (result) {
     result.limbs=movementReview(state.track,state.run?.limbs);
     if(result.rawExpressions) {
-      result.expressions=expressionReview(result.rawExpressions,result.sceneAssisted?state.run?.sceneRun:null,
+      result.expressions=expressionReview(result.rawExpressions,result.expressionRun,
         result.limbs?.profileReview);
       drawReviewLanes(lanes,result);
     }
@@ -282,10 +282,11 @@ async function renderResults() {
   }
   state.result = result;
   field("assist-status").textContent=!result ? "" : result.sceneAssisted
-    ? (state.run.sceneRun.expressionsOnly ? "PyAFAR expression assistance active."
-      : "PyAFAR and gaze assistance active for the camera target.")
+    ? "PyAFAR and gaze assistance active for the camera target."
+    : result.expressionRun ? "PyAFAR expression assistance active. Fixed-target gaze uses the standard track."
     : !state.run?.sceneRun ? "Standard review. Check model status above."
-    : "Standard review. Enable assistance and select Near camera with no calibration windows for a camera run.";
+    : !field("assist").checked ? "Standard review. Model assistance is off."
+    : "Standard review. No compatible model evidence for this track and subject.";
   field("review-strip").hidden = !result;
   refreshSummary();
   clinic.render();

@@ -1,10 +1,10 @@
 // The player and both command-line replays share the same release and defaults.
 import {detectGaze, settings} from "./gaze.mjs";
 import {lookEvents,profileEndpoints} from "./engagement.mjs";
-import {competingTargets} from "./scene-review.mjs";
+import {competingTargets,expressionPass} from "./scene-review.mjs";
 import {markDisplayGaps} from "./stabilize.mjs";
 
-export const version = "0.2.26";
+export const version = "0.2.27";
 export const defaults = Object.freeze({
   estimator: "geometry", recover: "all", stabilize: true, sideTurns: true,
   mesh: true, fit: true, confirmReturns: true, fusion: true, assist:true,
@@ -28,6 +28,8 @@ export function reviewGaze(track, durationMs, reference="camera", changes={}) {
   if (reference==="camera" && stabilize && !cameraIntervals?.length)
     result.lookEvents=profileEndpoints(result.lookEvents,result.frames,settings.binocularCamera);
   result.sceneAssisted=scene!==null;
+  result.expressionRun=result.sceneAssisted ? options.sceneRun :
+    options.assist ? expressionPass(options.sceneRun,track,durationMs) : null;
   result.reviewVersion = version;
   return result;
 }

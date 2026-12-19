@@ -21,11 +21,11 @@ try {
   const arms=armFile && armFile!=="-" ? JSON.parse(readFileSync(armFile)) : null;
   if (arms && (arms.frames!==track.gaze.length || Math.abs(arms.durationMs-ms)>100))
     throw Error("Movement results do not match the track length.");
-  result.expressions=expressionReview(estimateSmiles(track.observations,ms),result.sceneAssisted?sceneRun:null,arms?.profileReview);
+  result.expressions=expressionReview(estimateSmiles(track.observations,ms),result.expressionRun,arms?.profileReview);
   const review=clinicalReview(track,result,movementReview(track,arms));
   const labels=JSON.parse(readFileSync(0,"utf8").replace(/^\uFEFF/,""));
   const {events,coverage,expressions,summary}=review;
-  console.log(JSON.stringify({version,defaults,sceneAssisted:result.sceneAssisted,durationMs:ms,method:expressions.method,events,coverage,summary,
+  console.log(JSON.stringify({version,defaults,sceneAssisted:result.sceneAssisted,expressionAssisted:!!result.expressionRun,durationMs:ms,method:expressions.method,events,coverage,summary,
     departures:result.events,scores:scoreReview(review,labels)},null,2));
 } catch (error) {
   console.error(error.message);

@@ -115,6 +115,20 @@ class AutomaticModels(unittest.TestCase):
             research_worker.analyze(["worker", "--expressions-only"], None)
         self.assertEqual(worker.call_count, 2)
 
+    def test_earlier_profile_only_refreshes_crop_and_new_profiles_are_reused(self):
+        from limb_review import OVERLAY_VERSION
+        from expression_profile import PROFILE_VERSION
+        saved = dict(overlayVersion=OVERLAY_VERSION, joints={}, frames=12, durationMs=400,
+                     head=[.65, .1, .9, .4], body=[.3, .2, .95, .8],
+                     profileMs=100, profileReview={"validMs": 100, "candidates": []})
+        self.app.states["p"]["summary"]["limbs"] = saved
+        self.app.start_movement("p", {"automatic": True})
+        self.assertIs(self.app.scheduler.submit.call_args.args[-1], saved)
+        self.app.motion_active = None
+        saved["profileReview"]["version"] = PROFILE_VERSION
+        self.assertTrue(self.app.start_movement("p", {"automatic": True})["cached"])
+        self.app.scheduler.submit.assert_called_once()
+
     @patch.dict(sys.modules, {"mediapipe": Mock()})
     def test_prefer_mesh_and_withhold_on_conflicting_identity(self):
         actions, mesh = Mock(), Mock()

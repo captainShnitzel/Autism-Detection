@@ -1,7 +1,15 @@
 import unittest
-from expression_profile import review_samples
+from expression_profile import PROFILE_VERSION, retry_views, review_samples
 
 class ProfileEvidence(unittest.TestCase):
+    def test_retry_only_when_views_are_insufficient_or_show_mouth_motion(self):
+        quiet = [0, .04, .42, .1, .1]
+        self.assertTrue(retry_views([]))
+        self.assertTrue(retry_views([quiet, [45, .04, .42, .8, .1]]))
+        self.assertFalse(retry_views([quiet, [45, .04, .42, .1, .1]]))
+        self.assertTrue(retry_views([quiet, [45, .24, .42, .1, .1]]))
+        self.assertEqual(review_samples([], 100)["version"], PROFILE_VERSION)
+
     def test_three_instants_and_two_angles(self):
         evidence = [[0,.35,.55,.1,.1]]
         rows = [(i*100,evidence) for i in range(4)]

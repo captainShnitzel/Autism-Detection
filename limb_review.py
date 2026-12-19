@@ -399,6 +399,8 @@ if __name__ == "__main__":
     parser.add_argument("--head", type=float, nargs=4, help="Infant head area, normalized L T R B")
     parser.add_argument("--discover", action="store_true", help="Look for a stable reclined subject")
     parser.add_argument("--gpu", action="store_true", help="Use the local WebGL pose worker")
+    parser.add_argument("--refresh-profile", type=int, metavar="DURATION_MS",
+                        help="Refresh a previously calibrated side view without repeating pose inference")
     parser.add_argument("--progress", action="store_true", help="Emit progress as JSON lines")
     parser.add_argument("--native", action="store_true", help="Request native MediaPipe GPU")
     args = parser.parse_args()
@@ -409,6 +411,15 @@ if __name__ == "__main__":
         print(json.dumps({"positionMs": t, "percent": percent,
                           "backend": "WebGL GPU" if args.gpu else native_tasks.backend()}), flush=True)
 
-    print(json.dumps(review_limbs(args.video, args.model, args.body, args.head, gpu=args.gpu, discover=args.discover,
-                                  progress=report if args.progress else None),
-                     separators=(",", ":"), allow_nan=False))
+    if args.refresh_profile is not None:
+        from expression_profile import sample_profile, review_samples
+        body, head = arm_regions(args.body, args.head)
+        if not body or not head or args.refresh_profile <= 0:
+            parser.error("A saved head region, body region and duration are required.")
+        direction = -1 if head[0]+head[2] > body[0]+body[2] else 1
+        rows = sample_profile(args.video, head, direction, progress=report if args.progress else None)
+        result = {"profileReview": review_samples(rows, args.refresh_profile)}
+    else:
+        result = review_limbs(args.video, args.model, args.body, args.head, gpu=args.gpu,
+                              discover=args.discover, progress=report if args.progress else None)
+    print(json.dumps(result, separators=(",", ":"), allow_nan=False))

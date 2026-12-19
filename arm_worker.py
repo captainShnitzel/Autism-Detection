@@ -11,7 +11,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 
-def _attempt(path, model, body, head, gpu, origin, notify, discover):
+def _attempt(path, model, body, head, gpu, origin, notify, discover, *, refresh_ms=None):
     args = [
         sys.executable,
         str(Path(__file__).with_name("limb_review.py")),
@@ -20,6 +20,8 @@ def _attempt(path, model, body, head, gpu, origin, notify, discover):
         str(model),
         "--progress",
     ]
+    if refresh_ms is not None:
+        args.extend(["--refresh-profile", str(refresh_ms)])
     if body:
         args.extend(["--body", *map(str, body), "--head", *map(str, head)])
     elif discover:
@@ -46,7 +48,7 @@ def _attempt(path, model, body, head, gpu, origin, notify, discover):
                 if not line.startswith("{"):
                     continue
                 packet = json.loads(line)
-                if "joints" in packet:
+                if "joints" in packet or (refresh_ms is not None and "profileReview" in packet):
                     result = packet
                 else:
                     notify(packet)
@@ -54,6 +56,13 @@ def _attempt(path, model, body, head, gpu, origin, notify, discover):
             lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
             raise RuntimeError(lines[-1][:500] if lines else "Arm worker stopped.")
     return result
+
+
+def refresh_profile(path, model, saved, notify):
+    notify({"percent": 96, "positionMs": 0, "backend": "CPU"})
+    patch = _attempt(path, model, saved["body"], saved["head"], False, None, notify,
+                     False, refresh_ms=saved["durationMs"])
+    return {**saved, "profileReview": patch["profileReview"]}
 
 
 def run(path, model, body, head, origin, notify, discover=False):

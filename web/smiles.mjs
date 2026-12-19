@@ -360,6 +360,7 @@ function cheekEpisodes(events,frames,field,samples) {
     let before=0, inside=0, after=0, last=null, missing=false;
     for(let i=si;i<samples.length && samples[i].time<to;i++) {
       const s=samples[i], box=s.infant, au=s.actions?.au6;
+      if (s.subjectMismatch) return false;
       if (!box && !s.actions && !missing) { missing=true; continue; }
       if (!Array.isArray(box) || box.length!==4 || !box.every(score) ||
           box[2]<=box[0] || box[3]<=box[1] || !score(au) || au<.5) return false;
@@ -390,7 +391,8 @@ function cheekEpisodes(events,frames,field,samples) {
 // targets, replacing a scene pass, or finishing movement analysis.
 export function expressionReview(raw,scene,profile) {
   const crop=profile?.validMs>0 && !raw.jointMs ? profile : null;
-  const samples=scene?.mode==="camera" ? scene.samples : null;
+  const samples=scene?.mode==="camera" || (scene?.mode==="visible" && scene.subjectChecked) ?
+    scene.samples : null;
   if(!crop && !samples?.length) return raw;
   const frames=raw.frames.map(f=>({...f,reviewSmile:false,smile:null}));
   const use=(key,field)=>{

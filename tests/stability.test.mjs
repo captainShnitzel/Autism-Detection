@@ -43,6 +43,30 @@ test("the sampled control never borrows camera or action assistance",()=>{
   assert.equal(comparisonInput(original,t,"camera",{}).frames,original.frames);
 });
 
+test("expression assistance remains independent of gaze calibration and subject identity is checked",()=>{
+  const t=track(repeat(40,[0,0])), ms=1320;
+  const camera={mode:"camera",backend:"pyafar",frames:40,durationMs:ms,stepMs:200,
+    samples:[0,198,396,594].map(time=>({time,infant:[.1,.1,.4,.4],actions:{au12:.9,au6:.8}}))};
+  const partial=reviewGaze(t,ms,"camera",{sceneRun:{...camera,expressionsOnly:true}});
+  assert.equal(partial.sceneAssisted,false);
+  assert.equal(partial.expressionRun.expressionsOnly,true);
+  const calibrated=reviewGaze(t,ms,"camera",{sceneRun:camera,cameraIntervals:[[0,330]]});
+  assert.equal(calibrated.sceneAssisted,false);
+  assert.equal(calibrated.expressionRun,camera);
+  const sceneRun={...camera,mode:"visible"};
+  assert.equal(reviewGaze(t,ms,"camera",{sceneRun}).expressionRun,null);
+  t.indices=[1];
+  t.samples=t.gaze.map(([time])=>[time,time===198?.82:.25,.25]);
+  const checked=reviewGaze(t,ms,"camera",{sceneRun});
+  assert.equal(checked.sceneAssisted,false);
+  assert.equal(checked.expressionRun.subjectChecked,true);
+  assert.equal(checked.expressionRun.samples[1].actions,null);
+  assert.equal(checked.expressionRun.samples[0].actions.au6,.8);
+  assert.equal(sceneRun.samples[1].actions.au6,.8);
+  assert.equal(reviewGaze(t,ms,"camera",{sceneRun,assist:false}).expressionRun,null);
+  assert.equal(reviewGaze(t,ms,"camera",{sceneRun:{...camera,frames:42}}).expressionRun,null);
+});
+
 const seq=(angles)=>angles.map((angle,i)=>angle==null ? null :
   {time:33*i,point:[angle,0],group:"face",weight:.9});
 

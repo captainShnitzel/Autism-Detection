@@ -16,6 +16,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from face_analysis import GAZE_TRACK_VERSION, MODEL_PATH, requested_passes, run_face_worker, setup_available
 from limb_review import OVERLAY_VERSION, arm_regions
+from expression_profile import PROFILE_VERSION
 from projects import ProjectError, Projects, VIDEO_TYPES, file_identity
 from video_export import VideoExports
 import research_worker
@@ -224,6 +225,7 @@ class Analysis:
         previous = current.get("summary") or self.projects.read(project_id)["analysis"] or {}
         saved = previous.get("limbs") or {}
         automatic = options.get("automatic") is True
+        refresh = None
         selection = saved if automatic else options
         discover = automatic and saved.get("selection") != "full"
         try:
@@ -240,14 +242,19 @@ class Analysis:
                     and isinstance(saved.get("joints"), dict) and not options.get("force")
                     and (not saved.get("profileMs") or "profileReview" in saved)
                     and (saved.get("body"), saved.get("head")) == (body, head)):
-                self.movements[project_id] = {"phase": "ready", "result": saved, "cached": True}
-                return self.movements[project_id].copy()
+                profile = saved.get("profileReview")
+                if (automatic and body and head and profile and not profile.get("error")
+                        and profile.get("version") != PROFILE_VERSION and saved.get("durationMs")):
+                    refresh = saved
+                else:
+                    self.movements[project_id] = {"phase": "ready", "result": saved, "cached": True}
+                    return self.movements[project_id].copy()
             self.motion_active = project_id
             self.movements[project_id] = {"phase": "running", "positionMs": 0, "percent": 0}
-        self.scheduler.submit("arms", project_id, self.run_movement, project_id, path, identity, body, head, current, discover)
+        self.scheduler.submit("arms", project_id, self.run_movement, project_id, path, identity, body, head, current, discover, refresh)
         return self.movement_status(project_id)
 
-    def run_movement(self, project_id, path, identity, body, head, current, discover):
+    def run_movement(self, project_id, path, identity, body, head, current, discover, refresh=None):
         def report(packet):
             with self.lock:
                 self.movements[project_id].update(packet)
@@ -255,8 +262,11 @@ class Analysis:
         try:
             started = time.monotonic()
             with self.frames.use(path):
-                limbs = arm_worker.run(path, self.model.with_name("pose_landmarker_lite.task"),
-                                   body, head, self.origin, report, discover)
+                model = self.model.with_name("pose_landmarker_lite.task")
+                if refresh:
+                    limbs = arm_worker.refresh_profile(path, model, refresh, report)
+                else:
+                    limbs = arm_worker.run(path, model, body, head, self.origin, report, discover)
             limbs["scheduler"] = scheduler.metrics()
             limbs["elapsedSeconds"] = round(time.monotonic()-started, 2)
             report({"percent": 99, "gpuWorker": None})

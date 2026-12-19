@@ -2,6 +2,19 @@
 import native_tasks
 from pathlib import Path
 
+PROFILE_VERSION = 2
+
+
+def usable(view):
+    return view[3] < .6 and view[4] < .5
+
+
+def retry_views(views):
+    # Two independent rotations must both be readable and quiet to stop.
+    valid = [view for view in views if usable(view)]
+    return len(valid) < 2 or any(view[1] >= .15 for view in valid)
+
+
 def sample_profile(path, head, direction, model=None, progress=None):
     import av
     import cv2
@@ -28,7 +41,9 @@ def sample_profile(path, head, direction, model=None, progress=None):
                 duration = max(1, (source.duration or 0)/1000)
                 progress(ms, min(98, 96+int(3*ms/duration)))
             views=[]
-            for angle in (0,45,90):
+            for index, angle in enumerate((0, 45, 90, 15, 30, 60, 75)):
+                if index >= 3 and not retry_views(views):
+                    break
                 warp=cv2.getRotationMatrix2D((x,y),-direction*angle,256/side)
                 warp[:,2]+=[128-x,128-y]
                 crop=cv2.warpAffine(rgb,warp,(256,256),borderMode=cv2.BORDER_REPLICATE)
@@ -58,7 +73,7 @@ def review_samples(rows, duration):
 
     for i, (ms, views) in enumerate(rows):
         end = min(duration, ms+135, rows[i+1][0] if i+1<len(rows) else ms+100)
-        valid = [v for v in views if v[3] < .6 and v[4] < .5]
+        valid = [v for v in views if usable(v)]
         if valid:
             valid_ms += max(0,end-ms)
         positive = {v[0] for v in valid if v[1]>=.2 and v[2]>=.25}
@@ -67,4 +82,4 @@ def review_samples(rows, duration):
         if positive and end>ms:
             run.append((ms,end,positive))
     finish()
-    return {"candidates":events,"validMs":valid_ms}
+    return {"candidates":events,"validMs":valid_ms,"version":PROFILE_VERSION}
