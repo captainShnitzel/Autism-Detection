@@ -85,6 +85,7 @@ class Analysis:
         self.active = None
         self.states = {}
         self.scene_states = {}
+        self.scene_active = None
         self.movements = {}
         self.motion_active = None
         self.finished = threading.Condition(self.lock)
@@ -114,7 +115,7 @@ class Analysis:
                 return self.states.get(project_id, status).copy()
             if not force and self.states.get(project_id, {}).get("phase") == "ready":
                 return self.states[project_id].copy()
-            if self.active is not None or self.motion_active:
+            if self.active is not None or self.motion_active or self.scene_active:
                 return {"phase": "waiting"}
             self.active = project_id
             self.scene_states.pop(project_id, None)
@@ -123,32 +124,70 @@ class Analysis:
         return self.status(project_id)
 
     def start_scene(self, project_id, options):
+        """Start one model pass per clip. A saved visible-caregiver setup keeps its roles."""
         path, _, identity = self.projects.video(project_id)
-        try:
-            args = research_worker.command(path, options)
-        except (ImportError, ValueError) as exc:
-            raise ProjectError(str(exc)) from exc
         current = self.status(project_id)
+        automatic = options.get("automatic") is True
+        previous = current.get("summary") or self.projects.read(project_id)["analysis"] or {}
+        saved = previous.get("sceneRun") or {}
         with self.lock:
-            if self.active is not None or self.motion_active or current["phase"] != "ready":
-                raise ProjectError("Wait for the current analysis to finish.", 409)
-            self.active = project_id
+            current = self.states.get(project_id, current)
+            if self.scene_active == project_id:
+                return self.scene_states[project_id].copy()
+            if (self.scene_active or self.active not in (None, project_id)
+                    or self.motion_active not in (None, project_id)
+                    or current["phase"] not in (("running", "ready") if automatic else ("ready",))):
+                raise ProjectError("Start this clip first and wait for other clips to finish.", 409)
+            if automatic:
+                saved = current.get("summary", {}).get("sceneRun") or saved
+                if current["phase"] == "ready" and research_worker.reusable(saved, current["summary"]):
+                    status = {"phase": "ready", "result": saved, "cached": True}
+                    self.scene_states[project_id] = status
+                    return status
+                options = {"mode": "camera", "backend": "pyafar"}
+                if saved.get("mode") == "visible":
+                    options.update(mode="visible", infant=saved.get("infantRegion"),
+                                   caregiver=saved.get("caregiverRegion"))
+            try:
+                args = research_worker.command(path, options)
+            except (ImportError, ValueError) as exc:
+                if automatic:
+                    status = {"phase": "unavailable", "message": str(exc)}
+                    self.scene_states[project_id] = status
+                    return status
+                raise ProjectError(str(exc)) from exc
+            self.scene_active = project_id
             status = {"phase":"running", "percent":0}
             self.scene_states[project_id] = status
-            summary = self.states.get(project_id, current)["summary"]
-        self.scheduler.submit("research", project_id, self.run_scene, project_id, path, identity, args, summary)
+        self.scheduler.submit("research", project_id, self.run_scene, project_id, path, identity, args, current)
         return status
+
+    def _attach(self, project_id, path, identity, current, key, result):
+        # Both workers can finish before the face pass or race each other. Merge
+        # under the same lock so neither can write an old copy of the summary.
+        with self.finished:
+            self.finished.wait_for(lambda: self.states.get(project_id, current)["phase"] != "running")
+            latest = self.states.get(project_id, current)
+            if latest["phase"] != "ready":
+                raise ValueError("Face tracking failed. Retry clip analysis.")
+            summary = latest["summary"]
+            if file_identity(path) != identity or result["frames"] != summary["processed"]:
+                raise ValueError("The measurements do not match this recording. Reopen the video.")
+            updated = {**summary, key: result}
+            scheduler.checkpoint()
+            self.projects.save_track(project_id, updated, self.projects.track(project_id))
+            self.states[project_id] = {"phase":"ready", "summary":updated}
 
     def scene_status(self, project_id):
         with self.lock:
             return self.scene_states.get(project_id, {"phase":"idle"})
 
-    def run_scene(self, project_id, path, identity, args, summary):
+    def run_scene(self, project_id, path, identity, args, current):
         def report(ms, duration):
             with self.lock:
                 self.scene_states[project_id] = {
                     "phase":"running", "percent":min(99,round(100*ms/duration)) if duration else None}
-        status = {"phase":"error", "message":"The comparison could not be saved."}
+        status = {"phase":"error", "message":"Model evidence could not be saved."}
         try:
             started = time.monotonic()
             with self.frames.use(path):
@@ -156,21 +195,15 @@ class Analysis:
                 result["frameCache"] = current_stats()
                 result["scheduler"] = scheduler.metrics()
                 result["elapsedSeconds"] = round(time.monotonic()-started, 3)
-            if file_identity(path) != identity or result["frames"] != summary["processed"]:
-                raise ValueError("Recording changed during the model pass. Reopen the source video.")
-            # Keep the original compressed measurements byte-for-byte intact.
-            updated = {**summary, "sceneRun":result}
-            scheduler.checkpoint()
-            self.projects.save_track(project_id, updated, self.projects.track(project_id))
-            with self.lock:
-                self.states[project_id] = {"phase":"ready", "summary":updated}
+            report(99, 100)
+            self._attach(project_id, path, identity, current, "sceneRun", result)
             status = {"phase":"ready", "result":result}
-        except (OSError, KeyError, sqlite3.Error, ProjectError, ValueError) as exc:
-            status = {"phase":"error", "message":str(exc)}
+        except Exception as exc:
+            status = {"phase":"error", "message":str(exc) or "Model analysis failed."}
         finally:
             with self.lock:
                 self.scene_states[project_id] = status
-                self.active = None
+                self.scene_active = None
 
     def movement_status(self, project_id):
         with self.lock:
@@ -194,7 +227,7 @@ class Analysis:
         with self.lock:
             if self.motion_active == project_id:
                 return self.movements[project_id].copy()
-            if self.motion_active or (self.active and (self.active != project_id or
+            if self.scene_active not in (None, project_id) or self.motion_active or (self.active and (self.active != project_id or
                                                        self.states.get(project_id, current)["phase"] != "running")):
                 raise ProjectError("Another analysis is in progress.", 409)
             if (current["phase"] == "ready" and saved.get("overlayVersion") == OVERLAY_VERSION
@@ -220,26 +253,12 @@ class Analysis:
                                    body, head, self.origin, report, discover)
             limbs["scheduler"] = scheduler.metrics()
             limbs["elapsedSeconds"] = round(time.monotonic()-started, 2)
-            # Either worker may finish first. Only append to the matching
-            # completed face track, never to a stale snapshot from a rerun.
-            with self.finished:
-                self.movements[project_id].update(percent=99, gpuWorker=None)
-                self.finished.wait_for(lambda: self.states.get(project_id, current)["phase"] != "running")
-                latest = self.states.get(project_id, current)
-                if latest["phase"] != "ready":
-                    raise ValueError("Face tracking failed. Retry clip analysis to save the arm track.")
-                summary = latest["summary"]
-            if file_identity(path) != identity or limbs["frames"] != summary["processed"]:
-                raise ValueError("The motion pass did not match this recording.")
-            updated = {**summary, "limbs": limbs}
-            scheduler.checkpoint()
-            self.projects.save_track(project_id, updated, self.projects.track(project_id))
+            report({"percent": 99, "gpuWorker": None})
+            self._attach(project_id, path, identity, current, "limbs", limbs)
             final = {"phase": "ready", "result": limbs}
         except Exception as exc:
             final = {"phase": "error", "message": str(exc) or "Arm analysis failed."}
         with self.lock:
-            if final["phase"] == "ready":
-                self.states[project_id] = {"phase": "ready", "summary": updated}
             self.movements[project_id] = final
             self.motion_active = None
 

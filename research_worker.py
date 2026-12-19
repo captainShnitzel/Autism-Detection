@@ -1,4 +1,4 @@
-"""Launch optional inference in a separate environment from the review server."""
+"""Run the installed local models in a separate environment from the review server."""
 
 import json
 import os
@@ -18,11 +18,35 @@ def interpreter():
     return str(binary) if binary.is_file() else sys.executable
 
 
+def reusable(saved, summary):
+    """Cache hits need the same track length, valid timestamps and a supported model."""
+    if (saved.get("backend") != "pyafar" or saved.get("mode") not in ("camera", "visible")
+            or saved.get("frames") != summary.get("processed") or saved.get("stepMs") != 200
+            or not isinstance(saved.get("durationMs"), int) or not saved.get("samples")):
+        return False
+    if saved.get("expressionsOnly") and full_models():
+        return False
+    last = -1
+    for sample in saved["samples"]:
+        t = sample.get("time") if isinstance(sample, dict) else None
+        if type(t) is not int or not last < t < saved["durationMs"]:
+            return False
+        last = t
+    return True
+
+
+def full_models():
+    assets = ROOT / "models" / "research"
+    names = ("gazelle_dinov2_vitb14_inout.pt", "dinov2_vitb14_pretrain.pth", "gazelle/model.py",
+             "mobileone_s0_gaze.onnx", "LibreFace_AU_Encoder.onnx", "LibreFace_AU_Presence.onnx")
+    return all((assets / name).is_file() for name in names)
+
+
 def command(path, options):
     # No user-provided filenames, executable paths, or model URLs in the API.
     mode = options.get("mode")
     backend = options.get("backend")
-    if mode not in ("camera", "visible") or backend not in ("pyafar", "pyafar-box", "infant-onnx"):
+    if mode not in ("camera", "visible") or backend not in ("pyafar", "pyafar-box"):
         raise ValueError("Choose a supported camera setup and model.")
     args = [
         interpreter(),
@@ -41,14 +65,14 @@ def command(path, options):
             mode, options.get("infant"), options.get("caregiver"), backend
         )
         args.extend(["--infant", *map(str, baby), "--caregiver", *map(str, caregiver)])
-    if backend == "infant-onnx":
-        assets = ROOT / "models" / "research"
-        if not all((assets / f"infantAFAR_AU{i}.onnx").is_file() for i in (6, 12)):
-            raise ValueError(
-                "The original Infant AFAR ONNX weights are missing. Select PyAFAR infant."
-            )
-    if not (ROOT / "models" / "research" / "gazelle_dinov2_vitb14_inout.pt").is_file():
-        raise ValueError("Run Setup-Research-Models.cmd first, then retry the comparison.")
+    assets = ROOT / "models" / "research"
+    required = ("face_detection_yunet_2023mar.onnx", "shape_predictor_5_face_landmarks.dat",
+                "au_6.txt", "au_12.txt")
+    if not all((assets / name).is_file() for name in required):
+        raise ValueError("Standard review only. Run Setup-Research-Models.cmd once for automatic PyAFAR.")
+    # Expression assistance remains useful without the scene or comparison weights.
+    if not full_models():
+        args.append("--expressions-only")
     return args
 
 
@@ -73,6 +97,6 @@ def run(args, progress):
             if lines:
                 print(lines[-1], file=sys.stderr)
             raise ValueError(
-                "Model pass failed. Check the local console, weights and research environment."
+                "Model pass failed. Standard review is available. Check Setup-Research-Models.cmd and the local console."
             )
     return result

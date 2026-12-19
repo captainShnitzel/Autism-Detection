@@ -13,7 +13,7 @@ import {parseCameraIntervals, lastTowardBoundaries, exclusionMask, parseTimes, t
   intervalTolerances, defaultIntervalToleranceMs, defaultPointToleranceMs} from "./validation.mjs";
 import {drawModel} from "./charts.mjs";
 import {drawDensity} from "./fusion.mjs";
-import {comparisonInput, defaults, reviewGaze, reviewColumns, version} from "./review.mjs";
+import {defaults, reviewGaze, reviewColumns, version} from "./review.mjs";
 import {references} from "./gaze.mjs";
 
 const field = id => document.getElementById(id);
@@ -34,7 +34,7 @@ const state = {
 const smiles = new SmileAnalysis();
 const lanes = field("review-lanes");
 let renderVersion = 0;
-const clinic = installClinicalPanel({field, state, reference, request, seekButton, exportCsv, syncControls, drawOverlay, syncGpuWorker, refreshSummary, renderResults});
+const clinic = installClinicalPanel({field, state, reference, request, seekButton, exportCsv, syncControls, drawOverlay, syncGpuWorker, refreshSummary, renderResults, readControls});
 const currentMs = () => Math.round((video.currentTime || 0) * 1000);
 const seconds = ms => (ms / 1000).toFixed(3);
 const rateText = rate => rate === null ? "—" : rate.toFixed(2);
@@ -60,18 +60,20 @@ function notice(message = "") {
 }
 
 function syncControls() {
+  const pending = state.trackingArms || state.trackingScene;
   for (const id of ["play", "back", "forward", "seek", "mute"]) field(id).disabled = !state.durationMs;
-  for (const id of ["open", "source-path", "recent"]) field(id).disabled = state.busy || state.trackingArms || state.phase==="running";
+  for (const id of ["open", "source-path", "recent"]) field(id).disabled = state.busy || pending || state.phase==="running";
   reference.disabled = rolling.disabled = !state.durationMs || state.busy;
   field("show-overlay").disabled = !state.result;
   field("show-tracking").disabled = !state.result;
   field("show-arms").disabled = !state.result || !state.run?.limbs?.joints;
   field("export-tracking").disabled = !state.result || state.busy;
-  field("export-mp4").disabled = state.busy || state.trackingArms || state.phase !== "ready" || !state.result;
-  field("scene-run").disabled = field("movement-run").disabled = state.busy || state.trackingArms;
+  field("export-comparison").disabled = pending || state.busy || !state.scores?.some(score=>score.rows.length);
+  field("export-mp4").disabled = state.busy || pending || state.phase !== "ready" || !state.result;
+  field("scene-run").disabled = field("movement-run").disabled = state.busy || pending;
   field("analyze").hidden = !state.faceEnabled || state.phase !== "error";
   field("rerun").hidden = !state.result || state.phase !== "ready" || !state.faceEnabled;
-  field("rerun").disabled = field("analyze").disabled = state.busy || state.trackingArms;
+  field("rerun").disabled = field("analyze").disabled = state.busy || pending;
   field("load-intervals").disabled = field("compare").disabled = !state.result || state.busy;
   field("recover").disabled = !state.result || state.busy;
   field("mesh").disabled = !state.result || state.busy || !state.track?.scene?.template;
@@ -89,7 +91,8 @@ function syncControls() {
   field("camera-clear").disabled=state.busy || !state.result;
   field("confirm-returns").disabled = !state.result || state.busy;
   field("fusion").disabled = !state.result || state.busy || reference.value !== "camera";
-  for (const id of exports) field(id).disabled = !state.result || state.busy;
+  for (const id of [...exports,"clinical-summary","clinical-export","expression-export","scene-save"])
+    field(id).disabled = !state.result || state.busy || pending;
 }
 
 function plotOptions() {
@@ -268,7 +271,6 @@ async function renderResults() {
       result.rawExpressions = smiles.result ?? await expressions;
       result.expressions = result.rawExpressions;
       if (revision !== renderVersion) return;
-      if (options.sceneRun) result.comparisonBase=comparisonInput(result,track,reference.value,options);
     } catch (error) {
       if (revision !== renderVersion) return;
       result = null;
@@ -280,8 +282,10 @@ async function renderResults() {
   }
   state.result = result;
   field("assist-status").textContent=!result ? "" : result.sceneAssisted
-    ? "Gaze-LLE and expression assistance active for the camera target."
-    : "Standard gaze analysis. Assistance needs a matching Near camera pass with no calibration windows.";
+    ? (state.run.sceneRun.expressionsOnly ? "PyAFAR expression assistance active."
+      : "PyAFAR and gaze assistance active for the camera target.")
+    : !state.run?.sceneRun ? "Standard review. Check model status above."
+    : "Standard review. Enable assistance and select Near camera with no calibration windows for a camera run.";
   field("review-strip").hidden = !result;
   refreshSummary();
   clinic.render();
@@ -507,6 +511,7 @@ async function updateAnalysis(start = false, force = false) {
     if (start && state.faceEnabled && ["running","ready"].includes(status.phase)) {
       state.pendingArms=null;
       clinic.automaticArms();
+      clinic.automaticScene();
     }
     syncGpuWorker(status.phase==="running" ? status.gpuWorker : null);
     const description = field("face-status");
@@ -519,6 +524,7 @@ async function updateAnalysis(start = false, force = false) {
       state.track = track;
       state.run = status.summary;
       if (state.pendingArms) state.run.limbs=state.pendingArms;
+      if (state.pendingScene) state.run.sceneRun=state.pendingScene;
       const {processed, backend, renderer, elapsedSeconds, gpuFallback} = status.summary;
       const device = gpuFallback ? "CPU fallback" : backend;
       description.textContent = `Gaze and smile · ${processed.toLocaleString()} frames · ${device} · ${Number.isFinite(elapsedSeconds)?elapsedSeconds+" s":"Saved"}`
@@ -827,7 +833,7 @@ function compare() {
       }
     }
     field("comparison").hidden = false;
-    field("export-comparison").disabled = state.scores.every(score=>score.rows.length===0);
+    field("export-comparison").disabled = state.trackingArms || state.trackingScene || state.scores.every(score=>score.rows.length===0);
     renderMatches();
   } catch (error) {
     field("compare-status").textContent = error.message;
@@ -919,7 +925,7 @@ field("export-frames").onclick = () => exportCsv("gaze-frames.csv",
 field("export-run").onclick = () => exportCsv("gaze-performance.csv", ...runCsv(state.run));
 
 field("export-mp4").onclick = async () => {
-  if (state.busy || !state.result || state.phase !== "ready") return;
+  if (state.busy || state.trackingArms || state.trackingScene || !state.result || state.phase !== "ready") return;
   const status = field("export-status");
   const progress = field("export-progress");
   const cancel = field("export-cancel");

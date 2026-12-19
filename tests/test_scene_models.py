@@ -3,14 +3,13 @@
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import numpy as np
 
 from app import Analysis, file_identity
 from research_worker import command
-from scene_models import FULL, decode_angle, gaze_target, onnx_probability, region
+from scene_models import FULL, decode_angle, gaze_target, region
 from scene_pass import configuration, measure
 
 
@@ -75,23 +74,11 @@ class ModelTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             decode_angle(a[0])
 
-    def test_optional_onnx_normalizes_a_single_logit_and_checks_layout(self):
-        tensor = np.zeros((1, 3, 224, 224), dtype=np.float32)
-        model = Mock()
-        model.get_inputs.return_value = [SimpleNamespace(name="i", shape=[1, 224, 224, 3])]
-        model.run.return_value = [np.array([0.0])]
-        self.assertEqual(onnx_probability(model, tensor), 0.5)
-        self.assertEqual(model.run.call_args.args[1]["i"].shape, (1, 224, 224, 3))
-        model.get_inputs.return_value = [SimpleNamespace(name="i", shape=tensor.shape)]
-        model.run.return_value = [np.array([np.log(3)])]
-        self.assertAlmostEqual(onnx_probability(model, tensor), 0.75)
-        for value in ([np.nan], [0.0, 0.0]):
-            model.run.return_value = [np.array(value)]
-            with self.assertRaises(ValueError):
-                onnx_probability(model, tensor)
-        model.get_inputs.return_value = [SimpleNamespace(name="i", shape=[1, 1, 2, 3])]
+    def test_unavailable_infant_weights_are_no_longer_an_option(self):
         with self.assertRaises(ValueError):
-            onnx_probability(model, tensor)
+            configuration("camera", None, None, "infant-onnx")
+        with self.assertRaises(ValueError):
+            command(Path("video"), {"mode":"camera", "backend":"infant-onnx"})
 
     @patch("research_worker.run")
     def test_worker_checks_recording_and_retains_original_track(self, run):
@@ -105,9 +92,9 @@ class ModelTests(unittest.TestCase):
             identity = file_identity(path)
             for frames in [1, 2]:
                 run.return_value = {"frames": frames, "samples": []}
-                analysis.active = "p"
-                analysis.run_scene("p", path, identity, [], summary)
-                self.assertIsNone(analysis.active)
+                analysis.scene_active = "p"
+                analysis.run_scene("p", path, identity, [], {"phase":"ready", "summary":summary})
+                self.assertIsNone(analysis.scene_active)
                 if frames == 1:
                     self.assertEqual(analysis.scene_status("p")["phase"], "error")
                     projects.save_track.assert_not_called()
@@ -117,6 +104,6 @@ class ModelTests(unittest.TestCase):
             self.assertNotIn("sceneRun", summary)
             self.assertEqual(analysis.scene_status("p")["phase"], "ready")
             path.write_bytes(b"changed source")
-            analysis.run_scene("p", path, identity, [], summary)
+            analysis.run_scene("p", path, identity, [], {"phase":"ready", "summary":summary})
             self.assertEqual(analysis.scene_status("p")["phase"], "error")
             self.assertEqual(projects.save_track.call_count, 1)

@@ -1,4 +1,12 @@
-# Gaze Review v0.2.24
+# Gaze Review v0.2.25
+
+## Changes in v0.2.25
+
+Opening a recording starts the installed model worker alongside face and arm tracking. Each has a progress indicator. The review, counters and MP4 use the same evidence. Export waits for all active measurements. A missing research setup leaves standard review available.
+
+The model worker prefers PyAFAR infant mesh alignment. When the mesh is missing or cannot be registered, a single detected face can supply a box alignment. Multiple faces in the search region or a disagreement about the tracked person leave that expression sample unknown. The original Infant AFAR ONNX option has been retired. YuNet, MobileGaze and LibreFace still use ONNX.
+
+Compatible saved PyAFAR passes are reused. Reanalyze to refresh older mesh samples with box fallback. Saved caregiver regions are reused for visible-caregiver videos.
 
 ## Changes in v0.2.24
 
@@ -6,7 +14,7 @@ Probe NVENC before consuming overlays, retain libx264 fallback and reuse matchin
 
 ## Running a local benchmark
 
-Run `.venv\Scripts\python.exe tools\benchmark_pipeline.py --research "path\clip.mp4"` from the checkout. Omit `--research` for face and arms alone. Pass more filenames to process them in order. Each run uses its own temporary review, forces fresh inference, waits for both workers and prints JSON with wall time, device choices and load. Load counters can include other processes. Model provider order alone does not guarantee every operation ran on a GPU.
+Run `.venv\Scripts\python.exe tools\benchmark_pipeline.py --research "path\clip.mp4"` from the checkout. Omit `--research` for face and arms alone. Pass more filenames to process them in order. Each run uses its own temporary review, forces fresh inference, waits for every requested worker and prints JSON with wall time, device choices and load. Load counters can include other processes. Model provider order alone does not guarantee every operation ran on a GPU.
 
 On Windows the default overflow folder is the system temporary directory. For another local SSD, point `GAZE_CACHE_DIR` at an existing private directory. The cache contains decoded pixels until the last reader closes and the idle timer expires. A forced process exit can leave temporary files. Run with `GAZE_FRAME_CACHE=0` to disable storage. Set `GAZE_DEVICE=cpu` to disable GPU selection. Use a fresh analysis when changing settings. A saved review can bypass inference.
 
@@ -56,7 +64,7 @@ Report process tree CPU, threads, memory, disk rates and NVIDIA video engines. E
 
 ## Changes in v0.2.12
 
-Near camera assistance requires two strong Gaze-LLE samples before challenging a look. A weaker target can continue a challenge if the next adjacent sample is strong or MobileGaze independently indicates a turn away. A gap or missing target stops the extension. The comparison panel and sample CSV use unassisted geometry and expressions for the first vote even when assistance is active. The CSV retains the original `current` column names for compatibility.
+Near camera assistance requires two strong Gaze-LLE samples before challenging a look. A weaker target can continue a challenge if the next adjacent sample is strong or MobileGaze independently indicates a turn away. A gap or missing target stops the extension. The developer replay can still compare against the unassisted measurements.
 
 ## Changes in v0.2.11
 
@@ -76,14 +84,14 @@ A centered filter uses the speed of neighboring readings to reduce jitter in ste
 
 Clinical gaze counts group up to 100 ms of confirmed blink inside the same look when both passes track the face. The player preserves the missing time. Measured durations, coverage and time IoU exclude it. The clinical interval export shows the unobserved milliseconds.
 
-For optional assistance, install the research models and run **Experimental model comparison → Near camera** once. Two consecutive Gaze-LLE readings for another target in the scene can interrupt a camera look. The checkbox replays the original track without assistance when cleared. Visible caregiver runs, calibration windows and other target presets skip this correction. The CLI accepts a saved scene JSON after the movement file (use `-` for a missing movement file).
+Install the research models once for automatic assistance. Two consecutive Gaze-LLE readings for another target in the scene can interrupt a camera look. The checkbox replays the original track without assistance when cleared. Visible caregiver runs, calibration windows and other target presets skip this correction. The CLI accepts a saved scene JSON after the movement file (use `-` for a missing movement file).
 
 Gaze Review estimates looks toward a selected target and possible smiles throughout a recording. The player and MP4 show a full-clip summary in the upper left and the current gaze, smile and movement labels in fixed positions. The **Full clip** panel includes the same counts and shows how much of the recording was scorable. The optional arm overlay marks the estimated shoulders, elbows and wrists. This research tool cannot establish eye contact, determine emotion or provide a diagnosis.
 
 ## Gaze and smile review
 
 - Open a recording once. The face analysis collects expression scores and eye geometry on the same frames. A local browser worker classifies expressions while the player calculates gaze. Both use source timestamps. Changing the gaze reference, calibration or filters reuses the smile result. If a browser cannot run the worker, the page uses the same algorithm locally and reports the fallback in **Frame evidence and performance**.
-- The gaze label shows toward target, away or uncertain. The target is the selected reference. For parent-filmed footage, select **Near camera** only when the caregiver’s face is close to the lens. The standard review uses one subject and a fixed target. When the caregiver moves within the picture, try **Experimental model comparison** below. If the target position cannot be approximated, avoid interpreting these values as caregiver-directed gaze.
+- The gaze label shows toward target, away or uncertain. The target is the selected reference. For parent-filmed footage, select **Near camera** only when the caregiver’s face is close to the lens. The standard review uses one subject and a fixed target. When the caregiver moves within the picture, see **Caregiver view and model evidence** below. If the target position cannot be approximated, avoid interpreting these values as caregiver-directed gaze.
 - **Mouth activity** (blue) marks a confirmed lip-corner pull (AU12) while the cheek and eye-region action (AU6) is inactive. **Combined smile** (purple) marks the overlap of both actions. **No smile detected** means both regions were measurable and AU12 was inactive. AU6 alone remains visible in the separate cheek results. **Smile uncertain** means one or both regions were unscorable. Gaze can remain uncertain throughout a smile.
 - **Full clip** shows the recording length, time looking toward the target, observed gaze returns and disengagements. **Mouth only** reports the duration of blue segments. **Combined smiles** reports the count and duration of purple segments. The panel also counts extra smile candidates, mouth pulls, cheek raises, reaches, reaches toward the caregiver and gestures. Directed reaches are a subset of reaches. Both the on-screen summary and MP4 show whole-clip totals. These times exclude uncertain frames. A dash means there was no scorable time. **Preview labels** controls both the summary and the current labels.
 - Click either timeline lane to seek. Expand **Frame evidence and performance** to see the position plot, angles, vectors, individual actions and tracking quality.
@@ -172,9 +180,9 @@ The browser needs no Node installation. For command-line replay with Node 22 or 
   node .\tools\clinical.mjs ".\private\track.json.gz" 30000
 ```
 
-### Experimental model comparison
+### Caregiver view and model evidence
 
-A saved near-camera run can now refine the camera timeline and MP4 when assistance is enabled. Other model outputs remain separate comparisons. The panel compares the active review, the model trial, the sampled standard review and the majority vote on the same recording. After the normal setup, run these commands from the repository folder on Windows.
+After standard setup, install the research models once if they are missing. Launch the app normally after setup.
 
 ```powershell
 .\Setup-Research-Models.cmd
@@ -183,30 +191,15 @@ A saved near-camera run can now refine the camera timeline and MP4 when assistan
 
 The research installer checks for a working Python 3.12 x64 environment and reuses it. If the runtime is missing, setup tries Python Install Manager (`pymanager` or `py`) and then WinGet for the current user. It verifies the interpreter again before installing packages. The standard `.venv` stays separate. If setup reports an incompatible `.venv-research`, close the app, rename that folder to keep a backup and run setup again.
 
-The one-time setup creates `.venv-research`. It downloads about 3.25 GB of model assets, plus Python packages and PyTorch. It checks SHA-256 digests and retains about 425 MB of model assets under `models/research`. To reuse an official PyAFAR v4 archive, run `.\Setup-Research-Models.cmd --pyafar-zip "D:\Models\models.zip"`. Setup selects CUDA 12.8 wheels when it finds `nvidia-smi`. Set `$env:GAZE_DEVICE = "cpu"` before setup and launch to request CPU. The panel reports the device used by Gaze-LLE. Other comparison models run on CPU. Disconnect before opening private clips. The worker reads the local recording and saved weights.
+The one-time setup creates `.venv-research`. It downloads about 3.25 GB of model assets, plus Python packages and PyTorch. It checks SHA-256 digests and retains about 425 MB of model assets under `models/research`. To reuse an official PyAFAR v4 archive, run `.\Setup-Research-Models.cmd --pyafar-zip "D:\Models\models.zip"`. Setup selects CUDA 12.8 wheels when it finds `nvidia-smi`. Set `$env:GAZE_DEVICE = "cpu"` before setup and launch to request CPU. The model status reports the device used by Gaze-LLE. PyAFAR uses CPU. The ONNX workers report their active providers in the run data. Private clips and measurements stay local.
 
-1. Open **Clinician review → Experimental model comparison** after face analysis finishes. Choose **Near camera** only if the caregiver is at the lens. Use the same preset in **Gaze settings**.
-2. If the caregiver appears elsewhere in the picture, choose **Visible in the scene**. Pause at a useful frame. Drag separate blue and gold search areas around the infant and caregiver respectively. Allow room for movement over the whole recording. The boxes stay fixed while detections inside them can move. If people swap places or leave the regions, review the output carefully. These regions assign roles by location.
-3. Select **PyAFAR infant · mesh** and **Run comparison**. Review solid face boxes, the pink predicted target, the vote breakdown and the interval links. **PyAFAR infant · face box** is an alternative alignment for difficult shots. It uses the same classifiers and never adds an extra vote.
-4. Load the coding sheet and select the corresponding video. Labels affect scoring only. The table shows observed time as a fraction of clip duration, time IoU, and one-to-one matches with actual overlap and **±500 ms** on both boundaries. Dashes indicate unavailable scores. A blank gaze field cannot validate a side view. The original fixed-target gaze is unscored against a moving caregiver. Calibration windows disable gaze scoring.
-5. **Model samples CSV** exports source timestamps, face boxes, scores, angular estimates, all votes and the decision. A 1 means toward or present, a 0 means away or absent, and a blank means unknown. The newest successful comparison replaces the previous one locally. Export before switching variants. Reanalyzing the base track clears its comparison.
+1. Open a clip. **Near camera** assumes the caregiver is close to the lens. Each model sample uses a source timestamp at about 5 Hz. The main review keeps its original frame rate. Two strong PyAFAR observations and ongoing support can refine the end of an existing lip-corner pull (AU12) or cheek raise (AU6). A combined smile requires both actions. Missing measurements stop extensions.
+2. For a caregiver visible away from the lens, open **Clinician review → Caregiver view and model evidence**. Select **Visible in the scene** and draw separate blue infant and gold caregiver areas with room for movement. Select **Update caregiver view**. Both faces must be detected to estimate a look toward the caregiver. The pink dot shows the predicted target. These intervals are separate from the fixed-target timeline.
+3. **Model samples CSV** exports source timestamps, face boxes, scores, angles, diagnostic votes and the alignment used. Empty measurements indicate unknowns. The newest successful model run replaces the saved pass for that recording. Labels only affect scoring, with one-to-one matches requiring overlap and both boundaries within ±500 ms for intervals.
 
-| Measure | First vote | Second vote | Third vote |
-| --- | --- | --- | --- |
-| Gaze | Existing geometry | Gaze-LLE scene target | MobileGaze head crop |
-| AU12 and AU6 | Existing expression estimator | Selected infant model | LibreFace AU presence |
-| Combined smile | Existing combined result | Both infant actions active | Both LibreFace actions active |
+The worker uses released [PyAFAR](https://github.com/AffectAnalysisGroup/PyAFAR) infant classifiers with HOG features and LightGBM. Without the full model set, a local PyAFAR installation can still refine expression timing. The developer comparison tool retains three-way voting for experiments.
 
-**2 of 3** requires two explicit votes for the same result at the same sampled frame. Two agreeing votes win even if the third abstains. A split pair and one unknown stay unknown. The smile vote combines actions within each method first. A shared face detector can cause correlated failures. Agreement alone cannot establish eye contact or emotion.
-
-The optional pass samples every 200 ms using actual source timestamps. A sample ends at the next timestamp or after 250 ms at most. The vote retains single-sample decisions and breaks intervals at unknown samples. The separate model rows require two consecutive observations. Each infant AU uses a 0.5 cutoff, and the combined event uses the overlap of the two actions. **Active** shows the current review at full frame rate. **Standard at 5 Hz** isolates the unassisted first voter using the same face checks, sampling and interval grouping as the majority.
-
-- **Near camera** keeps the original gaze intervals except where Gaze-LLE repeatedly identifies a competing target in the image. A target must be outside the enlarged infant box with in-frame score ≥0.80 and heatmap peak ≥0.15. Off-screen predictions abstain, since many targets can lie outside the frame. MobileGaze votes toward within 20° and away at 27° or more.
-- **Visible in the scene** requires two distinct detected faces for a gaze decision. Gaze-LLE needs in-frame score ≥0.60 and peak ≥0.15. A peak inside the caregiver box plus 25% padding counts as toward. A peak outside 50% padding counts as away. The region between stays uncertain. The geometry and MobileGaze votes use their image-plane directions relative to the caregiver’s face, with weak projections withheld. The original geometry must also place the tracked nose on the infant. Inspect coverage before interpreting counts.
-
-**Model provenance.** The included loader uses the released [PyAFAR](https://github.com/AffectAnalysisGroup/PyAFAR) infant classifiers (HoG features with LightGBM) and a local face alignment pipeline. The original [Infant AFAR](https://github.com/AffectAnalysisGroup/AFARtoolbox) neural networks require separate weights. If available, place trusted `infantAFAR_AU6.onnx` and `infantAFAR_AU12.onnx` in `models/research` and choose **Infant AFAR · local ONNX**. This adapter expects one logit per action and approximates the original ZFace/FETA registration with five landmarks. Its preprocessing and performance still need validation with the original files. No fallback silently substitutes different classifiers.
-
-The comparison also uses [Gaze-LLE](https://github.com/fkryan/gazelle) with [DINOv2 ViT-B/14](https://github.com/facebookresearch/dinov2), [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet), [MobileGaze](https://github.com/yakhyo/gaze-estimation) and [LibreFace](https://github.com/ihp-lab/OpenSense/tree/5a2ce87cb8e8754361e19d1bedfbd363f9eabec9/Utilities/LibreFace). Review the upstream terms, including PyAFAR’s noncommercial license and LibreFace’s USC research license, before use. The thresholds are experimental and need independent evaluation.
+The full worker also uses [Gaze-LLE](https://github.com/fkryan/gazelle) with [DINOv2 ViT-B/14](https://github.com/facebookresearch/dinov2), [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet), [MobileGaze](https://github.com/yakhyo/gaze-estimation) and [LibreFace](https://github.com/ihp-lab/OpenSense/tree/5a2ce87cb8e8754361e19d1bedfbd363f9eabec9/Utilities/LibreFace). Review the upstream terms, including PyAFAR’s noncommercial license and LibreFace’s USC research license, before use. The thresholds are experimental and need independent evaluation.
 
 For command-line replay, use the original compressed track and recording from the same run. The example assumes a near-camera target. Use `--mode visible --infant L T R B --caregiver L T R B` with normalized left, top, right and bottom coordinates for a side view. The JSON includes each voter on the shared 5 Hz timestamps in `controls5Hz` to help separate the effect of voting from sampling and event grouping. For near-camera clips the Gaze-LLE voter can only supply away or unknown.
 

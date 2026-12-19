@@ -33,8 +33,11 @@ def benchmark(path, research=False):
                 begin = time.perf_counter()
                 app.start(key, force=True)
                 app.start_movement(key, {"automatic": True, "force": True})
+                if research:
+                    app.start_scene(key, {"automatic": True})
                 face = wait(app.status, key)["summary"]
                 arms = wait(app.movement_status, key)["result"]
+                result = wait(app.scene_status, key)["result"] if research else None
                 end = time.perf_counter()
                 if face["processed"] != arms["frames"]:
                     raise ValueError("Frame counts differ")
@@ -42,10 +45,8 @@ def benchmark(path, research=False):
                               face=face["backend"], arms=arms["backend"],
                               cache=face.get("frameCache"), timings=face.get("timingsSeconds"),
                               admission=face.get("scheduler"), gpuExchanges=face.get("gpuExchanges"))
-                if research:
-                    app.start_scene(key, {"mode":"camera","backend":"pyafar"})
-                    result = wait(app.scene_status, key)["result"]
-                    record.update(sceneSeconds=round(time.perf_counter()-end,3),
+                if result:
+                    record.update(sceneSeconds=result["elapsedSeconds"], actions=result.get("actionSources"),
                                   gaze=result["device"], providers=result.get("inference"),
                                   batches=result.get("gazeBatches"), yunet=result.get("yunet"))
             record["load"] = monitor.report()

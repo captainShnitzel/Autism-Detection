@@ -253,7 +253,7 @@ h1 small { font-size: .72rem; color: var(--muted); letter-spacing: 0; }
 
 .arm-job { display:flex; align-items:center; gap:.65rem; padding:0 1rem .45rem; }
 .arm-job progress { height:.7rem; flex:1; accent-color:#137863; }
-#arm-job[data-error="true"] { color:#9f3414; }
+#arm-job[data-error="true"], #scene-status[data-error="true"] { color:#9f3414; }
 
 .review-labels [data-kind="candidate"] { background:#8b3154; }
 .review-labels [data-kind="reach"], .review-labels [data-kind="directed"] { background:#07584e; }

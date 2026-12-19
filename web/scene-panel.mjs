@@ -1,11 +1,7 @@
-import {modelReview, modelMeasures, voteReview, voterReview} from "./scene-review.mjs";
+import {comparisonInput} from "./review.mjs";
+import {modelReview,modelMeasures,voteReview} from "./scene-review.mjs";
 import {coordinates,regionPicker,regionFrame} from "./regions.mjs";
 export {coordinates} from "./regions.mjs";
-import {scoreReview} from "./clinical.mjs";
-
-const pct=n=>Number.isFinite(n) ? (100*n).toFixed(1)+"%" : "—";
-const names={gaze:"Gaze",smile:"Smile",au12:"AU12",au6:"AU6"};
-const backends={pyafar:"PyAFAR · mesh","pyafar-box":"PyAFAR · box","infant-onnx":"Infant AFAR · ONNX"};
 
 export function sampleAt(samples, ms) {
   let lo=0, hi=samples.length;
@@ -18,12 +14,12 @@ export function sampleAt(samples, ms) {
   return s && ms-s.time<250 && (s.end==null || ms<s.end) ? s : null;
 }
 
-export function installScene({field,state,reference,request,seekButton,exportCsv,syncControls}, render) {
-  const panel=field("model-comparison"), mode=field("scene-mode"), backend=field("scene-backend");
+export function installScene({field,state,reference,request,seekButton,exportCsv,syncControls,readControls}, render) {
+  const panel=field("model-comparison"), mode=field("scene-mode");
   const status=field("scene-status"), note=field("scene-note"), progress=field("scene-progress");
   const run=field("scene-run"), save=field("scene-save"), video=field("video");
   const canvas=field("scene-frame"), infant=field("scene-infant"), caregiver=field("scene-caregiver");
-  let last=null, votes=null;
+  let last=null, running=false;
   function draw() {
     if (!panel.open || !video.videoWidth || video.readyState<2) return;
     const editing=mode.value==="visible";
@@ -38,7 +34,6 @@ export function installScene({field,state,reference,request,seekButton,exportCsv
     }
     const ms=Math.round(video.currentTime*1000);
     const s=last && sampleAt(last.samples,ms);
-    const cell=votes && sampleAt(votes.cells,ms);
     rect(s?.infant,blue);
     rect(s?.caregiver,gold);
     const t=s?.target;
@@ -53,147 +48,135 @@ export function installScene({field,state,reference,request,seekButton,exportCsv
       ctx.stroke();
     }
     const fmt=x=>Number.isFinite(x)?x.toFixed(2):"—";
-    const val=(k,v)=>v==null ? "unknown" : k==="gaze" ? (v?"toward":"away") : (v?"yes":"no");
-    const evidence=field("scene-evidence");
-    evidence.textContent="Blue = infant · Gold = caregiver · Pink = predicted target. "+
-      (last ? "Saved pass · In-frame score "+fmt(t?.inFrame)+" · AU12 "+fmt(s?.actions?.au12)+
-        " · AU6 "+fmt(s?.actions?.au6) : "Dashed boxes are search areas.");
-    if (cell) for (const k of ["gaze","smile"]) {
-      const voters=k==="gaze" ? ["Standard","Gaze-LLE","MobileGaze"] : ["Standard",backends[last.backend],"LibreFace"];
-      evidence.append(document.createElement("br"),names[k]+" vote = "+val(k,cell[k])+" · "+
-        voters.map((name,i)=>name+" "+val(k,cell.votes[k][i])).join(" · "));
-    }
+    field("scene-evidence").textContent="Blue = infant · Gold = caregiver · Pink = predicted target. "+
+      (last ? "In-frame score "+fmt(t?.inFrame)+" · AU12 "+fmt(s?.actions?.au12)+
+        " · AU6 "+fmt(s?.actions?.au6)+(s?.source ? " · "+s.source : "") : "Dashed boxes are search areas.");
   }
-  const resetPicker=regionPicker(canvas,video,()=>mode.value==="visible" && !state.busy,draw,
+  const resetPicker=regionPicker(canvas,video,()=>mode.value==="visible" && !state.busy && !running,draw,
     {radio:field("pick-infant"),input:infant},{radio:field("pick-caregiver"),input:caregiver});
   infant.oninput=caregiver.oninput=mode.onchange=panel.ontoggle=draw;
   for (const event of ["timeupdate","loadeddata","seeked"]) video.addEventListener(event,draw);
 
-  run.onclick=async()=>{
-    const project=state.project, visible=mode.value==="visible";
-    const args={mode:mode.value,backend:backend.value};
-    if (visible) {
+  function setRunning(value) {
+    state.trackingScene=running=value;
+    mode.disabled=infant.disabled=caregiver.disabled=value;
+    progress.hidden=!value;
+    syncControls();
+  }
+
+  function describe(pass,cached) {
+    const counts=pass.actionSources;
+    const coverage=counts ? " · "+counts.mesh+" mesh, "+counts.box+" box fallback" : " · mesh";
+    const models=pass.expressionsOnly ? "" : " · Gaze-LLE "+pass.device.toUpperCase();
+    const elapsed=cached ? " · saved" : Number.isFinite(pass.elapsedSeconds) ? " · "+pass.elapsedSeconds+" s" : "";
+    return "PyAFAR infant"+coverage+models+elapsed;
+  }
+
+  async function analyze(automatic) {
+    const project=state.project;
+    if (running || !project) return;
+    const args=automatic ? {automatic:true} : {mode:mode.value,backend:"pyafar"};
+    if (args.mode==="visible") {
       args.infant=coordinates(infant.value);
       args.caregiver=coordinates(caregiver.value);
       if (!args.infant || !args.caregiver) {
-        status.textContent="Mark both search areas first.";
+        note.textContent="Mark both search areas first.";
         return;
       }
-    } else if (reference.value!=="camera") {
-      status.textContent="Select Near camera in Gaze settings before running this comparison.";
-      return;
     }
-    state.busy=true;
-    syncControls();
-    mode.disabled=backend.disabled=infant.disabled=caregiver.disabled=true;
-    status.textContent="Loading local models…";
+    state.pendingScene=null;
+    status.dataset.error="false";
+    status.textContent="Checking local PyAFAR and gaze models…";
+    progress.removeAttribute("value");
+    setRunning(true);
     const url="/api/scene?id="+project.id;
     try {
       let answer=await request(url,args);
-      progress.hidden=false;
       while (answer.phase==="running" && project===state.project) {
         if (answer.percent==null) progress.removeAttribute("value");
         else progress.value=answer.percent;
-        status.textContent="Running Gaze-LLE, MobileGaze, "+backends[args.backend]+" and LibreFace…";
-        await new Promise(resolve=>setTimeout(resolve,1200));
+        status.textContent="PyAFAR and model evidence"+(answer.percent==null?"…":" · "+answer.percent+"%");
+        await new Promise(resolve=>setTimeout(resolve,600));
+        if (project!==state.project) return;
         answer=await request(url);
       }
       if (project!==state.project) return;
+      if (answer.phase==="unavailable") { status.textContent=answer.message; return; }
       if (answer.phase!=="ready") throw Error(answer.message || "Model run interrupted.");
-      state.run.sceneRun=answer.result;
-      status.textContent="Saved locally. Check the assistance status for the active method.";
-      await render();
-    } catch(error) { status.textContent=error.message; }
-    finally {
-      progress.hidden=true;
-      mode.disabled=backend.disabled=infant.disabled=caregiver.disabled=false;
-      state.busy=false;
-      syncControls();
+      const pass=state.pendingScene=answer.result;
+      status.textContent=describe(pass,answer.cached);
+      // The face summary may still be in transit even after the server has merged the pass.
+      if (state.run && state.run.sceneRun!==pass) {
+        state.run.sceneRun=pass;
+        await render();
+      }
+    } catch(error) {
+      if (project===state.project) {
+        status.dataset.error="true";
+        status.textContent=error.message;
+      }
+    } finally {
+      if (project===state.project) setRunning(false);
     }
-  };
+  }
+  run.onclick=()=>analyze(false);
   save.onclick=()=>{
-    if (!last || !votes) return;
+    if (!last || !state.result) return;
+    // Retain the diagnostic CSV without recalculating three-way voting on every render.
+    const options={...readControls(),cameraIntervals:state.cameraIntervals};
+    const base=comparisonInput(state.result,state.track,reference.value,options);
+    const votes=last.mode==="visible" || reference.value==="camera" ? voteReview(last,base,state.track) : null;
     const box=b=>b??[null,null,null,null];
     const columns=["time_ms","mode","model","in_frame","peak_x","peak_y","peak","au12","au6",
       "mobile_yaw_deg","mobile_pitch_deg","libre_au12","libre_au6",
       ...["infant","caregiver"].flatMap(k=>["left","top","right","bottom"].map(d=>k+"_"+d)),
       ...modelMeasures.flatMap(k=>(k==="gaze" ? ["current","gaze_lle","mobilegaze","majority"] :
-        ["current","infant_model","libreface","majority"]).map(m=>k+"_"+m))];
+        ["current","infant_model","libreface","majority"]).map(m=>k+"_"+m)), "alignment"];
     exportCsv("model-samples.csv",columns,last.samples.map((s,i)=>[s.time,last.mode,last.backend,
       s.target?.inFrame,s.target?.x,s.target?.y,s.target?.peak,s.actions?.au12,s.actions?.au6,
       s.mobile?.yaw,s.mobile?.pitch,s.libre?.au12,s.libre?.au6,
       ...box(s.infant),...box(s.caregiver),
-      ...modelMeasures.flatMap(k=>[...votes.cells[i].votes[k],votes.cells[i][k]].map(v=>v==null?null:Number(v)))]));
+      ...modelMeasures.flatMap(k=>votes ? [...votes.cells[i].votes[k],votes.cells[i][k]].map(v=>v==null?null:Number(v))
+        : [null,null,null,null]),s.source??(s.actions && last.backend==="pyafar"?"mesh":null)]));
   };
 
-  function display(base,labels) {
+  function display() {
     const pass=state.run?.sceneRun;
-    const results=field("scene-results");
-    results.hidden=save.hidden=!pass;
-    if (!pass) { if (last) reset(); return; }
+    save.hidden=!pass;
+    if (!pass) return;
     if (pass!==last) {
       last=pass;
       mode.value=pass.mode;
-      backend.value=pass.backend;
-      infant.value=pass.infantRegion.join(", ");
+      infant.value=pass.infantRegion?.join(", ")??"";
       caregiver.value=pass.caregiverRegion?.join(", ")??"";
     }
-    votes=null;
-    const visible=pass.mode==="visible";
-    if (!visible && reference.value!=="camera") {
-      results.hidden=save.hidden=true;
-      note.textContent="Select Near camera to compare the saved run.";
-      draw();
-      return;
-    }
-    const control=state.result.comparisonBase??state.result;
-    const trial=modelReview(pass,control);
-    votes=voteReview(pass,control,state.track);
-    const sampled=voterReview(votes,0);
     draw();
-    const {samples,predictions,caregiver:found}=trial.stats;
-    const gaze=visible?"Gaze-LLE":"Camera + Gaze-LLE";
-    note.textContent=backends[pass.backend]+" · "+gaze+" · "+pass.device.toUpperCase()+
-      " · 5 Hz · "+predictions+" of "+samples+" samples with gaze predictions. "+
-      (visible ? "Caregiver detected in "+found+". Missing targets stay unknown. The current fixed target is different."
-        : "A sustained in-frame target can indicate a look away. Off-screen alone cannot establish a look toward the camera.")+
-      " Two agreeing votes decide each sample. All other cases stay unknown. "+
-      "Standard at 5 Hz uses the first voter alone with the same grouping as the vote. "+
-      "Matching requires overlap and both boundaries within ±500 ms. Dashes mean unscored.";
-    const body=field("scene-scores"), events=field("scene-events");
-    body.replaceChildren();
+    const events=field("scene-events");
     events.replaceChildren();
-    const comparisons=[base,trial,sampled,votes].map(review=>({
-      review, scores:scoreReview(review,labels,state.cameraIntervals.length>0 || (visible && review===base))
-    }));
-    for (const k of modelMeasures) {
-      for (const {review,scores} of comparisons) {
-        const s=scores[k], row=body.insertRow(), m=s?.matches;
-        const label=review===base ? "Active" : review===sampled ? "Standard at 5 Hz" :
-          review===votes ? "2 of 3" : k==="gaze" ? gaze : backends[pass.backend];
-        for (const val of [names[k],label,pct(review.coverage[k]/review.durationMs),pct(s?.iou),
-              m?.tp,m?.fp,m?.fn]) row.insertCell().textContent=val??"—";
+    note.textContent="Model samples are saved locally at 5 Hz. Missing measurements stay unknown.";
+    if (pass.mode==="visible") {
+      if (pass.expressionsOnly) {
+        note.textContent="Gaze-LLE is unavailable. Caregiver looks are unscored.";
+        return;
       }
-    }
-    for (const review of [trial,votes]) for (const k of modelMeasures) {
-      const line=document.createElement("div");
-      const prefix=review===trial?"Models":"2 of 3";
-      line.append(prefix+" · "+names[k]+" · "+(review.coverage[k] ? review.events[k].length+" candidates " : "unscored"));
-      for (const e of review.events[k]) line.append(seekButton(e.startMs)," – ",seekButton(e.endMs),"  ");
-      events.append(line);
+      const trial=modelReview(pass,state.result);
+      note.textContent="Visible caregiver detected in "+trial.stats.caregiver+" of "+trial.stats.samples+
+        " samples. These candidates are separate from the fixed-target gaze timeline.";
+      events.append("Possible looks toward caregiver · "+(trial.coverage.gaze?trial.events.gaze.length:"unscored")+" ");
+      for (const e of trial.events.gaze) events.append(seekButton(e.startMs)," – ",seekButton(e.endMs),"  ");
     }
   }
   function reset() {
-    last=votes=null;
+    last=state.pendingScene=null;
+    state.trackingScene=running=false;
     resetPicker();
+    mode.disabled=infant.disabled=caregiver.disabled=false;
     mode.value="camera";
-    backend.value="pyafar";
     infant.value=caregiver.value=note.textContent=status.textContent=field("scene-evidence").textContent="";
     field("pick-infant").checked=true;
     canvas.width=0;
-    field("scene-results").hidden=field("scene-regions").hidden=canvas.hidden=save.hidden=true;
+    progress.hidden=field("scene-regions").hidden=canvas.hidden=save.hidden=true;
     field("scene-events").replaceChildren();
-    field("scene-scores").replaceChildren();
   }
-  return {display,reset};
+  return {display,reset,automatic:()=>analyze(true)};
 }

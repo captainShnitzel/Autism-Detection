@@ -112,7 +112,8 @@ class Scheduler:
                 raise RuntimeError("Analysis server is stopping.")
             self.jobs.add(job)
             self.pending.put(({"face":0, "arms":1, "research":2}[kind], next(self.counter), job, fn, args))
-            if len(self.threads) < 2:
+            # Face, arms and model inference can share the same immutable frames.
+            if len(self.threads) < 3:
                 worker = threading.Thread(target=self._run, name="analysis-dispatch", daemon=True)
                 self.threads.append(worker)
                 worker.start()
@@ -120,7 +121,10 @@ class Scheduler:
 
     def admit(self, job):
         cpu = max(1, (os.cpu_count() or 2)-1)
-        threads = max(1, min(setting("GAZE_THREADS", 6), cpu if job.kind=="research" else cpu//2))
+        with self.lock:
+            shared = any(other is not job and other.key == job.key for other in self.jobs)
+        divisor = 3 if shared and job.kind == "research" else 1 if job.kind == "research" else 2
+        threads = max(1, min(setting("GAZE_THREADS", 6), cpu//divisor))
         options = {k:str(threads) for k in ("GAZE_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS")}
         options.update(OPENBLAS_NUM_THREADS="1", GAZE_BUFFER_MIB="0")
         job.options = options

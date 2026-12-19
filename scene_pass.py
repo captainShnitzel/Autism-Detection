@@ -1,4 +1,4 @@
-"""Local optional comparison worker. No video or label data is sent to a model service."""
+"""Local PyAFAR and gaze worker. No video or label data is sent to a model service."""
 
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ STEP_MS = 200
 
 
 def configuration(mode, infant, caregiver, backend):
-    if mode not in ("visible", "camera") or backend not in ("pyafar", "pyafar-box", "infant-onnx"):
+    if mode not in ("visible", "camera") or backend not in ("pyafar", "pyafar-box"):
         raise ValueError("Select the camera setup and an infant model.")
     if mode == "camera":
         return FULL, None
@@ -57,15 +57,26 @@ def mesh_evidence(ms, rgb, area, mesh, actions, infant):
     crop = np.ascontiguousarray(rgb[y:bottom, x:right])
     image = mp.Image(image_format=mp.ImageFormat.SRGB, data=crop)
     faces = mesh.detect_for_video(image, ms).face_landmarks
-    if len(faces) != 1 or not infant:
-        return None
+    if len(faces) > 1 or not infant:
+        return None, None
+    if not faces:
+        return box_evidence(rgb, actions, infant)
     # A second person or stale mesh must not supply the infant expression.
     nose = faces[0][1]
     nx, ny = (x + nose.x * (right - x)) / w, (y + nose.y * (bottom - y)) / h
     l, t, r, b = expand(infant["face"])
     if not (l <= nx <= r and t <= ny <= b):
-        return None
-    return actions.mesh_actions(crop, faces[0])
+        return None, None
+    scores = actions.mesh_actions(crop, faces[0])
+    if scores is not None:
+        return scores, "mesh"
+    return box_evidence(rgb, actions, infant)
+
+
+def box_evidence(rgb, actions, infant):
+    # Fallback registration is one measurement, never a second vote.
+    scores = actions.predict(rgb, infant) if infant else None
+    return (scores, "box") if scores is not None else (None, None)
 
 
 def measure(ms, rgb, baby, adult, finder, actions, gaze, mesh, extra):
@@ -74,14 +85,14 @@ def measure(ms, rgb, baby, adult, finder, actions, gaze, mesh, extra):
     if infant and caregiver and overlap(infant["face"], caregiver["face"]) > 0:
         infant = caregiver = None
     if mesh is not None:
-        scores = mesh_evidence(ms, rgb, baby, mesh, actions, infant)
+        scores, source = mesh_evidence(ms, rgb, baby, mesh, actions, infant)
     else:
-        scores = actions.predict(rgb, infant)
+        scores, source = box_evidence(rgb, actions, infant)
     # No face target in a side view means unknown, even if the child is easy to see.
     target = None
     if gaze is not None and infant and (not adult or caregiver):
         target = gaze.predict(rgb, expand(infant["face"]))
-    mobile, libre = extra.predict(rgb, infant)
+    mobile, libre = extra.predict(rgb, infant) if extra else (None, None)
     return {
         "time": ms,
         "mobile": mobile,
@@ -90,30 +101,26 @@ def measure(ms, rgb, baby, adult, finder, actions, gaze, mesh, extra):
         "infant": infant["face"] if infant else None,
         "caregiver": caregiver["face"] if caregiver else None,
         "target": target,
-        "actions": scores,
+        "actions": scores, "source": source,
     }
 
 
-def analyze(path, mode, infant=None, caregiver=None, backend="pyafar", progress=None):
+def analyze(path, mode, infant=None, caregiver=None, backend="pyafar", progress=None, *, expressions_only=False):
     import av
     import cv2
-    import torch
-
     cv2.setNumThreads(1)
-    torch.set_num_threads(thread_budget(min(6, os.cpu_count() or 1)))
     baby, adult = configuration(mode, infant, caregiver, backend)
-    if backend == "infant-onnx" and not all(
-        (ASSETS / f"infantAFAR_AU{key}.onnx").is_file() for key in (6, 12)
-    ):
-        raise ValueError(
-            "Original Infant AFAR ONNX files missing. Choose PyAFAR infant or install both files."
-        )
-    actions = InfantActions("infant-onnx" if backend == "infant-onnx" else "pyafar")
+    actions = InfantActions()
     finder = FaceSearch()
-    extra = IndependentModels()
-    gaze = SceneGaze("cpu" if os.environ.get("GAZE_DEVICE", "").lower() == "cpu" else "auto")
-    from gaze_batches import Batches
-    batches = Batches(gaze)
+    extra = gaze = batches = None
+    if not expressions_only:
+        import torch
+        from gaze_batches import Batches
+
+        torch.set_num_threads(thread_budget(min(6, os.cpu_count() or 1)))
+        extra = IndependentModels()
+        gaze = SceneGaze("cpu" if os.environ.get("GAZE_DEVICE", "").lower() == "cpu" else "auto")
+        batches = Batches(gaze)
     samples = []
     frames = 0
     with (
@@ -128,17 +135,17 @@ def analyze(path, mode, infant=None, caregiver=None, backend="pyafar", progress=
                 continue
             row = measure(ms, rgb, baby, adult, finder, actions, None, mesh, extra)
             samples.append(row)
-            if row["infant"] and (not adult or row["caregiver"]):
+            if batches and row["infant"] and (not adult or row["caregiver"]):
                 batches.add(row, rgb, expand(row["infant"]))
             if progress and len(samples) % 5 == 1:
                 progress(ms, duration)
-    batches.flush()
+    if batches:
+        batches.flush()
     if not samples:
         raise ValueError("No frames decoded.")
     from inference_runtime import yunet_targets
-    ort_models = dict(mobile=extra.direction, libreEncoder=extra.encoder, libreAU=extra.presence)
-    if backend == "infant-onnx":
-        ort_models.update(actions.models)
+    ort_models = (dict(mobile=extra.direction, libreEncoder=extra.encoder, libreAU=extra.presence)
+                  if extra else {})
     return {
         "inference": {key: model.report() for key,model in ort_models.items()},
         "yunet": {"backend":"OpenCV CPU", "cudaTargets":yunet_targets()},
@@ -147,8 +154,10 @@ def analyze(path, mode, infant=None, caregiver=None, backend="pyafar", progress=
         "caregiverRegion": adult,
         "backend": backend,
         "stepMs": STEP_MS,
-        "device": gaze.device,
-        "gazeBatches": batches.stats,
+        "device": gaze.device if gaze else "cpu",
+        "gazeBatches": batches.stats if batches else None,
+        "expressionsOnly": expressions_only,
+        "actionSources": {key: sum(s["source"] == key for s in samples) for key in ("mesh", "box")},
         "samples": samples,
         "frames": frames,
         "durationMs": duration,
@@ -161,8 +170,9 @@ def main():
     cli.add_argument("--mode", choices=["camera", "visible"], required=True)
     cli.add_argument("--infant", type=float, nargs=4)
     cli.add_argument("--caregiver", type=float, nargs=4)
-    cli.add_argument("--backend", choices=["pyafar", "pyafar-box", "infant-onnx"], default="pyafar")
+    cli.add_argument("--backend", choices=["pyafar", "pyafar-box"], default="pyafar")
     cli.add_argument("--progress", action="store_true")
+    cli.add_argument("--expressions-only", action="store_true")
     args = cli.parse_args()
 
     def report(ms, duration):
@@ -175,6 +185,7 @@ def main():
         args.caregiver,
         args.backend,
         report if args.progress else None,
+        expressions_only=args.expressions_only,
     )
     print(json.dumps(result, separators=(",", ":"), allow_nan=False))
 

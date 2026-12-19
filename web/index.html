@@ -88,6 +88,10 @@
             <span id="arm-job" class="muted" role="status"></span>
             <progress id="arm-progress" max="100" hidden aria-label="Arm analysis progress"></progress>
           </div>
+          <div class="arm-job">
+            <span id="scene-status" class="muted" role="status"></span>
+            <progress id="scene-progress" aria-label="PyAFAR and gaze model progress" max="100" hidden></progress>
+          </div>
           <div id="arm-gpu-panel" class="gpu-worker-panel" hidden></div>
           <div id="gpu-worker-panel" class="gpu-worker-panel" hidden></div>
           <details id="diagnostics" class="inspection" hidden>
@@ -176,22 +180,16 @@
             <p class="muted" id="coding-status" role="status"></p>
           </div>
           <details id="model-comparison">
-            <summary>Experimental model comparison</summary>
+            <summary>Caregiver view and model evidence</summary>
             <div class="compare-form">
-              <p class="muted">Run Setup-Research-Models.cmd once. Compare the current method, the new models and a two-out-of-three vote. A camera pass can refine the timeline, counts and MP4.</p>
-              <label><input type="checkbox" id="assist" checked> Use a matching camera pass to check looks and expression endings</label>
+              <p class="muted">PyAFAR checks expressions automatically. Mesh alignment comes first. A face box can fill a missing measurement when the subject is clear. Change regions here if the caregiver is in the scene.</p>
+              <label><input type="checkbox" id="assist" checked> Apply compatible model evidence to the review and export</label>
               <p class="muted" id="assist-status"></p>
               <div class="button-row">
                 <label for="scene-mode">Caregiver</label>
                 <select id="scene-mode">
                   <option value="camera">Near camera</option>
                   <option value="visible">Visible in the scene</option>
-                </select>
-                <label for="scene-backend">Smile model</label>
-                <select id="scene-backend">
-                  <option value="pyafar">PyAFAR infant · mesh</option>
-                  <option value="pyafar-box">PyAFAR infant · face box</option>
-                  <option value="infant-onnx">Infant AFAR · local ONNX</option>
                 </select>
               </div>
               <div id="scene-regions" hidden>
@@ -206,19 +204,11 @@
               <canvas id="scene-frame" hidden aria-label="Face tracks and predicted gaze target"></canvas>
               <p id="scene-evidence" class="muted"></p>
               <div class="button-row">
-                <button type="button" id="scene-run" class="primary">Run comparison</button>
+                <button type="button" id="scene-run" class="primary">Update caregiver view</button>
                 <button type="button" id="scene-save" class="secondary" hidden>Model samples CSV</button>
-                <progress id="scene-progress" aria-label="Model progress" max="100" hidden></progress>
               </div>
-              <p id="scene-status" role="status"></p>
               <p class="muted" id="scene-note"></p>
-              <div class="clinical-scroll" id="scene-results" hidden>
-                <table>
-                  <thead><tr><th>Measure</th><th>Method</th><th>Coverage</th><th>Time IoU</th><th>Matched</th><th>Extra</th><th>Missed</th></tr></thead>
-                  <tbody id="scene-scores"></tbody>
-                </table>
-                <div id="scene-events"></div>
-              </div>
+              <div id="scene-events"></div>
             </div>
           </details>
           <div class="clinical-scroll"><table id="clinical-measures">

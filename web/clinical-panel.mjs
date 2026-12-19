@@ -8,8 +8,8 @@ const percent = value => Number.isFinite(value) ? (100*value).toFixed(1)+"%" : "
 const stem = name => name.replace(/\.(mp4|mov|m4v|webm)$/i,"").trim().normalize().toLowerCase();
 const movement = key => key==="reach" || key==="caregiverReach" || key==="gesture";
 
-export function installClinicalPanel({field,state,reference,request,seekButton,exportCsv,syncControls,drawOverlay,syncGpuWorker,refreshSummary,renderResults}) {
-  const scene=installScene({field,state,reference,request,seekButton,exportCsv,syncControls},renderResults);
+export function installClinicalPanel({field,state,reference,request,seekButton,exportCsv,syncControls,drawOverlay,syncGpuWorker,refreshSummary,renderResults,readControls}) {
+  const scene=installScene({field,state,reference,request,seekButton,exportCsv,syncControls,readControls},renderResults);
   let rows=[], labels={}, selected="smile", review=null, scores={}, epoch=0;
   const sheet=field("workbook"), menu=field("workbook-row"), smile=field("smile-label");
   const arms=installArmPanel({field,state,request,syncControls,drawOverlay,syncGpuWorker},automatic=>{
@@ -167,8 +167,8 @@ export function installClinicalPanel({field,state,reference,request,seekButton,e
       "AU6 method · "+method+". Positive lag means AU6 began later.";
     try { scores=scoreReview(review,labels,state.cameraIntervals.length>0); }
     catch(e) { scores={}; status(e.message+" This row was excluded from comparison.",true); }
-    try { scene.display(review,labels); }
-    catch(e) { field("scene-status").textContent=e.message; field("scene-results").hidden=true; }
+    try { scene.display(); }
+    catch(e) { field("scene-note").textContent=e.message; }
     const body=field("measure-rows");
     body.replaceChildren();
     for (const [k,title] of Object.entries(measures)) {
@@ -197,5 +197,5 @@ export function installClinicalPanel({field,state,reference,request,seekButton,e
     ...clinicalSummaryCsv(review,reference.value,state.result.reviewVersion));
   field("clinical-export").onclick=()=>exportCsv("clinical-intervals.csv",...eventCsv(review,scores,reference.value));
   field("expression-export").onclick=()=>exportCsv("expression-frames.csv",...expressionCsv(state.track,review));
-  return {render,automaticArms:arms.automatic,reset(){clear(); scene.reset(); arms.reset(); review=null; selected="smile";}};
+  return {render,automaticArms:arms.automatic,automaticScene:scene.automatic,reset(){clear(); scene.reset(); arms.reset(); review=null; selected="smile";}};
 }

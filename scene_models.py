@@ -183,27 +183,19 @@ def alignment(rgb, detection):
 
 
 class InfantActions:
-    """The published PyAFAR infant classifiers, with a separate local ONNX option."""
+    """Released PyAFAR infant classifiers with two ways to align the same face."""
 
-    def __init__(self, backend="pyafar", root=ASSETS):
+    def __init__(self, root=ASSETS):
         import dlib
+        from lightgbm import Booster
 
-        if backend not in ("pyafar", "infant-onnx"):
-            raise ValueError("Unknown infant model.")
-        self.backend = backend
         self.dlib = dlib
         self.landmarks = dlib.shape_predictor(str(root / "shape_predictor_5_face_landmarks.dat"))
-        if backend == "pyafar":
-            from lightgbm import Booster
-
-            self.models = {
-                key: Booster(model_file=str(root / f"{key}.txt")) for key in ("au_6", "au_12")
-            }
-            if any(model.num_feature() != 6084 for model in self.models.values()):
-                raise ValueError("Unexpected PyAFAR feature size.")
-        else:
-            self.models = {key: OnnxModel(root / f"infantAFAR_AU{key[3:]}.onnx", threads=2)
-                           for key in ("au_6", "au_12")}
+        self.models = {
+            key: Booster(model_file=str(root / f"{key}.txt")) for key in ("au_6", "au_12")
+        }
+        if any(model.num_feature() != 6084 for model in self.models.values()):
+            raise ValueError("Unexpected PyAFAR feature size.")
 
     def mesh_actions(self, crop, landmarks):
         """Use the mesh extent as the dlib registration box, as in PyAFAR."""
@@ -244,51 +236,13 @@ class InfantActions:
         dlib = self.dlib
         rect = dlib.rectangle(side // 2, side // 2, 3 * side // 2, 3 * side // 2)
         points = self.landmarks(view, rect)
-        if self.backend == "pyafar":
-            return self._hog(view, points, cv2.COLOR_RGB2GRAY)
-        # Five-point registration approximates the original ZFace/FETA alignment.
-        p = np.array([[pt.x, pt.y] for pt in points.parts()], dtype=np.float32)
-        left, right = p[2:4].mean(0), p[:2].mean(0)
-        tensor = infant_tensor(view, left, right)
-        if tensor is None:
-            return None
-        return self._scores({k: onnx_probability(m, tensor) for k, m in self.models.items()})
+        return self._hog(view, points, cv2.COLOR_RGB2GRAY)
 
     @staticmethod
     def _scores(result):
         if not all(0 <= p <= 1 for p in result.values()):
             raise ValueError("Invalid infant action probabilities.")
         return {"au6": round(result["au_6"], 6), "au12": round(result["au_12"], 6)}
-
-
-def infant_tensor(rgb, left, right):
-    import cv2
-
-    dx, dy = right - left
-    iod = math.hypot(dx, dy)
-    if dx <= 0 or iod < 10:
-        return None
-    anchor = (left + right) / 2
-    matrix = cv2.getRotationMatrix2D(
-        tuple(map(float, anchor)), math.degrees(math.atan2(dy, dx)), 80 / iod
-    )
-    matrix[:, 2] += np.array([112, 80]) - anchor
-    chip = cv2.warpAffine(rgb, matrix, (224, 224))
-    x = chip.astype(np.float32) / 255 - np.array([0.485, 0.456, 0.406], np.float32)
-    x /= np.array([0.229, 0.224, 0.225], np.float32)
-    return np.ascontiguousarray(x.transpose(2, 0, 1)[None])
-
-
-def onnx_probability(model, tensor):
-    (inp,) = model.get_inputs()
-    if tuple(inp.shape[1:]) == (224, 224, 3):
-        tensor = tensor.transpose(0, 2, 3, 1)
-    elif tuple(inp.shape[1:]) != (3, 224, 224):
-        raise ValueError("Expected a single 224 × 224 RGB image.")
-    (value,) = model.run(None, {inp.name: tensor})
-    if value.size != 1 or not np.isfinite(value).all():
-        raise ValueError("Expected a single finite infant AU logit.")
-    return 1 / (1 + math.exp(-max(-80.0, min(80.0, float(value.item())))))
 
 
 def image_tensor(rgb):
