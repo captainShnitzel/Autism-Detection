@@ -79,7 +79,7 @@ def measure(ms, rgb, baby, adult, finder, actions, gaze, mesh, extra):
         scores = actions.predict(rgb, infant)
     # No face target in a side view means unknown, even if the child is easy to see.
     target = None
-    if infant and (not adult or caregiver):
+    if gaze is not None and infant and (not adult or caregiver):
         target = gaze.predict(rgb, expand(infant["face"]))
     mobile, libre = extra.predict(rgb, infant)
     return {
@@ -112,6 +112,8 @@ def analyze(path, mode, infant=None, caregiver=None, backend="pyafar", progress=
     finder = FaceSearch()
     extra = IndependentModels()
     gaze = SceneGaze("cpu" if os.environ.get("GAZE_DEVICE", "").lower() == "cpu" else "auto")
+    from gaze_batches import Batches
+    batches = Batches(gaze)
     samples = []
     frames = 0
     with (
@@ -124,9 +126,13 @@ def analyze(path, mode, infant=None, caregiver=None, backend="pyafar", progress=
             frames += 1
             if rgb is None:
                 continue
-            samples.append(measure(ms, rgb, baby, adult, finder, actions, gaze, mesh, extra))
+            row = measure(ms, rgb, baby, adult, finder, actions, None, mesh, extra)
+            samples.append(row)
+            if row["infant"] and (not adult or row["caregiver"]):
+                batches.add(row, rgb, expand(row["infant"]))
             if progress and len(samples) % 5 == 1:
                 progress(ms, duration)
+    batches.flush()
     if not samples:
         raise ValueError("No frames decoded.")
     from inference_runtime import yunet_targets
@@ -142,6 +148,7 @@ def analyze(path, mode, infant=None, caregiver=None, backend="pyafar", progress=
         "backend": backend,
         "stepMs": STEP_MS,
         "device": gaze.device,
+        "gazeBatches": batches.stats,
         "samples": samples,
         "frames": frames,
         "durationMs": duration,

@@ -1,4 +1,8 @@
-# Gaze Review v0.2.20
+# Gaze Review v0.2.21
+
+## Changes in v0.2.21
+
+Batch independent Gaze-LLE and DINOv2 inputs within the scheduled CUDA budget. Keep CPU, fixed-shape ONNX and temporal trackers sequential. GAZE_BATCH=1 requests single-image inference.
 
 ## Changes in v0.2.20
 

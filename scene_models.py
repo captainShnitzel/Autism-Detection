@@ -133,14 +133,19 @@ class SceneGaze:
         self.transform = net.backbone.get_transform(net.in_size)
 
     def predict(self, rgb, head):
-        import torch
+        return self.predict_many([(self.transform(rgb), head)])[0]
 
-        with torch.inference_mode():
-            images = self.transform(rgb).unsqueeze(0).to(self.device)
-            result = self.net({"images": images, "bboxes": [[head]]})
-            heat = result["heatmap"][0][0].cpu().numpy()
-            inside = float(result["inout"][0][0])
-        return gaze_target(heat, inside)
+    def predict_many(self, rows):
+        import torch
+        try:
+            with torch.inference_mode():
+                batch = torch.stack([x for x,_ in rows]).to(self.device)
+                result = self.net({"images":batch, "bboxes":[[head] for _,head in rows]})
+                heat = torch.cat(result["heatmap"], dim=0).cpu().numpy()
+                inside = torch.cat(result["inout"], dim=0).cpu().tolist()
+        except torch.cuda.OutOfMemoryError as exc:
+            raise MemoryError("Gaze batch exceeded available device memory") from exc
+        return [gaze_target(h, float(p)) for h,p in zip(heat, inside)]
 
 
 def gaze_target(heat, inside):
