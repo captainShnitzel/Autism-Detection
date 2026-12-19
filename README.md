@@ -1,4 +1,8 @@
-# Gaze Review v0.2.17
+# Gaze Review v0.2.18
+
+## Changes in v0.2.18
+
+Bundle forward WebGL face misses and pose in one exchange. Reverse tracking and anchored retries keep their original order. Set GAZE_BUNDLE_POSE=0 for separate requests.
 
 ## Changes in v0.2.17
 

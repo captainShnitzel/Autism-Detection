@@ -178,6 +178,9 @@ def analyze_face(video_path, model_path, update_progress, use_gpu=False):
             full_frame_model(model_path, landmarker, use_gpu) as detector,
             prepared(converted(source, origin_seconds, use_gpu)) as frames,
         ):
+            # Only the forward pass always consumes pose on a primary miss.
+            if use_gpu and os.getenv("GAZE_BUNDLE_POSE", "1") != "0":
+                landmarker.pose_on_miss = pose
             tick = perf_counter()
             timings["initialization"] = tick - started
             for timestamp_ms, rgb in frames:

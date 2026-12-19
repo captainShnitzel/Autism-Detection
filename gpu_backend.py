@@ -116,10 +116,20 @@ class WebTask:
         self.connection = connection
         self.task = task
         self.fresh = True
+        self.pose_on_miss = None
+        self.pending_pose = None
         self.pixel_bytes = self.result_bytes = self.calls = self.exchanges = 0
         self.web_ms = self.exchange_ms = 0.0
 
     def detect_for_video(self, rgba, timestamp_ms):
+        if self.pending_pose is not None:
+            stamp, result = self.pending_pose
+            self.pending_pose = None
+            if timestamp_ms != stamp or self.task != 1:
+                raise RuntimeError("Out-of-order bundled pose")
+            self.calls += 1
+            self.web_ms += result["ms"]
+            return self._convert(result)
         return self._exchange(rgba, timestamp_ms, self.task)[0]
 
     def detect_pair(self, rgba):
@@ -138,6 +148,10 @@ class WebTask:
         # The first frame of a new arm track must discard any previous
         # temporal state in this slot. Tasks 5–7 carry independent pixels.
         wire_task = task + 3 if self.fresh and 5 <= task <= 7 else task
+        if task == 0 and self.pose_on_miss is not None:
+            if self.pose_on_miss.pending_pose is not None:
+                raise RuntimeError("Previous bundled pose was not consumed")
+            wire_task = 11
         self.fresh = False
         header = struct.pack("<4I", wire_task, width, height, timestamp_ms)
         if task in (1, 3):
@@ -155,6 +169,10 @@ class WebTask:
                       else _json_reply(payload))
             self.web_ms += result["ms"]
             results.append(self._convert(result))
+            if wire_task == 11 and not results[-1].face_landmarks:
+                if result.get("time") != timestamp_ms or "pose" not in result:
+                    raise RuntimeError("Missing or stale bundled pose")
+                self.pose_on_miss.pending_pose = (timestamp_ms, result["pose"])
         self.exchange_ms += (perf_counter() - start) * 1000
         self.exchanges += 1
         self.calls += len(results)

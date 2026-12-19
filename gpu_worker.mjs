@@ -114,18 +114,24 @@ socket.onopen = async () => {
     let primaryTime = -1;
     socket.onmessage = ({data}) => {
       try {
-        const [task, width, height, time] = new Uint32Array(data, 0, 4);
+        const [request, width, height, time] = new Uint32Array(data, 0, 4);
+        const bundle = request === 11;
+        const task = bundle ? 0 : request;
         const start = performance.now();
         if (task === 1 || task === 3) {
           if (time !== primaryTime || primaryFrame?.width !== width || primaryFrame?.height !== height) {
             throw Error("Retry has no matching primary frame");
           }
         }
-        if (task === 1) {
+        const trackPose = () => {
+          const tick = performance.now();
           const result = pose.detectForVideo(primaryFrame, time);
-          send({poses: result.landmarks.map(points => points.map(p => [p.x, p.y, p.visibility])),
+          return {poses: result.landmarks.map(points => points.map(p => [p.x, p.y, p.visibility])),
             world: result.worldLandmarks.map(points => points.map(p => [p.x, p.y, p.z])),
-            ms: performance.now() - start});
+            ms: performance.now() - tick};
+        };
+        if (task === 1) {
+          send(trackPose());
           return;
         }
         const image = task === 3 ? primaryFrame : new ImageData(new Uint8ClampedArray(data, 16), width, height);
@@ -135,6 +141,10 @@ socket.onopen = async () => {
         }
         const result = task === 0 ? primary.detectForVideo(image, time)
           : task === 3 ? full.detect(image) : retry.detect(image);
+        if (bundle && !result.faceLandmarks.length) {
+          send({count:0, points:[], time, ms:performance.now()-start, pose:trackPose()});
+          return;
+        }
         sendFace(result, task, time, performance.now()-start);
         // A recovery attempt always evaluates both views at a given scale.
         // Reflect RGBA pixels locally, preserving the original task order.

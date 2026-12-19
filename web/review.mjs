@@ -4,7 +4,7 @@ import {lookEvents,profileEndpoints} from "./engagement.mjs";
 import {competingTargets} from "./scene-review.mjs";
 import {markDisplayGaps} from "./stabilize.mjs";
 
-export const version = "0.2.17";
+export const version = "0.2.18";
 export const defaults = Object.freeze({
   estimator: "geometry", recover: "all", stabilize: true, sideTurns: true,
   mesh: true, fit: true, confirmReturns: true, fusion: true, assist:true,
