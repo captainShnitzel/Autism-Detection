@@ -9,7 +9,7 @@ from math import dist, hypot, isfinite
 from pathlib import Path
 from statistics import median
 
-from frame_pipeline import converted
+from frame_pipeline import thread_budget, converted
 
 SIDES = ("left", "right")
 MAX_STEP_MS = 100
@@ -221,7 +221,7 @@ def _track(video_path, model_path, body, head, joints, extra=None, progress=None
     with av.open(str(video_path)) as source, ExitStack() as active:
         if not source.streams.video:
             raise ValueError("The file has no video stream.")
-        source.streams.video[0].codec_context.thread_count = 2
+        source.streams.video[0].codec_context.thread_count = thread_budget(2)
         if gpu:
             from gpu_backend import WebTask, web_models
             face = Path(model).with_name("face_landmarker.task")

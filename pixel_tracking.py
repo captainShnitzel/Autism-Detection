@@ -136,12 +136,12 @@ class PixelTracker:
 def augment(path, samples, observations, indices, progress):
     """Use the final reconciled landmarks, including reverse-only recoveries."""
     import av
-    from frame_pipeline import prepared, converted
+    from frame_pipeline import thread_budget, prepared, converted
     tracker = PixelTracker(indices)
     slots = {s[0]:i for i,s in enumerate(samples)}
     paired = targets = processed = 0
     with av.open(str(path)) as video:
-        video.streams.video[0].cctx.thread_count = 4
+        video.streams.video[0].cctx.thread_count = thread_budget(4)
         origin = (video.start_time or 0)/av.time_base
         with prepared(converted(video, origin, False)) as frames:
             for t, rgb in frames:

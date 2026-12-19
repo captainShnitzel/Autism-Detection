@@ -1,4 +1,8 @@
-# Gaze Review v0.2.16
+# Gaze Review v0.2.17
+
+## Changes in v0.2.17
+
+Apply worker thread budgets, reuse arm color buffers and skip pixel conversion outside the existing sampling windows.
 
 ## Changes in v0.2.16
 

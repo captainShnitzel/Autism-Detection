@@ -47,16 +47,40 @@ def oriented_pixels(frame, pixel_format):
     return cv2.rotate(pixels, rotation) if rotation is not None else pixels
 
 
-def converted(source, origin, gpu):
+def thread_budget(default):
+    try:
+        return min(default, max(1, int(os.environ.get("GAZE_THREADS", default))))
+    except ValueError:
+        return default
+
+
+def cadence(step, *, grace=0, relative=False):
+    """Apply the same timestamp test before expensive pixel conversion."""
+    due = 0
+
+    def accept(stamp):
+        nonlocal due
+        if stamp + grace < due:
+            return False
+        due = stamp + step if relative else ((stamp + grace) // step + 1) * step
+        return True
+
+    return accept
+
+
+def converted(source, origin, gpu, accept=None):
     from frame_store import cached_frames, descriptor
     index = descriptor()
     if index:
-        yield from cached_frames(index, gpu, lambda: decoded(source, origin, gpu))
+        # A partial cache can restart the underlying decoder. Advance the
+        # sampling clock only on the final ordered stream, never twice.
+        for t, image in cached_frames(index, gpu, lambda: decoded(source, origin, gpu)):
+            yield t, image if accept is None or accept(t) else None
     else:
-        yield from decoded(source, origin, gpu)
+        yield from decoded(source, origin, gpu, accept)
 
 
-def decoded(source, origin, gpu):
+def decoded(source, origin, gpu, accept=None):
     previous = -1
     for frame in source.decode(video=0):
         if frame.time is None:
@@ -65,4 +89,7 @@ def decoded(source, origin, gpu):
         if time <= previous:
             continue
         previous = time
-        yield time, oriented_pixels(frame, "rgba" if gpu else "rgb24")
+        if accept is not None and not accept(time):
+            yield time, None
+        else:
+            yield time, oriented_pixels(frame, "rgba" if gpu else "rgb24")

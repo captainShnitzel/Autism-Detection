@@ -5,7 +5,7 @@ def sample_profile(path, head, direction, model=None, progress=None):
     import av
     import cv2
     import mediapipe as mp
-    from frame_pipeline import converted
+    from frame_pipeline import cadence, converted
 
     v = mp.tasks.vision
     model = model or Path(__file__).with_name("models") / "face_landmarker.task"
@@ -15,12 +15,11 @@ def sample_profile(path, head, direction, model=None, progress=None):
         min_face_detection_confidence=.25, min_face_presence_confidence=.4,
         output_face_blendshapes=True,
     )
-    next_ms, observations = 0, []
+    observations = []
     with av.open(str(path)) as source, v.FaceLandmarker.create_from_options(opts) as engine:
-        for ms, rgb in converted(source,(source.start_time or 0)/av.time_base,False):
-            if ms < next_ms:
+        for ms, rgb in converted(source,(source.start_time or 0)/ av.time_base, False, cadence(100)):
+            if rgb is None:
                 continue
-            next_ms=(ms//100+1)*100
             h,w=rgb.shape[:2]
             x,y=(head[0]+head[2])*w/2,(head[1]+head[3])*h/2
             side=max((head[2]-head[0])*w,(head[3]-head[1])*h)

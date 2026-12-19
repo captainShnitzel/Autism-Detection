@@ -8,7 +8,7 @@ import os
 from contextlib import nullcontext
 from pathlib import Path
 
-from frame_pipeline import converted
+from frame_pipeline import thread_budget, cadence, converted
 from scene_models import (
     ASSETS,
     FULL,
@@ -100,7 +100,7 @@ def analyze(path, mode, infant=None, caregiver=None, backend="pyafar", progress=
     import torch
 
     cv2.setNumThreads(1)
-    torch.set_num_threads(min(6, os.cpu_count() or 1))
+    torch.set_num_threads(thread_budget(min(6, os.cpu_count() or 1)))
     baby, adult = configuration(mode, infant, caregiver, backend)
     if backend == "infant-onnx" and not all(
         (ASSETS / f"infantAFAR_AU{key}.onnx").is_file() for key in (6, 12)
@@ -114,18 +114,16 @@ def analyze(path, mode, infant=None, caregiver=None, backend="pyafar", progress=
     gaze = SceneGaze("cpu" if os.environ.get("GAZE_DEVICE", "").lower() == "cpu" else "auto")
     samples = []
     frames = 0
-    next_ms = 0
     with (
         av.open(str(path)) as src,
         mesh_tracker() if backend == "pyafar" else nullcontext() as mesh,
     ):
-        src.streams.video[0].cctx.thread_count = 2
+        src.streams.video[0].cctx.thread_count = thread_budget(2)
         duration = round((src.duration or 0) * 1000 / av.time_base)
-        for ms, rgb in converted(src, (src.start_time or 0) / av.time_base, False):
+        for ms, rgb in converted(src, (src.start_time or 0) / av.time_base, False, cadence(STEP_MS, grace=1)):
             frames += 1
-            if ms + 1 < next_ms:
+            if rgb is None:
                 continue
-            next_ms = ((ms + 1) // STEP_MS + 1) * STEP_MS
             samples.append(measure(ms, rgb, baby, adult, finder, actions, gaze, mesh, extra))
             if progress and len(samples) % 5 == 1:
                 progress(ms, duration)

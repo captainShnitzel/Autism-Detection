@@ -59,7 +59,7 @@ def scout(video_path, model, report):
     import av
     import mediapipe as mp
 
-    from frame_pipeline import converted
+    from frame_pipeline import cadence, converted
 
     v = mp.tasks.vision
     opts = v.PoseLandmarkerOptions(
@@ -68,16 +68,14 @@ def scout(video_path, model, report):
         num_poses=2,
     )
     pairs = []
-    last = -400
     if report:
         report(0, 0)
     with av.open(str(video_path)) as src, v.PoseLandmarker.create_from_options(opts) as detector:
-        for ms, rgb in converted(src, (src.start_time or 0) / av.time_base, False):
+        for ms, rgb in converted(src, (src.start_time or 0) / av.time_base, False, cadence(400, relative=True)):
             if ms > 6000:
                 break
-            if ms - last < 400:
+            if rgb is None:
                 continue
-            last = ms
             h, w = rgb.shape[:2]
             result = detector.detect_for_video(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb), ms)
             if len(result.pose_landmarks) != 2:

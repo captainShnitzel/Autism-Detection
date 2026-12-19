@@ -123,7 +123,7 @@ class Session:
 
     def _produce(self):
         import av
-        from frame_pipeline import oriented_pixels
+        from frame_pipeline import thread_budget, oriented_pixels
 
         with self.index.open("a", encoding="utf8", newline="\n") as index:
             def publish(data):
@@ -133,7 +133,7 @@ class Session:
             try:
                 with av.open(str(self.path)) as source:
                     stream = source.streams.video[0]
-                    stream.codec_context.thread_count = 2
+                    stream.codec_context.thread_count = thread_budget(2)
                     self.stats["estimatedRGBBytes"] = (stream.frames * stream.codec_context.width
                                                        * stream.codec_context.height * 3)
                     if self.limit + self.disk == 0 or (self.disk and self.stats["estimatedRGBBytes"] > self.limit + self.disk):

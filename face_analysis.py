@@ -144,7 +144,7 @@ def analyze_face(video_path, model_path, update_progress, use_gpu=False):
     from mesh3d import capture, reconstruct
     from crop_evidence import paired_view, paired_mouth, crop_lip_points, apply_crop_evidence
     from tracking import describe_tracking, full_frame_model, redetect
-    from frame_pipeline import prepared, converted, enabled
+    from frame_pipeline import thread_budget, prepared, converted, enabled
     import mediapipe as mp
     import numpy as np
     from gaze_features import follow_subject, measure_frame
@@ -170,7 +170,7 @@ def analyze_face(video_path, model_path, update_progress, use_gpu=False):
             raise ValueError("The file has no video stream.")
         origin_seconds = (source.start_time or 0) / av.time_base
         decoder = source.streams.video[0].cctx
-        decoder.thread_count = 4
+        decoder.thread_count = thread_budget(4)
         decoder.thread_type = "AUTO"
         duration_ms = (source.duration or 0) * 1000 / av.time_base
         with (

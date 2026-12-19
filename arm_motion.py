@@ -244,9 +244,12 @@ def appearance(path, setup, head, size, report):
     if x0 < 0 or y0 < 0 or x1 > w or y1 > h:
         return {}
 
-    def chroma(a):
-        b = a.astype(np.float32)
-        return np.stack((b[:, :, 0] - b[:, :, 1], b[:, :, 2] - b[:, :, 1]), axis=-1)
+    def chroma(a, out=None):
+        return np.subtract(a[..., ::2], a[..., 1:2], dtype=np.float32, out=out)
+
+    delta = np.empty((y1 - y0, x1 - x0, 2), dtype=np.float32)
+    kernel = (2 * radius + 1,) * 2
+    sample = (y - y0, x - x0)
 
     colors, rows = [], {}
     previous, last = None, None
@@ -267,11 +270,12 @@ def appearance(path, setup, head, size, report):
                     report(t, min(99, 90 + round(9 * t / duration)) if duration else None)
             if threshold < 6:
                 continue
-            delta = chroma(image[y0:y1, x0:x1]) - ref
+            chroma(image[y0:y1, x0:x1], out=delta)
+            delta -= ref
             match = delta[:, :, 0] ** 2 + delta[:, :, 1] ** 2 < threshold**2
-            mask = cv2.boxFilter(match.astype(np.float32), -1, (2 * radius + 1,) * 2)
+            mask = cv2.boxFilter(match.astype(np.float32), -1, kernel)
             # Reward contiguous evidence along a ray and penalize gaps.
-            evidence = np.cumsum(np.clip(3 * (mask[y - y0, x - x0] - 0.45), -1.25, 1), axis=1)
+            evidence = np.cumsum(np.clip(3 * (mask[sample] - 0.45), -1.25, 1), axis=1)
             score = cv2.GaussianBlur(evidence, (3, 3), 0.6)
             r, c = np.unravel_index(score.argmax(), score.shape)
             gray = cv2.cvtColor(image[y0:y1, x0:x1], cv2.COLOR_RGB2GRAY)

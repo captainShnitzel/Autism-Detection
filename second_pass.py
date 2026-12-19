@@ -10,7 +10,7 @@ import numpy as np
 
 from expressions import combine_expressions, expression_scores, lip_points
 from mesh3d import capture
-from frame_pipeline import prepared
+from frame_pipeline import thread_budget, prepared
 from gaze_features import EYE_INDICES, follow_subject, measure_frame
 
 
@@ -23,7 +23,7 @@ def reverse_frames(path, samples, gpu):
         return
     with av.open(str(path)) as video:
         stream = video.streams.video[0]
-        stream.cctx.thread_count = 4
+        stream.cctx.thread_count = thread_budget(4)
         origin = (video.start_time or 0) / av.time_base
         limit = max(1, min(180, (128 << 20) // max(1, stream.cctx.width * stream.cctx.height * 4)))
         for stop in range(len(samples), 0, -limit):
