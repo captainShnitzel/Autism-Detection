@@ -216,22 +216,40 @@ export function overlayRenderer(size, result, track = null, options = null) {
   };
 }
 
+// Only the final four patches are stable. Markers can change every frame.
+export function overlayDictionary() {
+  const ids = new Map();
+  return row => {
+    const first = row.length - 4;
+    return row.map((entry,i) => {
+      if (i < first || i === 0) return entry;
+      const [x,y,png] = entry;
+      if (ids.has(png)) return [x,y,ids.get(png)];
+      if (ids.size >= 64) return entry;
+      const id = ids.size;
+      ids.set(png,id);
+      return [x,y,png,id];
+    });
+  };
+}
+
 export async function exportMP4(request, id, track, result, signal, progress, options = null) {
   const url = "/api/export?id=" + id;
-  const {token, size, total, cancelled} = await request(url, {});
+  const {token, size, total, cancelled, patchCache} = await request(url, {});
   if (cancelled) return null;
   let saved;
   try {
     if (total !== track.samples.length) throw new Error("Analysis changed. Reopen the video.");
     const render = overlayRenderer(size, result, track, options);
+    const pack = patchCache === 1 ? overlayDictionary() : row => row;
     progress(0, total);
     for (let i = 0; i < total;) {
       if (signal.aborted) return null;
       const frames = [];
       let bytes = 0;
       while (i < total && frames.length < 8 && bytes < 1_000_000) {
-        const row = render(track.samples[i++][0]);
-        for (const patch of row.slice(1)) bytes += patch[2].length;
+        const row = pack(render(track.samples[i++][0]));
+        for (const patch of row.slice(1)) bytes += patch[2].length ?? 8;
         frames.push(row);
       }
       if (i === total) progress(total, total);

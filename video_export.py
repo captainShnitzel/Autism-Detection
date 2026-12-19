@@ -24,21 +24,40 @@ def display_size(path):
         return first.width, first.height
 
 
-def composite(image, overlay):
-    """Blend a cropped, straight-alpha canvas PNG without touching the rest of the frame."""
+def composite(image, overlay, cache=None):
+    """Blend straight alpha using a bounded dictionary local to this export."""
     import cv2
     import numpy as np
-    x, y, encoded = overlay
-    raw = base64.b64decode(encoded, validate=True)
-    if raw[:8] != b"\x89PNG\r\n\x1a\n" or len(raw) < 24:
-        raise ProjectError("Invalid overlay image.")
-    width, height = struct.unpack_from(">II", raw, 16)
-    if (type(x) is not int or type(y) is not int or x < 0 or y < 0
-            or x + width > image.shape[1] or y + height > image.shape[0]):
+    if not isinstance(overlay, (list, tuple)) or len(overlay) not in (3,4):
+        raise ProjectError("Invalid overlay patch.")
+    x, y, encoded = overlay[:3]
+    if type(x) is not int or type(y) is not int or x < 0 or y < 0:
+        raise ProjectError("Invalid overlay position.")
+    if type(encoded) is int:
+        if cache is None or len(overlay)!=3 or encoded not in cache:
+            raise ProjectError("Unknown overlay reference.")
+        patch = cache[encoded]
+        height, width = patch.shape[:2]
+    else:
+        if not isinstance(encoded, str):
+            raise ProjectError("Invalid overlay data.")
+        raw = base64.b64decode(encoded, validate=True)
+        if raw[:8] != b"\x89PNG\r\n\x1a\n" or len(raw) < 24:
+            raise ProjectError("Invalid overlay image.")
+        width, height = struct.unpack_from(">II", raw, 16)
+        if not width or not height or x+width>image.shape[1] or y+height>image.shape[0]:
+            raise ProjectError("Overlay dimensions do not match the video.")
+        patch = cv2.imdecode(np.frombuffer(raw, dtype=np.uint8), cv2.IMREAD_UNCHANGED)
+        if patch is None or patch.shape != (height, width, 4) or patch.dtype != np.uint8:
+            raise ProjectError("Could not read the transparent overlay.")
+        if len(overlay)==4:
+            slot = overlay[3]
+            if (cache is None or type(slot) is not int or not 0<=slot<64 or slot in cache
+                    or sum(item.nbytes for item in cache.values())+patch.nbytes > 128*1024*1024):
+                raise ProjectError("Invalid overlay cache entry.")
+            cache[slot] = patch
+    if x+width>image.shape[1] or y+height>image.shape[0]:
         raise ProjectError("Overlay dimensions do not match the video.")
-    patch = cv2.imdecode(np.frombuffer(raw, dtype=np.uint8), cv2.IMREAD_UNCHANGED)
-    if patch is None or patch.shape != (height, width, 4) or patch.dtype != np.uint8:
-        raise ProjectError("Could not read the transparent overlay.")
     region = image[y:y + height, x:x + width]
     alpha = patch[:, :, 3:4].astype(np.uint16)
     region[:] = (patch[:, :, :3] * alpha + region * (255 - alpha) + 127) // 255
@@ -72,6 +91,7 @@ def encode_video(path, temporary, size, overlays):
             sound = output.add_stream_from_template(audio) if copy_audio else output.add_stream(
                 "aac", rate=48000, layout="mono" if audio.cctx.channels == 1 else "stereo")
 
+        patches = {}
         previous = -1
         for packet in source.demux(*inputs):
             if packet.stream == audio:
@@ -104,7 +124,7 @@ def encode_video(path, temporary, size, overlays):
                 if pixels.shape[:2] != (height, width):
                     raise ProjectError("The video changes size during playback.")
                 for patch in row[1:]:
-                    composite(pixels, patch)
+                    composite(pixels, patch, patches)
                 if width % 2 or height % 2:
                     pixels = cv2.copyMakeBorder(pixels, 0, height % 2, 0, width % 2, cv2.BORDER_REPLICATE)
                 rendered = av.VideoFrame.from_ndarray(pixels, format="bgr24")
@@ -236,6 +256,6 @@ class VideoExports:
             if destination == path or (destination.exists() and destination.samefile(path)):
                 raise ProjectError("Choose a different filename to keep the original video.")
             job = self.job = ExportJob(project_id, status["summary"]["processed"], path, identity, destination)
-            return {"token": job.token, "size": job.size, "total": job.total}
+            return {"token": job.token, "size": job.size, "total": job.total, "patchCache": 1}
         finally:
             self.lock.release()

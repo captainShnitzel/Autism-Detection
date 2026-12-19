@@ -208,3 +208,12 @@ test("player and clean MP4 share full-clip reach and smile counts even outside a
   review.expressions.jointMs=0;
   assert.equal(clipSummary(review).find(row=>row[0]==="smiling")[2],"—");
 });
+
+test("static patches cross batches while playhead positions and marker pixels stay live", async () => {
+  const {overlayDictionary} = await import("../web/export.mjs");
+  const pack = overlayDictionary();
+  const row = i => [i,[0,0,"tracking"+i],[1,1,"summary"],[2,2,"label"],[3,3,"strip"],[i,4,"cursor"]];
+  assert.deepEqual(pack(row(0)).slice(-1)[0],[0,4,"cursor",3]);
+  assert.deepEqual(pack(row(1)),[1,[0,0,"tracking1"],[1,1,0],[2,2,1],[3,3,2],[1,4,3]]);
+  assert.equal(overlayDictionary()(row(0))[2][2],"summary");
+});

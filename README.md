@@ -1,4 +1,8 @@
-# Gaze Review v0.2.22
+# Gaze Review v0.2.23
+
+## Changes in v0.2.23
+
+Transfer repeated summary, badge, timeline and playhead images once per MP4 export. Cache up to 64 validated PNGs locally while keeping moving landmarks live.
 
 ## Changes in v0.2.22
 
