@@ -76,6 +76,47 @@ def command(path, options):
     return args
 
 
+class ModelFailure(ValueError):
+    """Worker exited without returning usable measurements."""
+
+
+def merge_actions(previous, fresh):
+    """Reuse gaze only when every timestamp and both assigned faces agree."""
+    fields = ("frames", "durationMs", "mode", "backend", "stepMs", "infantRegion", "caregiverRegion")
+    if any(previous.get(key) != fresh.get(key) for key in fields):
+        return None
+    if len(previous["samples"]) != len(fresh["samples"]):
+        return None
+    rows = []
+    for old, new in zip(previous["samples"], fresh["samples"]):
+        if any(old.get(key) != new.get(key) for key in ("time", "infant", "caregiver", "aspect")):
+            return None
+        rows.append({**old, "actions": new.get("actions"), "source": new.get("source")})
+    return {**previous, "samples": rows, "actionSources": fresh["actionSources"], "reusedGaze": True}
+
+
+def analyze(args, progress, previous=None):
+    partial = "--expressions-only" in args
+    if previous:
+        fresh = run(args if partial else [*args, "--expressions-only"], progress)
+        merged = merge_actions(previous, fresh)
+        if merged is not None:
+            return merged
+        if partial:
+            raise ValueError("The saved face locations changed. Reanalyze with all models installed.")
+        scheduler.checkpoint()
+    try:
+        return run(args, progress)
+    except ModelFailure:
+        # Keep PyAFAR available if a separate model fails to load. Do not
+        # restart cancelled jobs or retry an already minimal worker.
+        if partial:
+            raise
+        scheduler.checkpoint()
+        result = fresh if previous else run([*args, "--expressions-only"], progress)
+        return {**result, "gazeFallback": True}
+
+
 def run(args, progress):
     env = {**os.environ, **frame_store.child_env(), "PYTHONUTF8": "1", "HF_HUB_OFFLINE": "1", "OMP_NUM_THREADS": "1"}
     result = None
@@ -96,7 +137,7 @@ def run(args, progress):
             lines = diagnostics.read().decode("utf-8", errors="replace").splitlines()
             if lines:
                 print(lines[-1], file=sys.stderr)
-            raise ValueError(
+            raise ModelFailure(
                 "Model pass failed. Standard review is available. Check Setup-Research-Models.cmd and the local console."
             )
     return result

@@ -101,6 +101,8 @@ export function installClinicalPanel({field,state,reference,request,seekButton,e
     const notes=[];
     if (!review.coverage[selected]) notes.push("No usable observations. This measure is unscored.");
     if (selected==="gaze" && state.cameraIntervals.length) notes.push("Clear calibration windows for an independent full-clip comparison.");
+    if (selected==="au6" && review.expressions.cheekSamples)
+      notes.push("PyAFAR supports one cheek event across a tracking gap. The gap contributes no measured time or smiles.");
     if (selected==="synchrony" || selected==="smile")
       notes.push("Combined smile and AU overlap use the same estimated times with separate manual labels.");
     if (selected==="smile" && labels.smile==null) notes.push("An independent overall smile annotation is needed to score this estimate.");
@@ -185,7 +187,8 @@ export function installClinicalPanel({field,state,reference,request,seekButton,e
       };
       row.insertCell().append(button);
       row.insertCell().textContent=review.summary.counts[k]??"—";
-      row.insertCell().textContent=!coverage || movement(k) ? "—" : seconds(totalMs(events));
+      const measured=k==="au6" ? review.expressions.cheekSamples : k==="gaze" ? review.gazeSamples : null;
+      row.insertCell().textContent=!coverage || movement(k) ? "—" : seconds(totalMs(measured??events));
       row.insertCell().textContent=s?.pointOnly ? "Point" : s && !s.labels.length ? "na" :
         s?.referenceMs!=null ? seconds(s.referenceMs)+(s.points.length ? " + point" : "") : "—";
       row.insertCell().textContent=percent(s?.iou);

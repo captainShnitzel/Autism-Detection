@@ -89,11 +89,12 @@ export function scoreReview(review, references, calibrated=false) {
   for (const key of Object.keys(measures)) {
     if (key==="gaze" && calibrated) continue;
     const score=scoreMeasure(review.events[key]??[],references?.[key],review.durationMs);
-    if (key==="gaze" && score?.matches && review.gazeSamples && review.events.gaze.some(e=>e.unobservedMs)) {
-      const observed=scoreMeasure(review.gazeSamples,references[key],review.durationMs);
+    const samples=key==="gaze" ? review.gazeSamples : key==="au6" ? review.expressions?.cheekSamples : null;
+    if (score?.matches && samples && review.events[key].some(e=>e.unobservedMs)) {
+      const observed=scoreMeasure(samples,references[key],review.durationMs);
       const bounds=merge(score.labels.filter(e=>e.endMs!=null),score.stop).map(e=>[e.startMs,e.endMs]);
-      score.matches=compareIntervals(merge(review.events.gaze,score.stop),bounds,score.matches.toleranceMs,[],
-        review.durationMs,review.gazeSamples);
+      score.matches=compareIntervals(merge(review.events[key],score.stop),bounds,score.matches.toleranceMs,[],
+        review.durationMs,samples);
       for(const k of ["sharedMs","unionMs","predictedMs","iou"]) score[k]=observed[k];
     }
     if (score && !review.coverage[key]) {

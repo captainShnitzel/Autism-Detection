@@ -130,6 +130,7 @@ class Analysis:
         automatic = options.get("automatic") is True
         previous = current.get("summary") or self.projects.read(project_id)["analysis"] or {}
         saved = previous.get("sceneRun") or {}
+        upgrade = None
         with self.lock:
             current = self.states.get(project_id, current)
             if self.scene_active == project_id:
@@ -141,9 +142,13 @@ class Analysis:
             if automatic:
                 saved = current.get("summary", {}).get("sceneRun") or saved
                 if current["phase"] == "ready" and research_worker.reusable(saved, current["summary"]):
-                    status = {"phase": "ready", "result": saved, "cached": True}
-                    self.scene_states[project_id] = status
-                    return status
+                    if "actionSources" in saved:
+                        status = {"phase": "ready", "result": saved, "cached": True}
+                        self.scene_states[project_id] = status
+                        return status
+                    # Earlier mesh runs lack box fallback. Refresh only expressions
+                    # if we can verify the old gaze outputs against the new detections.
+                    upgrade = saved
                 options = {"mode": "camera", "backend": "pyafar"}
                 if saved.get("mode") == "visible":
                     options.update(mode="visible", infant=saved.get("infantRegion"),
@@ -152,14 +157,15 @@ class Analysis:
                 args = research_worker.command(path, options)
             except (ImportError, ValueError) as exc:
                 if automatic:
-                    status = {"phase": "unavailable", "message": str(exc)}
+                    status = ({"phase": "ready", "result": upgrade, "cached": True}
+                              if upgrade else {"phase": "unavailable", "message": str(exc)})
                     self.scene_states[project_id] = status
                     return status
                 raise ProjectError(str(exc)) from exc
             self.scene_active = project_id
             status = {"phase":"running", "percent":0}
             self.scene_states[project_id] = status
-        self.scheduler.submit("research", project_id, self.run_scene, project_id, path, identity, args, current)
+        self.scheduler.submit("research", project_id, self.run_scene, project_id, path, identity, args, current, upgrade)
         return status
 
     def _attach(self, project_id, path, identity, current, key, result):
@@ -182,7 +188,7 @@ class Analysis:
         with self.lock:
             return self.scene_states.get(project_id, {"phase":"idle"})
 
-    def run_scene(self, project_id, path, identity, args, current):
+    def run_scene(self, project_id, path, identity, args, current, upgrade=None):
         def report(ms, duration):
             with self.lock:
                 self.scene_states[project_id] = {
@@ -191,7 +197,7 @@ class Analysis:
         try:
             started = time.monotonic()
             with self.frames.use(path):
-                result = research_worker.run(args, report)
+                result = research_worker.analyze(args, report, upgrade)
                 result["frameCache"] = current_stats()
                 result["scheduler"] = scheduler.metrics()
                 result["elapsedSeconds"] = round(time.monotonic()-started, 3)

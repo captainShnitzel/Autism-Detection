@@ -14,7 +14,7 @@ from scene_pass import FULL, mesh_evidence
 
 
 def saved_pass():
-    return dict(mode="camera", backend="pyafar", frames=12, stepMs=200, durationMs=400,
+    return dict(mode="camera", backend="pyafar", actionSources={"mesh": 2, "box": 0}, frames=12, stepMs=200, durationMs=400,
                 samples=[{"time": 0}, {"time": 200}])
 
 
@@ -80,6 +80,40 @@ class AutomaticModels(unittest.TestCase):
         for full in (True, False):
             with patch("research_worker.full_models", return_value=full):
                 self.assertEqual(research_worker.reusable(partial, summary), not full)
+
+    @patch("research_worker.run")
+    def test_refresh_legacy_measurements_reuses_only_identical_faces(self, worker):
+        previous, fresh = saved_pass(), saved_pass()
+        previous.pop("actionSources")
+        previous["samples"][0]["target"] = {"inFrame": .2}
+        fresh["samples"][0].update(actions={"au6": .8}, source="box")
+        worker.return_value = fresh
+        result = research_worker.analyze(["worker"], None, previous)
+        worker.assert_called_once_with(["worker", "--expressions-only"], None)
+        self.assertTrue(result["reusedGaze"])
+        self.assertEqual(result["samples"][0]["source"], "box")
+        self.assertEqual(result["samples"][0]["target"], {"inFrame": .2})
+        self.assertNotIn("actions", previous["samples"][0])
+        for name, value in (("infant", [0, 0, .1, .1]), ("time", 1), ("caregiver", [.5, 0, 1, 1])):
+            changed = saved_pass()
+            changed["samples"][0][name] = value
+            self.assertIsNone(research_worker.merge_actions(previous, changed))
+
+    @patch("research_worker.run")
+    def test_model_failure_retries_only_expressions_and_respects_cancellation(self, worker):
+        worker.side_effect = [research_worker.ModelFailure(), {"expressionsOnly": True}]
+        result = research_worker.analyze(["worker"], None)
+        self.assertTrue(result["gazeFallback"])
+        self.assertEqual(worker.call_args.args[0], ["worker", "--expressions-only"])
+        worker.reset_mock()
+        worker.side_effect = research_worker.ModelFailure()
+        with patch("scheduler.checkpoint", side_effect=ValueError("cancelled")):
+            with self.assertRaisesRegex(ValueError, "cancelled"):
+                research_worker.analyze(["worker"], None)
+        self.assertEqual(worker.call_count, 1)
+        with self.assertRaises(research_worker.ModelFailure):
+            research_worker.analyze(["worker", "--expressions-only"], None)
+        self.assertEqual(worker.call_count, 2)
 
     @patch.dict(sys.modules, {"mediapipe": Mock()})
     def test_prefer_mesh_and_withhold_on_conflicting_identity(self):

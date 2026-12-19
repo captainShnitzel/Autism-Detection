@@ -67,7 +67,8 @@ export function installScene({field,state,reference,request,seekButton,exportCsv
   function describe(pass,cached) {
     const counts=pass.actionSources;
     const coverage=counts ? " · "+counts.mesh+" mesh, "+counts.box+" box fallback" : " · mesh";
-    const models=pass.expressionsOnly ? "" : " · Gaze-LLE "+pass.device.toUpperCase();
+    const models=pass.expressionsOnly ? " · expression assistance only" :
+      pass.reusedGaze ? " · saved gaze" : " · Gaze-LLE "+pass.device.toUpperCase();
     const elapsed=cached ? " · saved" : Number.isFinite(pass.elapsedSeconds) ? " · "+pass.elapsedSeconds+" s" : "";
     return "PyAFAR infant"+coverage+models+elapsed;
   }
@@ -153,7 +154,8 @@ export function installScene({field,state,reference,request,seekButton,exportCsv
     draw();
     const events=field("scene-events");
     events.replaceChildren();
-    note.textContent="Model samples are saved locally at 5 Hz. Missing measurements stay unknown.";
+    note.textContent=pass.gazeFallback ? "Gaze model failed. PyAFAR completed. Check model setup to restore gaze assistance." :
+      "Model samples are saved locally at 5 Hz. Missing measurements stay unknown.";
     if (pass.mode==="visible") {
       if (pass.expressionsOnly) {
         note.textContent="Gaze-LLE is unavailable. Caregiver looks are unscored.";

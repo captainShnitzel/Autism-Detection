@@ -1,4 +1,10 @@
-# Gaze Review v0.2.25
+# Gaze Review v0.2.26
+
+## Changes in v0.2.26
+
+Two cheek detections separated by tracking loss can count as one event when PyAFAR supports continuity. Each side needs two strong readings. Intermediate face boxes must overlap successively, with repeated positive AU6 evidence and at most one missing sample at a time. A measured release, conflicting identity or a gap longer than 1.5 seconds prevents grouping. No gap contributes to measured cheek time, confirmed smiles or overlap. The interval CSV reports the unobserved time.
+
+Automatic analysis refreshes older mesh-only measurements once. It retains saved gaze predictions only when timestamps and face locations match. If the full worker fails, the app retries PyAFAR alone and reports reduced assistance.
 
 ## Changes in v0.2.25
 
@@ -6,7 +12,7 @@ Opening a recording starts the installed model worker alongside face and arm tra
 
 The model worker prefers PyAFAR infant mesh alignment. When the mesh is missing or cannot be registered, a single detected face can supply a box alignment. Multiple faces in the search region or a disagreement about the tracked person leave that expression sample unknown. The original Infant AFAR ONNX option has been retired. YuNet, MobileGaze and LibreFace still use ONNX.
 
-Compatible saved PyAFAR passes are reused. Reanalyze to refresh older mesh samples with box fallback. Saved caregiver regions are reused for visible-caregiver videos.
+Compatible saved PyAFAR passes are reused. Saved caregiver regions are reused for visible-caregiver videos.
 
 ## Changes in v0.2.24
 

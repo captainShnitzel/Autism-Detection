@@ -336,6 +336,56 @@ function supportedEnds(events,key,field,frames,samples) {
   });
 }
 
+// Count two observed cheek fragments once only if an independent AU6
+// measurement supports continuity across a lost fit. Keep the original
+// samples for durations, expression states and mouth/cheek overlap.
+function cheekEpisodes(events,frames,field,samples) {
+  const grouped=[];
+  let fi=0, si=0;
+  function supported(a,b) {
+    const start=a.endMs, end=b.startMs, gap=end-start;
+    if (a.unobservedMs || gap<=0 || gap>1500 || gap>(start-a.startMs)+(b.endMs-end)) return false;
+    while(fi<frames.length && frames[fi].time<start) fi++;
+    let at=start;
+    for(let i=fi;i<frames.length && frames[i].time<end;i++) {
+      const f=frames[i];
+      if(f.time!==at || f.end<=at || f[field]!=null) return false;
+      at=f.end;
+    }
+    if(at!==end) return false;
+    // Require two confident anchors at each edge, and continuing support
+    // inside the gap. One missing 5 Hz sample at a time is allowed.
+    const from=Math.max(a.startMs,start-450), to=Math.min(b.endMs,end+450);
+    while(si<samples.length && samples[si].time<from) si++;
+    let before=0, inside=0, after=0, last=null, missing=false;
+    for(let i=si;i<samples.length && samples[i].time<to;i++) {
+      const s=samples[i], box=s.infant, au=s.actions?.au6;
+      if (!box && !s.actions && !missing) { missing=true; continue; }
+      if (!Array.isArray(box) || box.length!==4 || !box.every(score) ||
+          box[2]<=box[0] || box[3]<=box[1] || !score(au) || au<.5) return false;
+      if (last) {
+        const [l,t,r,bottom]=last.infant;
+        if (s.time-last.time>450 || box[0]>=r || box[2]<=l || box[1]>=bottom || box[3]<=t)
+          return false;
+      }
+      missing=false;
+      if(s.time<start) before+=Number(au>=.7);
+      else if(s.time>=end) after+=Number(au>=.7);
+      else inside++;
+      last=s;
+    }
+    return before>=2 && after>=2 && inside>=Math.max(1,Math.ceil(gap/400));
+  }
+  for(const next of events) {
+    const prev=grouped.at(-1);
+    if(prev && supported(prev,next)) {
+      grouped[grouped.length-1]={startMs:prev.startMs,endMs:next.endMs,
+        unobservedMs:next.startMs-prev.endMs,method:"PyAFAR-supported grouping"};
+    } else grouped.push(next);
+  }
+  return grouped;
+}
+
 // Always start from the immutable worker result, including when switching
 // targets, replacing a scene pass, or finishing movement analysis.
 export function expressionReview(raw,scene,profile) {
@@ -355,6 +405,13 @@ export function expressionReview(raw,scene,profile) {
   const mouth=use("au12","mouthIntensity"), cheek=use("au6",raw.method==="cheekSquint"?"cheek":"lift");
   const out=describe(frames,raw.method,mouth,cheek,expressionSettings);
   out.mode=raw.mode;
+  if (samples?.length && cheek.length>=2) {
+    const grouped=cheekEpisodes(cheek,frames,raw.method==="cheekSquint"?"cheek":"lift",samples);
+    if(grouped.length<cheek.length) {
+      out.cheekSamples=cheek;
+      out.au6=grouped;
+    }
+  }
   if (crop) {
     out.smileReview=crop.candidates;
     out.reviewMs=crop.validMs;
