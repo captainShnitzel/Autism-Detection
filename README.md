@@ -1,4 +1,8 @@
-# Gaze Review v0.2.15
+# Gaze Review v0.2.16
+
+## Changes in v0.2.16
+
+Schedule isolated workers with a shared thread budget and GPU admission checks. Stop analysis cancels active inference without committing partial tracks.
 
 ## Changes in v0.2.15
 

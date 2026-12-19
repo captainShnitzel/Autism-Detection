@@ -3,6 +3,7 @@
 import json
 import os
 import frame_store
+import scheduler
 import subprocess
 import sys
 import tempfile
@@ -55,7 +56,7 @@ def run(args, progress):
     env = {**os.environ, **frame_store.child_env(), "PYTHONUTF8": "1", "HF_HUB_OFFLINE": "1", "OMP_NUM_THREADS": "1"}
     result = None
     with tempfile.TemporaryFile() as diagnostics:
-        with subprocess.Popen(
+        with scheduler.launch(
             args, stdout=subprocess.PIPE, stderr=diagnostics, encoding="utf-8", env=env
         ) as proc:
             for line in proc.stdout:

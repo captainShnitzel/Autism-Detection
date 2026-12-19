@@ -1019,6 +1019,13 @@ for (const id of ["show-overlay", "show-tracking", "show-arms", "eye-dots", "mou
   "head-vector", "gaze-vector", "vector-scale", "marker-size", "marker-opacity"]) {
   field(id).oninput = () => drawOverlay();
 }
+field("cancel-analysis").onclick = async () => {
+  if (!state.project) return;
+  try {
+    const {cancelled} = await request("/api/cancel?id=" + state.project.id, {});
+    notice(cancelled ? "Stopping analysis..." : "No analysis is running.");
+  } catch(error) { notice(error.message); }
+};
 field("rerun").onclick = () => {
   field("export-feedback").hidden = true;
   state.track = state.run = null;

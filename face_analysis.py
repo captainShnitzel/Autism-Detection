@@ -5,6 +5,7 @@ import importlib.util
 import json
 import os
 import frame_store
+import scheduler
 import subprocess
 import sys
 from contextlib import contextmanager
@@ -381,7 +382,7 @@ def analyze_face(video_path, model_path, update_progress, use_gpu=False):
 
 
 def run_face_worker(video_path, model_path, update_progress, *, gpu_worker=None, review_origin=None):
-    if os.environ.get("GAZE_DEVICE", "auto").lower() == "cpu":
+    if scheduler.preference() == "cpu":
         return run_attempt(video_path, model_path, update_progress, "--track")
     try:
         return run_attempt(video_path, model_path, update_progress, "--gpu",
@@ -412,7 +413,7 @@ def run_attempt(video_path, model_path, update_progress, mode, *, gpu_worker=Non
                 env["GAZE_GPU_MODE"] = "embedded"
         with log.open("w", encoding="utf-8") as diagnostics:
 
-            with subprocess.Popen(
+            with scheduler.launch(
                 command,
                 stdout=subprocess.PIPE,
                 stderr=diagnostics,

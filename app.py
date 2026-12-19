@@ -19,6 +19,7 @@ from limb_review import OVERLAY_VERSION, arm_regions
 from projects import ProjectError, Projects, VIDEO_TYPES, file_identity
 from video_export import VideoExports
 import research_worker
+import scheduler
 from load_monitor import LoadMonitor
 from frame_store import FramePool, current_stats
 import arm_worker
@@ -76,6 +77,7 @@ root.destroy()
 class Analysis:
     def __init__(self, projects, model, origin=None):
         self.frames = FramePool()
+        self.scheduler = scheduler.Scheduler()
         self.projects = projects
         self.model = model
         self.origin = origin
@@ -117,7 +119,7 @@ class Analysis:
             self.active = project_id
             self.scene_states.pop(project_id, None)
             self.states[project_id] = {"phase": "running", "passes": requested_passes(), "positionMs": 0, "percent": 0}
-        threading.Thread(target=self.run, args=(project_id, path, identity), daemon=True).start()
+        self.scheduler.submit("face", project_id, self.run, project_id, path, identity)
         return self.status(project_id)
 
     def start_scene(self, project_id, options):
@@ -134,8 +136,7 @@ class Analysis:
             status = {"phase":"running", "percent":0}
             self.scene_states[project_id] = status
             summary = self.states.get(project_id, current)["summary"]
-        threading.Thread(target=self.run_scene, args=(project_id, path, identity, args, summary),
-                         daemon=True).start()
+        self.scheduler.submit("research", project_id, self.run_scene, project_id, path, identity, args, summary)
         return status
 
     def scene_status(self, project_id):
@@ -149,13 +150,17 @@ class Analysis:
                     "phase":"running", "percent":min(99,round(100*ms/duration)) if duration else None}
         status = {"phase":"error", "message":"The comparison could not be saved."}
         try:
+            started = time.monotonic()
             with self.frames.use(path):
                 result = research_worker.run(args, report)
                 result["frameCache"] = current_stats()
+                result["scheduler"] = scheduler.metrics()
+                result["elapsedSeconds"] = round(time.monotonic()-started, 3)
             if file_identity(path) != identity or result["frames"] != summary["processed"]:
                 raise ValueError("Recording changed during the model pass. Reopen the source video.")
             # Keep the original compressed measurements byte-for-byte intact.
             updated = {**summary, "sceneRun":result}
+            scheduler.checkpoint()
             self.projects.save_track(project_id, updated, self.projects.track(project_id))
             with self.lock:
                 self.states[project_id] = {"phase":"ready", "summary":updated}
@@ -200,8 +205,7 @@ class Analysis:
                 return self.movements[project_id].copy()
             self.motion_active = project_id
             self.movements[project_id] = {"phase": "running", "positionMs": 0, "percent": 0}
-        threading.Thread(target=self.run_movement, args=(project_id, path, identity, body, head, current, discover),
-                         daemon=True).start()
+        self.scheduler.submit("arms", project_id, self.run_movement, project_id, path, identity, body, head, current, discover)
         return self.movement_status(project_id)
 
     def run_movement(self, project_id, path, identity, body, head, current, discover):
@@ -214,6 +218,7 @@ class Analysis:
             with self.frames.use(path):
                 limbs = arm_worker.run(path, self.model.with_name("pose_landmarker_lite.task"),
                                    body, head, self.origin, report, discover)
+            limbs["scheduler"] = scheduler.metrics()
             limbs["elapsedSeconds"] = round(time.monotonic()-started, 2)
             # Either worker may finish first. Only append to the matching
             # completed face track, never to a stale snapshot from a rerun.
@@ -227,6 +232,7 @@ class Analysis:
             if file_identity(path) != identity or limbs["frames"] != summary["processed"]:
                 raise ValueError("The motion pass did not match this recording.")
             updated = {**summary, "limbs": limbs}
+            scheduler.checkpoint()
             self.projects.save_track(project_id, updated, self.projects.track(project_id))
             final = {"phase": "ready", "result": limbs}
         except Exception as exc:
@@ -252,10 +258,12 @@ class Analysis:
                 summary, track = run_face_worker(path, self.model, progress,
                                                  gpu_worker=gpu_worker, review_origin=self.origin)
                 summary["frameCache"] = current_stats()
+            summary["scheduler"] = scheduler.metrics()
             summary["systemLoad"] = monitor.report()
             summary["elapsedSeconds"] = round(time.monotonic() - started, 2)
             if file_identity(path) != identity:
                 raise ValueError("The video changed during analysis. Open the source video again.")
+            scheduler.checkpoint()
             self.projects.save_track(project_id, summary, track)
             status = {"phase": "ready", "summary": summary}
         except Exception as error:
@@ -284,6 +292,7 @@ class ReviewServer(ThreadingHTTPServer):
     def server_close(self):
         super().server_close()
         if hasattr(self, "analysis"):
+            self.analysis.scheduler.close()
             self.analysis.frames.close()
 
     def __init__(self, projects, model, port):
@@ -373,6 +382,8 @@ class Handler(BaseHTTPRequestHandler):
             if isinstance(path, str):
                 path = path.strip().removeprefix('"').removesuffix('"')
             self.send_json(projects.open(path))
+        elif route == "/api/cancel":
+            self.send_json({"cancelled": self.server.analysis.scheduler.cancel(project_id)})
         elif route == "/api/scene":
             self.send_json(self.server.analysis.start_scene(project_id, data))
         elif route == "/api/movement":

@@ -3,6 +3,7 @@
 import json
 import os
 import frame_store
+import scheduler
 import subprocess
 import sys
 from pathlib import Path
@@ -34,7 +35,7 @@ def _attempt(path, model, body, head, gpu, origin, notify, discover):
         log = Path(tmp) / "worker.log"
         with (
             log.open("w", encoding="utf-8") as diagnostics,
-            subprocess.Popen(
+            scheduler.launch(
                 args, stdout=subprocess.PIPE, stderr=diagnostics, encoding="utf-8", env=env
             ) as process,
         ):
@@ -53,7 +54,7 @@ def _attempt(path, model, body, head, gpu, origin, notify, discover):
 
 
 def run(path, model, body, head, origin, notify, discover=False):
-    preference = os.environ.get("GAZE_DEVICE", "auto").lower()
+    preference = scheduler.preference()
     failure = None
     if preference != "cpu":
         try:
