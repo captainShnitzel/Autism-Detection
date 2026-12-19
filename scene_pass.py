@@ -129,7 +129,13 @@ def analyze(path, mode, infant=None, caregiver=None, backend="pyafar", progress=
                 progress(ms, duration)
     if not samples:
         raise ValueError("No frames decoded.")
+    from inference_runtime import yunet_targets
+    ort_models = dict(mobile=extra.direction, libreEncoder=extra.encoder, libreAU=extra.presence)
+    if backend == "infant-onnx":
+        ort_models.update(actions.models)
     return {
+        "inference": {key: model.report() for key,model in ort_models.items()},
+        "yunet": {"backend":"OpenCV CPU", "cudaTargets":yunet_targets()},
         "mode": mode,
         "infantRegion": baby,
         "caregiverRegion": adult,

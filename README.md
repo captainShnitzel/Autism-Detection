@@ -1,4 +1,8 @@
-# Gaze Review v0.2.19
+# Gaze Review v0.2.20
+
+## Changes in v0.2.20
+
+Select CUDA ONNX Runtime for MobileGaze, LibreFace and installed infant AU models. Report active providers, timings and YuNet capabilities. Re-run Setup-Research-Models.cmd to select the GPU wheel. GAZE_ORT_CUDA=0 keeps CPU ONNX.
 
 ## Changes in v0.2.19
 

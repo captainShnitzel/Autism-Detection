@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+from inference_runtime import OnnxModel
 
 ASSETS = Path(__file__).resolve().parent / "models" / "research"
 FULL = (0.0, 0.0, 1.0, 1.0)
@@ -196,18 +197,8 @@ class InfantActions:
             if any(model.num_feature() != 6084 for model in self.models.values()):
                 raise ValueError("Unexpected PyAFAR feature size.")
         else:
-            import onnxruntime as ort
-
-            options = ort.SessionOptions()
-            options.intra_op_num_threads = 2
-            self.models = {
-                key: ort.InferenceSession(
-                    str(root / f"infantAFAR_AU{key[3:]}.onnx"),
-                    sess_options=options,
-                    providers=["CPUExecutionProvider"],
-                )
-                for key in ("au_6", "au_12")
-            }
+            self.models = {key: OnnxModel(root / f"infantAFAR_AU{key[3:]}.onnx", threads=2)
+                           for key in ("au_6", "au_12")}
 
     def mesh_actions(self, crop, landmarks):
         """Use the mesh extent as the dlib registration box, as in PyAFAR."""
@@ -338,15 +329,8 @@ class IndependentModels:
     """One additional gaze model and one additional AU model. No shared AU votes."""
 
     def __init__(self, root=ASSETS):
-        import onnxruntime as ort
-
-        options = ort.SessionOptions()
-        options.intra_op_num_threads = 1
-
         def load(name):
-            return ort.InferenceSession(
-                str(root / name), sess_options=options, providers=["CPUExecutionProvider"]
-            )
+            return OnnxModel(root / name)
 
         self.direction = load("mobileone_s0_gaze.onnx")
         self.encoder = load("LibreFace_AU_Encoder.onnx")
