@@ -2,6 +2,7 @@
 
 import json
 import os
+import frame_store
 import subprocess
 import sys
 import tempfile
@@ -51,7 +52,7 @@ def command(path, options):
 
 
 def run(args, progress):
-    env = {**os.environ, "PYTHONUTF8": "1", "HF_HUB_OFFLINE": "1", "OMP_NUM_THREADS": "1"}
+    env = {**os.environ, **frame_store.child_env(), "PYTHONUTF8": "1", "HF_HUB_OFFLINE": "1", "OMP_NUM_THREADS": "1"}
     result = None
     with tempfile.TemporaryFile() as diagnostics:
         with subprocess.Popen(

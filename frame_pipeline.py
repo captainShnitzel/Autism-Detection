@@ -48,6 +48,15 @@ def oriented_pixels(frame, pixel_format):
 
 
 def converted(source, origin, gpu):
+    from frame_store import cached_frames, descriptor
+    index = descriptor()
+    if index:
+        yield from cached_frames(index, gpu, lambda: decoded(source, origin, gpu))
+    else:
+        yield from decoded(source, origin, gpu)
+
+
+def decoded(source, origin, gpu):
     previous = -1
     for frame in source.decode(video=0):
         if frame.time is None:

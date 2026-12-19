@@ -1,4 +1,8 @@
-# Gaze Review v0.2.13
+# Gaze Review v0.2.14
+
+## Changes in v0.2.14
+
+Share immutable decoded frames between workers. Use original timestamps and reverse index access, with streaming fallback for clips over the memory budget.
 
 ## Changes in v0.2.13
 

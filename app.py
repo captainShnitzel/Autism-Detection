@@ -20,6 +20,7 @@ from projects import ProjectError, Projects, VIDEO_TYPES, file_identity
 from video_export import VideoExports
 import research_worker
 from load_monitor import LoadMonitor
+from frame_store import FramePool, current_stats
 import arm_worker
 
 
@@ -74,6 +75,7 @@ root.destroy()
 
 class Analysis:
     def __init__(self, projects, model, origin=None):
+        self.frames = FramePool()
         self.projects = projects
         self.model = model
         self.origin = origin
@@ -147,7 +149,9 @@ class Analysis:
                     "phase":"running", "percent":min(99,round(100*ms/duration)) if duration else None}
         status = {"phase":"error", "message":"The comparison could not be saved."}
         try:
-            result = research_worker.run(args, report)
+            with self.frames.use(path):
+                result = research_worker.run(args, report)
+                result["frameCache"] = current_stats()
             if file_identity(path) != identity or result["frames"] != summary["processed"]:
                 raise ValueError("Recording changed during the model pass. Reopen the source video.")
             # Keep the original compressed measurements byte-for-byte intact.
@@ -207,7 +211,8 @@ class Analysis:
 
         try:
             started = time.monotonic()
-            limbs = arm_worker.run(path, self.model.with_name("pose_landmarker_lite.task"),
+            with self.frames.use(path):
+                limbs = arm_worker.run(path, self.model.with_name("pose_landmarker_lite.task"),
                                    body, head, self.origin, report, discover)
             limbs["elapsedSeconds"] = round(time.monotonic()-started, 2)
             # Either worker may finish first. Only append to the matching
@@ -243,9 +248,10 @@ class Analysis:
 
         try:
             started = time.monotonic()
-            with LoadMonitor() as monitor:
+            with self.frames.use(path), LoadMonitor() as monitor:
                 summary, track = run_face_worker(path, self.model, progress,
                                                  gpu_worker=gpu_worker, review_origin=self.origin)
+                summary["frameCache"] = current_stats()
             summary["systemLoad"] = monitor.report()
             summary["elapsedSeconds"] = round(time.monotonic() - started, 2)
             if file_identity(path) != identity:
@@ -275,6 +281,11 @@ def select_video(save_for=None):
 
 
 class ReviewServer(ThreadingHTTPServer):
+    def server_close(self):
+        super().server_close()
+        if hasattr(self, "analysis"):
+            self.analysis.frames.close()
+
     def __init__(self, projects, model, port):
         super().__init__(("127.0.0.1", port), Handler)
         self.projects = projects

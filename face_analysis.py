@@ -4,6 +4,7 @@ import importlib.metadata
 import importlib.util
 import json
 import os
+import frame_store
 import subprocess
 import sys
 from contextlib import contextmanager
@@ -404,7 +405,7 @@ def run_attempt(video_path, model_path, update_progress, mode, *, gpu_worker=Non
         summary = None
         command = [sys.executable, str(Path(__file__).resolve()), mode, str(video_path),
                    str(model_path), str(result)]
-        env = {**os.environ, "PYTHONUTF8": "1"}
+        env = {**os.environ, **frame_store.child_env(), "PYTHONUTF8": "1"}
         if mode == "--gpu" and gpu_worker is not None and review_origin:
             env["GAZE_REVIEW_ORIGIN"] = review_origin
             if env.get("GAZE_GPU_MODE", "auto").lower() == "auto":

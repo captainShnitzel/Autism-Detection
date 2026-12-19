@@ -2,6 +2,7 @@
 
 import json
 import os
+import frame_store
 import subprocess
 import sys
 from pathlib import Path
@@ -21,7 +22,7 @@ def _attempt(path, model, body, head, gpu, origin, notify, discover):
         args.extend(["--body", *map(str, body), "--head", *map(str, head)])
     elif discover:
         args.append("--discover")
-    env = {**os.environ, "PYTHONUTF8": "1"}
+    env = {**os.environ, **frame_store.child_env(), "PYTHONUTF8": "1"}
     if gpu:
         args.append("--gpu")
         if origin:

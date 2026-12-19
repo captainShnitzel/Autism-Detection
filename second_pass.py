@@ -16,6 +16,11 @@ from gaze_features import EYE_INDICES, follow_subject, measure_frame
 
 def reverse_frames(path, samples, gpu):
     """Seek in bounded blocks. Never hold or write a second entire recording."""
+    from frame_store import completed_blocks, descriptor, reverse
+    entries = completed_blocks(descriptor())
+    if entries:
+        yield from reverse(entries, samples, gpu)
+        return
     with av.open(str(path)) as video:
         stream = video.streams.video[0]
         stream.cctx.thread_count = 4
