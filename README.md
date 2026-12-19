@@ -1,4 +1,8 @@
-# Gaze Review v0.2.14
+# Gaze Review v0.2.15
+
+## Changes in v0.2.15
+
+Size the cache by free RAM, up to 24 GiB. Spill to private temporary mappings, keeping 1 GiB free. Set GAZE_RAM_MIB, GAZE_DISK_MIB, GAZE_CACHE_DIR or GAZE_CACHE_TTL (idle seconds). GAZE_FRAME_CACHE=0 keeps the original streaming path.
 
 ## Changes in v0.2.14
 

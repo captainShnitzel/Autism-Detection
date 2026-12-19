@@ -39,12 +39,34 @@ def current_stats():
     return dict(session.stats) if session else {}
 
 
+def setting(name, default):
+    try:
+        return max(0, int(os.getenv(name, default)))
+    except ValueError:
+        return default
+
+
+def available():
+    try:
+        import psutil
+        return psutil.virtual_memory().available
+    except (ImportError, OSError):
+        return 1024 * _MIB
+
+
 def ram_budget():
+    free = available()
+    cap = min(setting("GAZE_RAM_MIB", 24576) * _MIB, int(free * .50))
     if os.name == "nt":
-        return 2048 * _MIB
+        return cap
     if Path("/dev/shm").is_dir():
-        return min(2048 * _MIB, shutil.disk_usage("/dev/shm").free // 2)
+        return min(cap, int(shutil.disk_usage("/dev/shm").free * .75))
     return 0
+
+
+def disk_budget(root):
+    limit = setting("GAZE_DISK_MIB", 65536) * _MIB
+    return min(limit, max(0, shutil.disk_usage(root).free - 1024 * _MIB))
 
 
 def _view(location, name, size, write=False):
@@ -53,7 +75,10 @@ def _view(location, name, size, write=False):
     path = Path(location) / name
     with path.open("x+b" if write else "rb") as f:
         if write:
-            f.truncate(size)
+            if hasattr(os, "posix_fallocate"):
+                os.posix_fallocate(f.fileno(), 0, size)
+            else:
+                f.truncate(size)
         return mmap.mmap(f.fileno(), size, access=mmap.ACCESS_WRITE if write else mmap.ACCESS_READ)
 
 
@@ -62,21 +87,28 @@ class Session:
         self.path = Path(path).resolve()
         self.key = identity(path)
         self.limit = ram_budget() if limit is None else limit
-        self.root = Path(tempfile.mkdtemp(prefix="gaze-session-"))
+        self.root = Path(tempfile.mkdtemp(prefix="gaze-session-", dir=os.getenv("GAZE_CACHE_DIR") or None))
+        self.disk = disk_budget(self.root) if limit is None else 0
         self.shared = None
         self.views = []
         self.index = self.root / "frames.jsonl"
         self.index.touch()
         self.stop = threading.Event()
-        self.stats = {"passes": 0, "decoded": 0, "cached": 0, "ramBytes": 0,
+        self.stats = {"ramLimit": self.limit, "diskLimit": self.disk, "passes": 0, "decoded": 0, "cached": 0, "ramBytes": 0,
                       "diskBytes": 0, "decoder": "software", "state": "loading"}
         self.thread = threading.Thread(target=self._produce, daemon=True, name="frame-producer")
         self.thread.start()
 
     def _allocate(self, size):
-        if self.stats["ramBytes"] + size > self.limit:
-            raise BufferError("Frame memory limit reached")
         name = secrets.token_hex(16)
+        in_memory = self.stats["ramBytes"] + size <= self.limit and available() >= size + 768 * _MIB
+        if not in_memory:
+            if self.stats["diskBytes"] + size > self.disk or disk_budget(self.root) < size:
+                raise BufferError("Frame storage budget reached")
+            location = str(self.root)
+            view = _view(location, name, size, True)
+            self.stats["diskBytes"] += size
+            return view, (location, name, size)
         if os.name == "nt":
             location = "win"
         else:
@@ -102,6 +134,10 @@ class Session:
                 with av.open(str(self.path)) as source:
                     stream = source.streams.video[0]
                     stream.codec_context.thread_count = 2
+                    self.stats["estimatedRGBBytes"] = (stream.frames * stream.codec_context.width
+                                                       * stream.codec_context.height * 3)
+                    if self.limit + self.disk == 0 or (self.disk and self.stats["estimatedRGBBytes"] > self.limit + self.disk):
+                        raise BufferError("Clip exceeds cache capacity")
                     origin = (source.start_time or 0) / av.time_base
                     self.stats["passes"] += 1
                     previous = -1
@@ -159,6 +195,14 @@ class FramePool:
         self.current = None
         self.readers = {}
         self.closed = False
+        self.timer = None
+
+    def _expire(self, session):
+        with self.lock:
+            if self.current is session and not self.readers.get(session, 0):
+                self.current = None
+                session.close()
+
 
     @contextmanager
     def use(self, path, existing_only=False):
@@ -176,11 +220,16 @@ class FramePool:
                             if self.readers.get(retired, 0):
                                 retired = None
                         if session:
+                            if self.timer:
+                                self.timer.cancel()
+                                self.timer = None
                             self.readers[session] = self.readers.get(session, 0) + 1
             except OSError:
                 session = None
         if retired:
             retired.close()
+        if session:
+            session.stats["peakReaders"] = max(session.stats.get("peakReaders", 0), self.readers[session])
         token = _current.set(session)
         try:
             yield session
@@ -193,10 +242,17 @@ class FramePool:
                         del self.readers[session]
                         if session is not self.current:
                             session.close()
+                        else:
+                            ttl = setting("GAZE_CACHE_TTL", 300)
+                            self.timer = threading.Timer(ttl, self._expire, args=(session,))
+                            self.timer.daemon = True
+                            self.timer.start()
 
     def close(self):
         with self.lock:
             self.closed = True
+            if self.timer:
+                self.timer.cancel()
             old, self.current = self.current, None
             if old and not self.readers.get(old, 0):
                 old.close()

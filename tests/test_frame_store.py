@@ -18,8 +18,8 @@ from second_pass import reverse_frames
 def clip(path, count=31):
     with av.open(str(path), "w") as writer:
         stream = writer.add_stream("libx264", rate=25)
-        stream.width, stream.height = 96, 64
-        stream.pix_fmt = "yuv420p"
+        stream.cctx.width, stream.cctx.height = 96, 64
+        stream.cctx.pix_fmt = "yuv420p"
         stream.set_display_rotation(-90)
         for i in range(count):
             f = av.VideoFrame.from_ndarray(np.full((64,96,3),i*5,np.uint8), format="rgb24")
@@ -78,3 +78,19 @@ class FrameTests(unittest.TestCase):
         with patch.dict(os.environ,GAZE_FRAME_CACHE="0"), self.pool.use(self.path) as s:
             self.assertIsNone(s)
             self.assertEqual(len(read(self.path)),31)
+
+    def test_disk_eviction_and_no_space(self):
+        with patch.dict(os.environ, GAZE_RAM_MIB="0", GAZE_DISK_MIB="2"):
+            with self.pool.use(self.path) as session:
+                self.assertEqual(len(read(self.path)),31)
+                self.assertGreater(session.stats["diskBytes"],0)
+                self.assertEqual(session.stats["ramBytes"],0)
+                self.pool._expire(session)
+                self.assertTrue(session.index.exists())
+            self.pool._expire(session)
+            self.assertFalse(session.index.exists())
+        with patch.dict(os.environ, GAZE_RAM_MIB="0", GAZE_DISK_MIB="0"):
+            with self.pool.use(self.path) as session:
+                self.assertEqual(len(read(self.path)),31)
+                self.assertEqual(session.stats["state"],"fallback")
+                self.assertEqual(session.stats["decoded"],0)
