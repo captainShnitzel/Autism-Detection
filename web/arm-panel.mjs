@@ -26,8 +26,12 @@ export function installArmPanel({field,state,request,syncControls,drawOverlay,sy
     } else if (last?.joints) {
       const coverage=percent(last.overlayMs,last.durationMs);
       const subject=last.body?(last.selection==="auto"?"Auto-selected infant · Check both boxes":"Selected infant"):"Full frame";
+      const profile=last.profileReview;
+      const recovered=profile?.byViewMs ? profile.validMs-(profile.byViewMs.original??0) : 0;
+      const detail=profile?.validMs ? "Profile review "+(profile.validMs/1000).toFixed(1)+" s"+
+        (recovered>0 ? " including "+(recovered/1000).toFixed(1)+" s recovered by retries" : "")+". " : "";
       message(subject+" · Visible arm segments "+coverage+" · Usable for reach "+
-        percent(last.trackedMs,last.durationMs)+". "+
+        percent(last.trackedMs,last.durationMs)+". "+detail+
         (last.overlayMs ? (last.body ?
           "Direction uses the other person’s tracked position. Check each candidate in the video." :
           "Two people in the video? Choose Selected infant to track the infant and caregiver separately.") :

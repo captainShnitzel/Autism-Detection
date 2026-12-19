@@ -8,6 +8,7 @@ import cv2
 import mediapipe as mp
 import numpy as np
 
+from arm_selection import isolate, within
 from expressions import combine_expressions, expression_scores, lip_points
 from mesh3d import capture
 from frame_pipeline import thread_budget, prepared
@@ -94,12 +95,12 @@ def reconcile(forward, backward):
     return tuple(round((x + y) / 2, 2) for x, y in zip(forward, backward)), "both"
 
 
-def refine(path, samples, gaze, observations, indices, tracker, retry, gpu, progress):
+def refine(path, samples, gaze, observations, indices, tracker, retry, gpu, progress, *, focus=None):
     with prepared(reverse_frames(path, samples, gpu)) as frames:
-        return _reconcile_frames(frames, samples, gaze, observations, indices, tracker, retry, progress)
+        return _reconcile_frames(frames, samples, gaze, observations, indices, tracker, retry, progress, focus)
 
 
-def _reconcile_frames(frames, samples, gaze, observations, indices, tracker, retry, progress):
+def _reconcile_frames(frames, samples, gaze, observations, indices, tracker, retry, progress, focus=None):
     counts = dict(reverseFrames=0, cropChecks=0, cropFits=0, conflicts=0, reverseRecovered=0)
     subject = None
     last = None
@@ -108,6 +109,7 @@ def _reconcile_frames(frames, samples, gaze, observations, indices, tracker, ret
         t = samples[i][0]
         if i % 15 == 0:
             progress(t, min(99, 55 + round(44 * (1 - i / len(samples)))))
+        rgb = isolate(rgb, focus[0] if focus else None)
         result = tracker.detect_for_video(image_for(rgb), end - t)
         counts["reverseFrames"] += 1
         forward = observations[i]
@@ -117,6 +119,8 @@ def _reconcile_frames(frames, samples, gaze, observations, indices, tracker, ret
         if last is not None and last - t >= 500:
             subject = None
         points = result.face_landmarks[0]
+        if focus and not within(focus[1], points[1].x, points[1].y):
+            continue
         h, w = rgb.shape[:2]
         region = follow_subject(points, subject, w, h)
         if region is None or forward["reason"] == "subject_rejected":

@@ -12,7 +12,7 @@ export function clipSummary(result) {
   const seconds = ms => ms > 0 && ms < 100 ? "<0.1 s" : (ms / 1000).toFixed(1) + " s";
   const rows=[
     ["clip", "Full clip", timecode(result.durationMs)],
-    ["toward", "Toward target", validMs ? seconds(towardMs) : "—"],
+    ["toward", result.cameraInSideView ? "Toward camera" : "Toward target", validMs ? seconds(towardMs) : "—"],
     ["returns", "Gaze returns", validMs ? String(returns) : "—"],
     ["disengagement", "Disengagements", validMs ? String(result.events.length) : "—"],
     ["mouth", "Mouth only", jointMs ? seconds(mouthOnlyMs(result.expressions)) : "—"],
@@ -55,7 +55,9 @@ export function reviewLabels(result, ms) {
   const gaze = span && span.startMs <= ms && ms < span.endMs && !gazeFrame?.inferred
     ? span.kind : "uncertain";
   const smile = expressionState(frameAt(result.expressions?.frames, ms));
-  const labels=[{kind:gaze, text:gazeLabels[gaze]}, {kind:smile, text:expressionLabels[smile]}];
+  const text=result.cameraInSideView && gaze!=="uncertain"
+    ? (gaze==="toward" ? "Toward camera" : "Away from camera") : gazeLabels[gaze];
+  const labels=[{kind:gaze, text}, {kind:smile, text:expressionLabels[smile]}];
   if (result.limbs) {
     const active=events=>events?.some(e=>e.startMs<=ms && ms<e.endMs);
     labels.push(active(result.limbs.caregiverReach)?{kind:"directed",text:"Toward caregiver?"}:

@@ -322,7 +322,7 @@ def _lifting(stamps, cues, start, peak, length):
     return False
 
 
-def _supported(times, streams, size, setup, cues, target_at, ends, hz):
+def _supported(times, streams, size, setup, cues, target_at, ends, hz, sweeps=None):
     """Confirm a rising patch with joint motion or independently tracked pixels."""
     side, origin, length, direction = setup
     stamps = sorted(cues)
@@ -360,6 +360,14 @@ def _supported(times, streams, size, setup, cues, target_at, ends, hz):
         ]
         if len(base) < 3 or median(base) > 10:
             continue
+        # A hand can emerge from occlusion with the arm already extended.
+        # Queue a two-sided motion check, never a detection from color alone.
+        nearby = bisect_left(anchored, start + 500) - bisect_left(anchored, start - 1500)
+        if sweeps is not None and nearby >= 3:
+            from profile_sweep import proposal
+            candidate = proposal(group, ends, setup, cues, target_at)
+            if candidate:
+                sweeps.append(candidate)
         # First look for an observed raised, opening arm on one view.
         # The rotated view shares pixels and can never count as a second vote.
         window = times[bisect_left(times, start - 300) : bisect_left(times, start + 500)]
@@ -417,7 +425,7 @@ def _supported(times, streams, size, setup, cues, target_at, ends, hz):
         yield _candidate(side, start, ends[group[-1]], peak, origin, end_point, length, target, method)
 
 
-def refine(result, times, valid, extra, setup=None, cues=None, hz=DEFAULT_HZ):
+def refine(result, times, valid, extra, setup=None, cues=None, hz=DEFAULT_HZ, *, path=None):
     """Preserve the frontal detector, adding nonduplicate profile candidates."""
     size = extra.get("size")
     result["smoothingHz"] = hz
@@ -436,16 +444,23 @@ def refine(result, times, valid, extra, setup=None, cues=None, hz=DEFAULT_HZ):
     primary = result["joints"]
     alternate = smooth(times, extra["alternate"], hz)
     views = (primary, alternate)
+    def distinct(event):
+        return not any(e["startMs"] <= event["endMs"] + 150 and event["startMs"] <= e["endMs"] + 150
+                       for e in result["reach"])
+
+    sweeps = []
     if setup and cues:
-        proposed = _supported(times, views, size, setup, cues, target_at, ends, hz)
+        proposed = _supported(times, views, size, setup, cues, target_at, ends, hz, sweeps if path else None)
     else:
         proposed = _kinematic(times, primary, size, target_at, ends)
     for event in proposed:
-        if not any(
-            e["startMs"] <= event["endMs"] + 150 and event["startMs"] <= e["endMs"] + 150
-            for e in result["reach"]
-        ):
+        if distinct(event):
             result["reach"].append(event)
+    if sweeps:
+        from profile_sweep import verify
+        for event in verify(path, list(filter(distinct, sweeps)), setup, size, cues):
+            if distinct(event):
+                result["reach"].append(event)
     result["reach"].sort(key=lambda e: e["startMs"])
     for e in result["reach"]:
         if "towardCaregiver" not in e:

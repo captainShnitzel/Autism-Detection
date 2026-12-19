@@ -151,9 +151,13 @@ class Analysis:
                     # if we can verify the old gaze outputs against the new detections.
                     upgrade = saved
                 options = {"mode": "camera", "backend": "pyafar"}
-                if saved.get("mode") == "visible":
+                if saved.get("cameraTarget"):
+                    options["cameraTarget"] = True
+                elif saved.get("mode") == "visible" and not saved.get("autoFocus"):
                     options.update(mode="visible", infant=saved.get("infantRegion"),
                                    caregiver=saved.get("caregiverRegion"))
+            elif options.get("mode") == "camera":
+                options = {**options, "cameraTarget": True}
             try:
                 args = research_worker.command(path, options)
             except (ImportError, ValueError) as exc:
@@ -226,7 +230,11 @@ class Analysis:
         saved = previous.get("limbs") or {}
         automatic = options.get("automatic") is True
         refresh = None
+        # On a new pass, rediscover an automatic area. Keep explicit selections.
+        reuse = current["phase"] == "ready" and saved.get("overlayVersion") == OVERLAY_VERSION
         selection = saved if automatic else options
+        if automatic and saved.get("selection") == "auto" and not reuse:
+            selection = {}
         discover = automatic and saved.get("selection") != "full"
         try:
             body, head = arm_regions(selection.get("body"), selection.get("head"))

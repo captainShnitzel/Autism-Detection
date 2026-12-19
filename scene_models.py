@@ -55,6 +55,7 @@ class FaceSearch:
         import cv2
 
         h, w = rgb.shape[:2]
+        self.ambiguous = False
         x, y, r, b = (np.array(region(box)) * [w, h, w, h]).round().astype(int)
         if min(b - y, r - x) < 12:
             return None
@@ -69,6 +70,7 @@ class FaceSearch:
             if faces is None:
                 continue
             if len(faces) != 1:
+                self.ambiguous = True
                 return None
             row = faces[0]
             left, upper, width, height = row[:4]

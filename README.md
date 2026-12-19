@@ -1,4 +1,14 @@
-# Gaze Review v0.2.27
+# Gaze Review v0.2.28
+
+## Changes in v0.2.28
+
+**Automatic infant focus.** A short pose check looks for a reclined infant and a larger person on a consistent side. The face, expression and arm workers share the selected regions through the temporary frame cache. Without the cache each worker runs the same check. When the scene does not qualify, the existing full-frame path remains active. This is a spatial check and can lose a child who moves out of the initial area. Verify the selected boxes in the model and arm panels. You can still choose a camera target or mark both people manually.
+
+**Facial detail.** The side-view pass retries missing readings with tighter and motion-stabilized head crops and local contrast adjustment. The first readable view wins. Rotations and contrast variants never supply independent votes. The player and MP4 can show time-limited profile dots in the original image coordinates. These points do not supply gaze vectors. PyAFAR retries and usable profile time are reported separately. The model CSV records a successful contrast retry. Profile candidates still require human review and do not count as confirmed smiles.
+
+**Gaze and reach.** Gaze-LLE uses the full frame and requires a detected caregiver in visible-caregiver mode. The fixed camera timeline and possible caregiver looks remain separate. For an arm emerging already extended, the software checks the local image motion before and after extension, compensates for common camera motion and requires a separately tracked caregiver. These are movement candidates for review. The software cannot determine intent or physical contact.
+
+Older face and arm tracks refresh automatically. A first review may take longer for a side-view recording. The event matching tolerance remains ±500 ms. No new model downloads are required for an existing v0.2.27 installation.
 
 ## Changes in v0.2.27
 

@@ -111,8 +111,8 @@ export function installClinicalPanel({field,state,reference,request,seekButton,e
       if(state.result.limbs?.projectedMs) notes.push("Full projected arm chains cover "+
         percent(state.result.limbs.projectedMs/state.durationMs)+". The coverage column uses the original pose validity rule.");
     }
-    if (review.events[selected]?.some(e=>e.method==="profile flow"))
-      notes.push("Profile flow uses image motion near a recently tracked shoulder. The wrist may be obscured at the peak.");
+    if (review.events[selected]?.some(e=>["profile flow","profile sweep"].includes(e.method)))
+      notes.push("Side-view tracking uses image motion near a recently tracked shoulder. The wrist may be obscured at the peak.");
     if (selected==="caregiverReach") notes.push("This subset requires a second person in view. Direction cannot establish intent or contact.");
     if (selected==="smileReview") notes.push(review.expressions.reviewMs ? "Side-view candidates use corner pull and eye narrowing across rotated crops. AU6 is unverified. These do not count as combined smiles." : "Mouth and cheek cues rose together. These extra candidates are excluded from combined smile counts.");
     if (score?.pointMatches) {

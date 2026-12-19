@@ -4,7 +4,7 @@ import {lookEvents,profileEndpoints} from "./engagement.mjs";
 import {competingTargets,expressionPass} from "./scene-review.mjs";
 import {markDisplayGaps} from "./stabilize.mjs";
 
-export const version = "0.2.27";
+export const version = "0.2.28";
 export const defaults = Object.freeze({
   estimator: "geometry", recover: "all", stabilize: true, sideTurns: true,
   mesh: true, fit: true, confirmReturns: true, fusion: true, assist:true,
@@ -27,6 +27,9 @@ export function reviewGaze(track, durationMs, reference="camera", changes={}) {
   result.lookEvents=lookEvents(result.intervals,result.spans,result.frames);
   if (reference==="camera" && stabilize && !cameraIntervals?.length)
     result.lookEvents=profileEndpoints(result.lookEvents,result.frames,settings.binocularCamera);
+  // A side-view target estimate is separate from the fixed camera timeline.
+  result.cameraInSideView=reference==="camera" && !cameraIntervals?.length &&
+    options.sceneRun?.mode==="visible" && !!options.sceneRun?.autoFocus;
   result.sceneAssisted=scene!==null;
   result.expressionRun=result.sceneAssisted ? options.sceneRun :
     options.assist ? expressionPass(options.sceneRun,track,durationMs) : null;

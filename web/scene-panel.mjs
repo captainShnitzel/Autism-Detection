@@ -50,7 +50,7 @@ export function installScene({field,state,reference,request,seekButton,exportCsv
     const fmt=x=>Number.isFinite(x)?x.toFixed(2):"—";
     field("scene-evidence").textContent="Blue = infant · Gold = caregiver · Pink = predicted target. "+
       (last ? "In-frame score "+fmt(t?.inFrame)+" · AU12 "+fmt(s?.actions?.au12)+
-        " · AU6 "+fmt(s?.actions?.au6)+(s?.source ? " · "+s.source : "") : "Dashed boxes are search areas.");
+        " · AU6 "+fmt(s?.actions?.au6)+(s?.source ? " · "+s.source : "")+(s?.enhanced ? " · contrast" : "") : "Dashed boxes are search areas.");
   }
   const resetPicker=regionPicker(canvas,video,()=>mode.value==="visible" && !state.busy && !running,draw,
     {radio:field("pick-infant"),input:infant},{radio:field("pick-caregiver"),input:caregiver});
@@ -70,7 +70,9 @@ export function installScene({field,state,reference,request,seekButton,exportCsv
     const models=pass.expressionsOnly ? " · expression assistance only" :
       pass.reusedGaze ? " · saved gaze" : " · Gaze-LLE "+pass.device.toUpperCase();
     const elapsed=cached ? " · saved" : Number.isFinite(pass.elapsedSeconds) ? " · "+pass.elapsedSeconds+" s" : "";
-    return "PyAFAR infant"+coverage+models+elapsed;
+    const focus=pass.autoFocus ? " · Auto-selected infant" : "";
+    const enhanced=pass.enhancedSamples ? " · "+pass.enhancedSamples+" contrast recoveries" : "";
+    return "PyAFAR infant"+coverage+focus+enhanced+models+elapsed;
   }
 
   async function analyze(automatic) {
@@ -132,13 +134,13 @@ export function installScene({field,state,reference,request,seekButton,exportCsv
       "mobile_yaw_deg","mobile_pitch_deg","libre_au12","libre_au6",
       ...["infant","caregiver"].flatMap(k=>["left","top","right","bottom"].map(d=>k+"_"+d)),
       ...modelMeasures.flatMap(k=>(k==="gaze" ? ["current","gaze_lle","mobilegaze","majority"] :
-        ["current","infant_model","libreface","majority"]).map(m=>k+"_"+m)), "alignment"];
+        ["current","infant_model","libreface","majority"]).map(m=>k+"_"+m)), "alignment","contrast_retry"];
     exportCsv("model-samples.csv",columns,last.samples.map((s,i)=>[s.time,last.mode,last.backend,
       s.target?.inFrame,s.target?.x,s.target?.y,s.target?.peak,s.actions?.au12,s.actions?.au6,
       s.mobile?.yaw,s.mobile?.pitch,s.libre?.au12,s.libre?.au6,
       ...box(s.infant),...box(s.caregiver),
       ...modelMeasures.flatMap(k=>votes ? [...votes.cells[i].votes[k],votes.cells[i][k]].map(v=>v==null?null:Number(v))
-        : [null,null,null,null]),s.source??(s.actions && last.backend==="pyafar"?"mesh":null)]));
+        : [null,null,null,null]),s.source??(s.actions && last.backend==="pyafar"?"mesh":null),Number(!!s.enhanced)]));
   };
 
   function display() {
@@ -162,7 +164,8 @@ export function installScene({field,state,reference,request,seekButton,exportCsv
         return;
       }
       const trial=modelReview(pass,state.result);
-      note.textContent="Visible caregiver detected in "+trial.stats.caregiver+" of "+trial.stats.samples+
+      note.textContent=(pass.autoFocus ? "Check the automatically selected infant and caregiver areas. " : "")+
+        "Visible caregiver detected in "+trial.stats.caregiver+" of "+trial.stats.samples+
         " samples. These candidates are separate from the fixed-target gaze timeline.";
       events.append("Possible looks toward caregiver · "+(trial.coverage.gaze?trial.events.gaze.length:"unscored")+" ");
       for (const e of trial.events.gaze) events.append(seekButton(e.startMs)," – ",seekButton(e.endMs),"  ");

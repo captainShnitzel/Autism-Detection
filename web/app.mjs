@@ -97,6 +97,7 @@ function syncControls() {
 
 function plotOptions() {
   return {
+    profileMarkers: state.run?.limbs?.profileReview?.markers,
     armJoints: field("show-arms").checked ? state.run?.limbs?.joints : null,
     showEyes: field("eye-dots").checked,
     showMouth: field("mouth-dots").checked,
@@ -122,7 +123,7 @@ function drawOverlay(time = video.currentTime) {
     field("arm-label").hidden=labels.length<3;
     for (const [i, id] of ["gaze-label","smile-status","arm-label"].slice(0,labels.length).entries()) {
       const node = field(id);
-      if (node.dataset.kind !== labels[i].kind) {
+      if (node.dataset.kind !== labels[i].kind || node.textContent !== labels[i].text) {
         node.dataset.kind = labels[i].kind;
         node.textContent = labels[i].text;
       }
@@ -286,6 +287,7 @@ async function renderResults() {
     : result.expressionRun ? "PyAFAR expression assistance active. Fixed-target gaze uses the standard track."
     : !state.run?.sceneRun ? "Standard review. Check model status above."
     : !field("assist").checked ? "Standard review. Model assistance is off."
+    : state.run.sceneRun.autoFocus ? "Infant focus active. Inspect the side-view evidence separately when the full-face track is missing."
     : "Standard review. No compatible model evidence for this track and subject.";
   field("review-strip").hidden = !result;
   refreshSummary();

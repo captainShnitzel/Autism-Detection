@@ -175,6 +175,20 @@ function drawArms(ctx, links, bounds, scale, radius, surface) {
 }
 
 // Use the same source coordinates in the player, frame plot and optional MP4 layer.
+// Profile landmarks are a separate diagnostic trace. Do not use them for
+// eye vectors or carry them across missing/unreadable sample windows.
+export function profileAt(rows, ms) {
+  if (!rows?.length) return null;
+  let lo=0, hi=rows.length;
+  while(lo<hi) {
+    const mid=(lo+hi)>>1;
+    if(rows[mid][0]<=ms) lo=mid+1;
+    else hi=mid;
+  }
+  const row=rows[lo-1];
+  return row && ms<row[1] && ms-row[0]<135 ? row[2] : null;
+}
+
 export function drawEyeOverlay(
   canvas,
   video,
@@ -182,7 +196,7 @@ export function drawEyeOverlay(
   mediaTime,
   gazeKind,
   {radius = 2.2, opacity = 1, visible = true, frames, showHead, showGaze, vectorScale = 1,
-    showEyes = true, showMouth = true, armJoints, surface} = {},
+    showEyes = true, showMouth = true, armJoints, profileMarkers, surface} = {},
 ) {
 
   const {context, width, height} = surface ?? canvasContext(canvas);
@@ -245,8 +259,9 @@ export function drawEyeOverlay(
   const links = ms-sample[0] < 100 && armJoints?.[sample[0]];
   if (links) drawArms(context, links, [offsetX,offsetY,contentWidth,contentHeight], dotScale, radius, surface);
 
+  const profile=sample.length<3 ? profileAt(profileMarkers,ms) : null;
   // Draw a hollow circle when only the head is located.
-  if (showEyes && sample.length < 3 && center) {
+  if (showEyes && sample.length < 3 && !profile && center) {
 
     surface?.include(offsetX + center[0]*contentWidth, offsetY + center[1]*contentHeight);
     context.strokeStyle = "#fff0a0";
@@ -291,6 +306,10 @@ export function drawEyeOverlay(
 
   // A verified mouth crop can exist even when the eyes were unavailable.
   const lips = track.lipSamples?.[pose.index];
+  if (profile) {
+    if (showEyes) for (const [x,y] of profile.slice(0,5)) dot(x,y,"#cdd7e2",radius*.8);
+    if (showMouth && !lips) for (const [x,y] of profile.slice(5)) dot(x,y,"#ffb76f",radius);
+  }
   if (showMouth && lips) {
     for (let i = 0; i < lips.length; i++) {
       if (!lips[i]) continue;

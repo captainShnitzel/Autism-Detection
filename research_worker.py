@@ -24,6 +24,12 @@ def reusable(saved, summary):
             or saved.get("frames") != summary.get("processed") or saved.get("stepMs") != 200
             or not isinstance(saved.get("durationMs"), int) or not saved.get("samples")):
         return False
+    head = (summary.get("infantFocus") or {}).get("head")
+    if saved.get("autoFocus"):
+        if not head or head != saved.get("infantRegion"):
+            return False
+    elif head and saved["mode"] == "camera":
+        return False
     if saved.get("expressionsOnly") and full_models():
         return False
     last = -1
@@ -58,6 +64,8 @@ def command(path, options):
         backend,
         "--progress",
     ]
+    if mode == "camera" and options.get("cameraTarget") is True:
+        args.append("--camera-target")
     if mode == "visible":
         from scene_pass import configuration
 
@@ -91,8 +99,11 @@ def merge_actions(previous, fresh):
     for old, new in zip(previous["samples"], fresh["samples"]):
         if any(old.get(key) != new.get(key) for key in ("time", "infant", "caregiver", "aspect")):
             return None
-        rows.append({**old, "actions": new.get("actions"), "source": new.get("source")})
-    return {**previous, "samples": rows, "actionSources": fresh["actionSources"], "reusedGaze": True}
+        rows.append({**old, "actions": new.get("actions"), "source": new.get("source"),
+                     "enhanced": bool(new.get("enhanced"))})
+    info = {key: fresh[key] for key in ("actionSources", "autoFocus", "cameraTarget", "enhancedSamples")
+            if key in fresh}
+    return {**previous, **info, "samples": rows, "reusedGaze": True}
 
 
 def analyze(args, progress, previous=None):

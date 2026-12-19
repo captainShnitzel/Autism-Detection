@@ -1,6 +1,6 @@
 """Conservative initial crop suggestion for a reclined child and a second person."""
-import native_tasks
-
+import json
+import time
 from math import dist
 from statistics import median
 
@@ -64,7 +64,7 @@ def scout(video_path, model, report):
 
     v = mp.tasks.vision
     opts = v.PoseLandmarkerOptions(
-        base_options=native_tasks.options(model_asset_path=str(model)),
+        base_options=mp.tasks.BaseOptions(model_asset_path=str(model)),
         running_mode=v.RunningMode.VIDEO,
         num_poses=2,
     )
@@ -98,3 +98,64 @@ def scout(video_path, model, report):
                 )
             pairs.append(pair)
     return suggest(pairs, (w, h)) if pairs else None
+
+
+def automatic_regions(path, model, report=None):
+    """Share the same pose decision between all three workers for one decode session."""
+    from frame_store import descriptor
+
+    if path is None:
+        return None
+    index = descriptor()
+    if index is None:
+        return scout(path, model, report)
+    # The frame pool owns a private directory for this recording. Publish the
+    # complete pair atomically. A cancelled scout cannot block a later retry.
+    output = index.with_name("subject.json")
+    if output.exists():
+        return json.loads(output.read_text(encoding="utf-8"))
+    claim = index.with_name("subject.pending")
+    try:
+        claim.touch(exist_ok=False)
+    except FileExistsError:
+        end = time.monotonic() + 12
+        while not output.exists() and claim.exists() and time.monotonic() < end:
+            time.sleep(.05)
+        if output.exists():
+            return json.loads(output.read_text(encoding="utf-8"))
+        return scout(path, model, report)
+    except OSError:
+        return scout(path, model, report)
+    published = False
+    try:
+        if output.exists():
+            return json.loads(output.read_text(encoding="utf-8"))
+        result = scout(path, model, report)
+        try:
+            claim.write_text(json.dumps(result), encoding="utf-8")
+            claim.replace(output)
+            published = True
+        except OSError:
+            pass
+        return result
+    finally:
+        if not published:
+            claim.unlink(missing_ok=True)
+
+
+def within(box, x, y):
+    return box is None or (box[0] <= x <= box[2] and box[1] <= y <= box[3])
+
+
+def isolate(pixels, body):
+    """Exclude other people without changing pixels, intrinsics or display coordinates inside the body area."""
+    if body is None:
+        return pixels
+    import numpy as np
+    h, w = pixels.shape[:2]
+    x, y, r, b = (round(v*n) for v,n in zip(body, (w,h,w,h)))
+    masked = np.zeros_like(pixels)
+    if pixels.shape[2] == 4:
+        masked[:,:,3] = 255
+    masked[y:b, x:r] = pixels[y:b, x:r]
+    return masked

@@ -35,7 +35,7 @@ POSE_SHA256 = (
     "59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a"
 )
 
-GAZE_TRACK_VERSION = 15
+GAZE_TRACK_VERSION = 16
 
 # Corners, eyelids and iris points, plus the nose tip for visual orientation.
 LANDMARKS = (33, 133, 159, 145, 263, 362, 386, 374, 468, 469, 470, 471, 472,
@@ -151,6 +151,9 @@ def analyze_face(video_path, model_path, update_progress, use_gpu=False):
     from gaze_features import follow_subject, measure_frame
     from head_recovery import head_crop, locate_body, pose_profile, recover_head
 
+    from arm_selection import automatic_regions, isolate, within
+    focus = automatic_regions(video_path, model_path.with_name(POSE_PATH.name), update_progress)
+    body_area, head_area = focus or (None, None)
     model_hash = hashlib.sha256(model_path.read_bytes()).hexdigest()
     samples = []
     gaze = []
@@ -189,6 +192,7 @@ def analyze_face(video_path, model_path, update_progress, use_gpu=False):
                 # Wall time blocked on decoding and rotation after overlap.
                 timings["decode"] += now - tick
                 tick = now
+                rgb = isolate(rgb, body_area)
                 image = rgb if use_gpu else mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
                 now = perf_counter()
                 timings["pixels"] += now - tick
@@ -220,6 +224,8 @@ def analyze_face(video_path, model_path, update_progress, use_gpu=False):
                     tick = now
                 landmarks = result.face_landmarks[0] if result.face_landmarks else None
                 region = follow_subject(landmarks, subject, width, height) if landmarks else None
+                if region and not within(head_area, landmarks[1].x, landmarks[1].y):
+                    region = None
                 direction = None
                 observation = FrameObservation(timestamp_ms, reason="subject_rejected")
                 if landmarks is not None and region is not None:
@@ -245,6 +251,8 @@ def analyze_face(video_path, model_path, update_progress, use_gpu=False):
                 paired = mouth = None
                 if landmarks is None:
                     body = locate_body(pose_result.pose_landmarks, width, height)
+                    if body and not within(head_area, body.center_x, body.center_y):
+                        body = None
                     tick = perf_counter()
                     timings["pose"] += tick - now
                     crop = head_crop(rgb, body, subject)
@@ -305,7 +313,7 @@ def analyze_face(video_path, model_path, update_progress, use_gpu=False):
         with analysis_models(model_path, use_gpu) as (backward, _, crop_retry, reverse_renderer):
             counts = refine(video_path, samples, gaze, observations, LANDMARKS,
                             backward, crop_retry, use_gpu,
-                            lambda t, pct: update_progress(t, 49 + round((pct-55)*40/44)))
+                            lambda t, pct: update_progress(t, 49 + round((pct-55)*40/44)), focus=focus)
         timings["reverse"] = perf_counter() - tick
         tasks.extend([backward, crop_retry])
     from pixel_tracking import augment
@@ -351,6 +359,8 @@ def analyze_face(video_path, model_path, update_progress, use_gpu=False):
     summary = {**counts, "passes": passes, "reverseRenderer": reverse_renderer, "processed": len(samples), "detected": detected, "gazeTrackVersion": GAZE_TRACK_VERSION,
                "backend": "WebGL GPU" if use_gpu else native_tasks.backend(), "renderer": renderer,
                "mediaPipeVersion": mp.__version__, "modelSha256": model_hash}
+    if focus:
+        summary["infantFocus"] = scene["infantFocus"] = {"body":body_area, "head":head_area}
     payload = {
         "scene": scene,
         "indices": LANDMARKS,

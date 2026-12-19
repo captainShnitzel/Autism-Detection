@@ -14,7 +14,7 @@ from frame_pipeline import thread_budget, converted
 
 SIDES = ("left", "right")
 MAX_STEP_MS = 100
-OVERLAY_VERSION = 2
+OVERLAY_VERSION = 3
 
 
 @dataclass(frozen=True)
@@ -357,9 +357,9 @@ def review_limbs(video_path, model_path=None, body=None, head=None, *, progress=
     body, head = arm_regions(body, head)
     selection = "selected" if body else "full"
     if discover and not body:
-        from arm_selection import scout
+        from arm_selection import automatic_regions
         model_path = model_path or Path(__file__).with_name("models") / "pose_landmarker_lite.task"
-        suggestion = scout(video_path, model_path, progress)
+        suggestion = automatic_regions(video_path, model_path, progress)
         selection = "auto"
         if suggestion:
             body, head = arm_regions(*suggestion)
@@ -373,7 +373,8 @@ def review_limbs(video_path, model_path=None, body=None, head=None, *, progress=
                   renderer=extra.get("renderer"), selection=selection)
     setup = arm_motion.calibration(joints, extra.get("size"), head, body)
     cues = arm_motion.appearance(video_path, setup, head, extra["size"], progress) if setup else {}
-    arm_motion.refine(result, [s[0] for s in samples], [s[1] for s in samples], extra, setup, cues)
+    arm_motion.refine(result, [s[0] for s in samples], [s[1] for s in samples], extra, setup, cues,
+                      path=video_path)
     result["profileReview"] = None
     if setup:
         from expression_profile import sample_profile, review_samples
