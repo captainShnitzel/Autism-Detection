@@ -1,4 +1,14 @@
-# Gaze Review v0.2.23
+# Gaze Review v0.2.24
+
+## Changes in v0.2.24
+
+Probe NVENC before consuming overlays, retain libx264 fallback and reuse matching completed frame blocks during MP4 export. GAZE_NVENC=0 selects software. GAZE_NVENC=1 requests a probe even without nvidia-smi. Added a local benchmark for fresh reviews.
+
+## Running a local benchmark
+
+Run `.venv\Scripts\python.exe tools\benchmark_pipeline.py --research "path\clip.mp4"` from the checkout. Omit `--research` for face and arms alone. Pass more filenames to process them in order. Each run uses its own temporary review, forces fresh inference, waits for both workers and prints JSON with wall time, device choices and load. Load counters can include other processes. Model provider order alone does not guarantee every operation ran on a GPU.
+
+On Windows the default overflow folder is the system temporary directory. For another local SSD, point `GAZE_CACHE_DIR` at an existing private directory. The cache contains decoded pixels until the last reader closes and the idle timer expires. A forced process exit can leave temporary files. Run with `GAZE_FRAME_CACHE=0` to disable storage. Set `GAZE_DEVICE=cpu` to disable GPU selection. Use a fresh analysis when changing settings. A saved review can bypass inference.
 
 ## Changes in v0.2.23
 

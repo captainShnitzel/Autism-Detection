@@ -233,7 +233,7 @@ export function overlayDictionary() {
   };
 }
 
-export async function exportMP4(request, id, track, result, signal, progress, options = null) {
+export async function exportMP4(request, id, track, result, signal, progress, options = null, completed = null) {
   const url = "/api/export?id=" + id;
   const {token, size, total, cancelled, patchCache} = await request(url, {});
   if (cancelled) return null;
@@ -256,6 +256,7 @@ export async function exportMP4(request, id, track, result, signal, progress, op
       const response = await request(url, {token, frames});
       if (response.saved) {
         saved = response.saved;
+        completed?.(response);
         return saved;
       }
       progress(i, total);

@@ -933,6 +933,7 @@ field("export-mp4").onclick = async () => {
   status.textContent = "Choose where to save the video with overlay and audio…";
   cancel.onclick = () => controller.abort();
   try {
+    let details = "";
     const saved = await exportMP4(request, project.id, track, result,
       controller.signal, (count, total) => {
         progress.hidden = false;
@@ -941,8 +942,12 @@ field("export-mp4").onclick = async () => {
         cancel.hidden = count === total;
         status.textContent = count === total ? "Finishing MP4…" :
           "Exporting video with overlay · " + Math.floor(100 * count / total) + "%";
-      }, field("export-tracking").checked ? plotOptions() : null);
-    status.textContent = saved ? "Saved " + saved : "Export cancelled.";
+      }, field("export-tracking").checked ? plotOptions() : null, response => {
+        if (response.encoder) details = " · " + response.encoder +
+          (response.reusedFrames ? " · cached frames" : "") +
+          (response.nvencFallback ? " · NVENC unavailable" : "");
+      });
+    status.textContent = saved ? "Saved " + saved + details : "Export cancelled.";
   } catch (error) {
     status.dataset.error = "true";
     status.textContent = error.message;

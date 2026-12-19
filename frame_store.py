@@ -17,7 +17,6 @@ import tempfile
 import threading
 import time
 
-import numpy as np
 
 _MIB = 1 << 20
 _current = ContextVar("frame_session", default=None)
@@ -124,6 +123,7 @@ class Session:
         return view, (location, name, size)
 
     def _produce(self):
+        import numpy as np
         import av
         from frame_pipeline import oriented_pixels
         from video_decode import decoding
@@ -289,6 +289,7 @@ def _blocks(index):
 
 
 def read_block(entry):
+    import numpy as np
     mapping, shape, rows = entry
     view = _view(*mapping)
     frames = np.frombuffer(view, dtype=np.uint8).reshape(-1, *shape)

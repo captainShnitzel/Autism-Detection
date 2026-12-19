@@ -1,7 +1,9 @@
 """Burn the player's transparent overlays into a local, timestamped MP4."""
 import base64
 from concurrent.futures import Future
-from fractions import Fraction
+from contextlib import nullcontext
+from export_codec import choose_codec, video_stream, media
+from frame_store import FramePool, completed_blocks, descriptor
 from pathlib import Path
 from queue import Empty, Full, Queue
 import secrets
@@ -63,7 +65,7 @@ def composite(image, overlay, cache=None):
     region[:] = (patch[:, :, :3] * alpha + region * (255 - alpha) + 127) // 255
 
 
-def encode_video(path, temporary, size, overlays):
+def encode_video(path, temporary, size, overlays, report=None):
     import av
     import cv2
     width, height = size
@@ -71,30 +73,21 @@ def encode_video(path, temporary, size, overlays):
           av.open(str(temporary), "w", format="mp4", options={"movflags": "+faststart"}) as output):
         video = source.streams.video[0]
         origin = (source.start_time or 0) / av.time_base
-        stream = output.add_stream("libx264", rate=video.guessed_rate or video.average_rate or 30,
-                                   options={"crf": "18", "preset": "veryfast"})
-        # 4:2:0 needs even dimensions. One extra row or column preserves landmark positions.
-        stream.cctx.width, stream.cctx.height = width + width % 2, height + height % 2
-        stream.cctx.pix_fmt = "yuv420p"
-        stream.cctx.time_base = video.time_base
-        stream.cctx.flags |= av.codec.context.Flags.frame_duration
-        aspect = video.sample_aspect_ratio
-        if aspect and aspect.numerator > 0:
-            ratio = Fraction(aspect.numerator, aspect.denominator)
-            stream.cctx.sample_aspect_ratio = 1 / ratio if width != video.cctx.width else ratio
-
-        inputs = [video]
+        report = {} if report is None else report
+        entries = completed_blocks(descriptor())
+        codec = choose_codec(video, size, report)
+        stream = video_stream(output, video, size, codec)
+        report.update(encoder=codec, reusedFrames=bool(entries))
         audio = source.streams.audio[0] if source.streams.audio else None
         if audio is not None:
-            inputs.append(audio)
             copy_audio = audio.cctx.name == "aac"
             sound = output.add_stream_from_template(audio) if copy_audio else output.add_stream(
                 "aac", rate=48000, layout="mono" if audio.cctx.channels == 1 else "stereo")
 
         patches = {}
         previous = -1
-        for packet in source.demux(*inputs):
-            if packet.stream == audio:
+        for packet, sample in media(source, video, audio, entries):
+            if packet is not None:
                 if copy_audio:
                     if packet.dts is not None:
                         offset = round(origin / packet.time_base)
@@ -110,33 +103,32 @@ def encode_video(path, temporary, size, overlays):
                         output.mux(sound.encode(frame))
                 continue
 
-            for frame in packet.decode():
-                if frame.time is None:
-                    continue
-                ms = round((frame.time - origin) * 1000)
-                if ms <= previous:
-                    continue
-                previous = ms
-                row = next(overlays, None)
-                if not row or row[0] != ms:
-                    raise ProjectError("Overlay timing differs from the source. Reanalyze the clip.")
-                pixels = oriented_pixels(frame, "bgr24")
-                if pixels.shape[:2] != (height, width):
-                    raise ProjectError("The video changes size during playback.")
-                for patch in row[1:]:
-                    composite(pixels, patch, patches)
-                if width % 2 or height % 2:
-                    pixels = cv2.copyMakeBorder(pixels, 0, height % 2, 0, width % 2, cv2.BORDER_REPLICATE)
-                rendered = av.VideoFrame.from_ndarray(pixels, format="bgr24")
-                rendered.time_base = frame.time_base
-                rendered.pts = frame.pts - round(origin / frame.time_base)
-                rendered.duration = frame.duration
-                # A reordered final frame can report a duration past the MP4 edit boundary.
-                if video.duration is not None:
-                    remaining = (video.start_time or 0) + video.duration - frame.pts
-                    if 0 < remaining < rendered.duration:
-                        rendered.duration = remaining
-                output.mux(stream.encode(rendered))
+            pts, time_base, duration, frame = sample
+            ms = round((float(pts*time_base) - origin) * 1000)
+            if ms <= previous:
+                continue
+            previous = ms
+            row = next(overlays, None)
+            if not row or row[0] != ms:
+                raise ProjectError("Overlay timing differs from the source. Reanalyze the clip.")
+            pixels = (cv2.cvtColor(frame, cv2.COLOR_RGB2BGR) if entries
+                      else oriented_pixels(frame, "bgr24"))
+            if pixels.shape[:2] != (height, width):
+                raise ProjectError("The video changes size during playback.")
+            for patch in row[1:]:
+                composite(pixels, patch, patches)
+            if width % 2 or height % 2:
+                pixels = cv2.copyMakeBorder(pixels, 0, height % 2, 0, width % 2, cv2.BORDER_REPLICATE)
+            rendered = av.VideoFrame.from_ndarray(pixels, format="bgr24")
+            rendered.time_base = time_base
+            rendered.pts = pts - round(origin / time_base)
+            rendered.duration = duration
+            # A reordered final frame can report a duration past the MP4 edit boundary.
+            if video.duration is not None:
+                remaining = (video.start_time or 0) + video.duration - pts
+                if 0 < remaining < rendered.duration:
+                    rendered.duration = remaining
+            output.mux(stream.encode(rendered))
 
         if previous < 0 or next(overlays, None) is not None:
             raise ProjectError("The video ended before all analyzed frames were exported.")
@@ -147,7 +139,9 @@ def encode_video(path, temporary, size, overlays):
 
 class ExportJob:
     """One encoder thread. Keep at most one extra batch of overlays in memory."""
-    def __init__(self, project_id, total, path, identity, destination):
+    def __init__(self, project_id, total, path, identity, destination, frames=None):
+        self.frames = frames if isinstance(frames, FramePool) else None
+        self.report = {}
         self.project_id = project_id
         self.token = secrets.token_urlsafe(24)
         self.size = display_size(path)
@@ -179,7 +173,8 @@ class ExportJob:
                                     delete=False) as file:
                 temporary = Path(file.name)
             try:
-                encode_video(path, temporary, self.size, self.overlays())
+                with self.frames.use(path, existing_only=True) if self.frames else nullcontext():
+                    encode_video(path, temporary, self.size, self.overlays(), self.report)
                 if self.cancelled.is_set():
                     raise ProjectError("Export cancelled.")
                 if identity != file_identity(path):
@@ -194,7 +189,10 @@ class ExportJob:
         except Exception as error:
             self.result.set_exception(ProjectError(f"Could not export the MP4. {error}"))
         else:
-            self.result.set_result({"saved": destination.name})
+            reply = {"saved": destination.name}
+            if self.frames:
+                reply.update(self.report)
+            self.result.set_result(reply)
 
     def send(self, data):
         with self.lock:
@@ -255,7 +253,8 @@ class VideoExports:
                 raise ProjectError("Choose a filename ending in .mp4.")
             if destination == path or (destination.exists() and destination.samefile(path)):
                 raise ProjectError("Choose a different filename to keep the original video.")
-            job = self.job = ExportJob(project_id, status["summary"]["processed"], path, identity, destination)
+            job = self.job = ExportJob(project_id, status["summary"]["processed"], path, identity, destination,
+                                       getattr(self.analysis, "frames", None))
             return {"token": job.token, "size": job.size, "total": job.total, "patchCache": 1}
         finally:
             self.lock.release()
