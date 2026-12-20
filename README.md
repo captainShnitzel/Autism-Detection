@@ -1,4 +1,12 @@
-# Gaze Review v0.2.30
+# Gaze Review v0.2.31
+
+## Changes in v0.2.31
+
+**Cheek raises (AU6).** The review keeps two cheek raises separate when the tracking gap exceeds both measured parts or the second model drops out repeatedly. A continuous mouth pull can still count once if it passes the existing independent mouth checks. During release, weak PyAFAR scores need continuing local cheek movement. A near-complete rise interrupted by a brief blink can move the estimated onset earlier when the same face has strong AU6 readings during and after the blink. Only confirmed samples count toward duration and mouth/cheek overlap.
+
+**Arm timing.** Gesture onset follows sustained wrist movement relative to the shoulder for up to 750 ms before confirmation. If a pose reach ends while the wrist is still moving outward, the review can move the peak to a stronger, sustained extension after up to 300 ms of lost tracking. The recovered peak is a measured frame. The player and MP4 omit the reach label during the gap.
+
+**Using the update.** Reopen a saved review to apply the new timing rules to its tracks. No model downloads are needed. The interval CSV adds `observed_start_ms` for estimated cheek onsets and `gap_start_ms` and `gap_end_ms` for recovered reaches. The event comparison still uses ±500 ms. These estimates are intended for review.
 
 ## Changes in v0.2.30
 

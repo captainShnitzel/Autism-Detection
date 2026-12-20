@@ -124,23 +124,87 @@ function runs(rows,side) {
   return groups;
 }
 
+// A pose reach may end on its strongest frame while the wrist is still
+// moving out. Only move the peak to a measured, more extended position
+// after a brief loss. A camera pan or zoom should not qualify.
+function recoveredPeak(event,rows,stop) {
+  const k=["left","right"].indexOf(event.side);
+  if(k<0 || event.method || event.towardCaregiver) return event;
+  let lo=0, hi=rows.length;
+  while(lo<hi) {
+    const mid=(lo+hi)>>>1;
+    if(rows[mid].t<event.peakMs) lo=mid+1;
+    else hi=mid;
+  }
+  const i=lo;
+  if(i<2 || rows[i]?.t!==event.peakMs || rows[i].end!==event.endMs || rows[i+1]?.points[k]) return event;
+  const a=rows[i-2].points[k], b=rows[i-1].points[k], p=rows[i].points[k];
+  if(!a || !b || !p || rows[i-2].t<event.startMs || rows[i-2].end!==rows[i-1].t ||
+      rows[i-1].end!==event.peakMs || p.extension<.8 || a.r>=b.r || b.r>=p.r ||
+      p.extension-a.extension<.04) return event;
+  let j=i+1;
+  while(j<rows.length && !rows[j].points[k] && rows[j].t<event.endMs+300) j++;
+  const first=rows[j];
+  if(!first || first.t<=event.endMs || first.t-event.endMs>300) return event;
+  let best=first, end=first.t, count=0;
+  for(;j<rows.length && rows[j].t<first.t+200;j++) {
+    const row=rows[j], q=row.points[k];
+    if(!q || row.end>stop || row.t!==end || q.extension<.93 ||
+        q.extension-p.extension<.04 || Math.abs(q.length/p.length-1)>.2 ||
+        distance(q.s,p.s)>.2*p.length || distance(q.hand,p.hand)>.2*p.length ||
+        cosine(q.v,p.v)<.95) break;
+    if(q.extension>best.points[k].extension) best=row;
+    count++;
+    end=row.end;
+  }
+  if(count<3 || end-first.t<100) return event;
+  return {...event,peakMs:best.t,endMs:end,method:"extension after tracking gap",
+    gapStartMs:event.endMs,gapEndMs:first.t,
+    unobservedMs:(event.unobservedMs??0)+first.t-event.endMs};
+}
+
+// A gesture can be confirmed late in its first excursion. Walk back through
+// measured wrist motion relative to the shoulder, never across a rest,
+// missing joint, or the start of the current tracking run.
+function movingStart(seq,first,eligible,reaches) {
+  let start=first;
+  let earliest=seq[first].t-750;
+  for(const r of reaches) {
+    if(r.endMs<=seq[first].t) earliest=Math.max(earliest,r.endMs);
+  }
+  while(start>0) {
+    const p=seq[start-1];
+    if(p.t<earliest || p.end!==seq[start].t || !eligible(p)) break;
+    let moving=false, immediate=false;
+    for(let j=start;j<seq.length && seq[j].t-p.t<=450;j++) {
+      if(seq[j-1].end!==seq[j].t || !eligible(seq[j])) break;
+      const delta=distance(p.v,seq[j].v)/p.length;
+      if(seq[j].t-p.t<=100 && delta>.01) immediate=true;
+      if(delta>.09) { moving=true; break; }
+    }
+    if(!moving || !immediate) break;
+    start--;
+  }
+  return seq[start].t;
+}
+
 // Require repeated full excursions within a single tracked arm. Suppress
 // short isolated folds and end the gesture at a distinct reaching movement.
-function cycles(seq,side) {
+function cycles(seq,side,reaches) {
   const events=[];
   let extended=null,folded=0,train=[];
   const close=()=>{
     if (train.length>=3) events.push({side,method:"repeated flexion",
-      startMs:train[0].start,endMs:train.at(-1).end});
+      startMs:movingStart(seq,train[0].index,()=>true,reaches),endMs:train.at(-1).end});
     train=[];
   };
-  for(const p of seq) {
+  for(const [index,p] of seq.entries()) {
     if (p.extension>=.8) {
       if(extended && folded>=2 && p.t-extended.t>=200 && p.t-extended.t<=1000) {
         if(train.length && extended.t-train.at(-1).end>600) close();
-        train.push({start:extended.t,end:p.end});
+        train.push({index:extended.index,end:p.end});
       }
-      extended=p;
+      extended={t:p.t,index};
       folded=0;
     } else if (p.extension<.5) folded++;
   }
@@ -150,12 +214,11 @@ function cycles(seq,side) {
 
 // Refine existing gesture windows using a raised wrist and continuing
 // motion. A static pose, a tracking break or lowering the arm ends support.
-function expand(seed,seq) {
+function expand(seed,seq,reaches) {
   const elevated=p=>p.v[1]<=.5*p.length;
   const first=seq.findIndex(p=>p.t>=seed.startMs);
   if(first<0 || seq[first].t>=seed.endMs || !elevated(seq[first])) return seed;
-  let start=first;
-  while(start>0 && seq[start-1].t>=seed.startMs-300 && elevated(seq[start-1])) start--;
+  const startMs=movingStart(seq,first,elevated,reaches);
   let endMs=seed.endMs;
   for(let i=first;i<seq.length;i++){
     const x=seq[i];
@@ -168,19 +231,19 @@ function expand(seed,seq) {
     if(!moving && x.t-endMs>200) break;
     if(moving) endMs=x.end;
   }
-  return {...seed,startMs:Math.min(seed.startMs,seq[start].t),endMs,method:"raised wrist"};
+  return {...seed,startMs:Math.min(seed.startMs,startMs),endMs,method:"raised wrist"};
 }
 
 function gestures(rows,base,reaches) {
   const all=[];
   for(const [k,side] of ["left","right"].entries()){
     const segments=runs(rows,k);
-    const candidates=segments.flatMap(seq=>cycles(seq,side));
     const related=reaches.filter(r=>r.side===side||r.side==="both");
+    const candidates=segments.flatMap(seq=>cycles(seq,side,related));
     for (const seed of base.filter(e=>e.side===side)) {
       if(related.some(e=>e.startMs<=seed.startMs && seed.endMs<=e.endMs)) continue;
       const seq=segments.find(s=>s[0].t<=seed.startMs && s.at(-1).end>=seed.endMs);
-      candidates.push(seq?expand({...seed},seq):{...seed});
+      candidates.push(seq?expand({...seed},seq,related):{...seed});
     }
     const merged=[];
     for (const x of candidates.sort((a,b)=>a.startMs-b.startMs)) {
@@ -210,6 +273,9 @@ export function movementReview(track,arms) {
     if(!reach.some(r=>r.startMs<=e.endMs+150 && r.endMs>=e.startMs-150)) reach.push(e);
   }
   reach.sort((a,b)=>a.startMs-b.startMs);
+  for(const [i,event] of reach.entries()) {
+    reach[i]=recoveredPeak(event,rows,reach[i+1]?.startMs??arms.durationMs);
+  }
   const gesture=gestures(rows,arms.gesture,reach);
   const projectedMs=rows.reduce((sum,row)=>sum+(row.points.some(Boolean)?row.end-row.t:0),0);
   return {...arms,reach,gesture,projectedMs};

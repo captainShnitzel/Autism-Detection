@@ -61,7 +61,8 @@ export function reviewLabels(result, ms) {
     ? (gaze==="toward" ? "Toward camera" : "Away from camera") : gazeLabels[gaze];
   const labels=[{kind:gaze, text}, {kind:smile, text:expressionLabels[smile]}];
   if (result.limbs) {
-    const active=events=>events?.some(e=>e.startMs<=ms && ms<e.endMs);
+    const active=events=>events?.some(e=>e.startMs<=ms && ms<e.endMs &&
+      !(e.gapStartMs<=ms && ms<e.gapEndMs));
     labels.push(active(result.limbs.caregiverReach)?{kind:"directed",text:"Toward caregiver?"}:
       active(result.limbs.reach)?{kind:"reach",text:"Possible reach"}:
       active(result.limbs.gesture)?{kind:"gesture",text:"Possible gesture"}:

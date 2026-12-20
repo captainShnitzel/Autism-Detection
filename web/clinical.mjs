@@ -92,6 +92,12 @@ export function measuredEvents(review,key) {
   if (key==="smile") return review.smileSamples;
   if (key==="au6") return review.expressions?.cheekSamples;
   if (key==="au12") return review.expressions?.mouthSamples;
+  if (key==="reach" && review.events.reach?.some(e=>e.gapStartMs!=null)) {
+    const fragments=review.events.reach.flatMap(e=>e.gapStartMs==null ? [e] : [
+      {startMs:e.startMs,endMs:e.gapStartMs},{startMs:e.gapEndMs,endMs:e.endMs},
+    ]);
+    return merge(fragments,review.durationMs);
+  }
   return null;
 }
 
@@ -132,7 +138,8 @@ export function eventCsv(review,scores,reference) {
       rows.push([key,"estimate",e.startMs,e.endMs,e.endMs-e.startMs,
         e.lagMs,e.side,e.peakMs,e.unobservedMs,review.coverage[key],review.expressions.method,reference,
         overlap === null ? "unknown" : overlap,e.method,e.towardCaregiver,e.evidence?.join(" / "),
-        key==="smile" ? e.endMs-e.startMs-(e.unobservedMs??0) : null]);
+        key==="smile" ? e.endMs-e.startMs-(e.unobservedMs??0) : null,
+        e.observedStartMs,e.gapStartMs,e.gapEndMs]);
     }
     const score=scores[key];
     if (!score) continue;
@@ -140,10 +147,10 @@ export function eventCsv(review,scores,reference) {
     for (const e of score.labels) rows.push([key,"manual",e.startMs,e.endMs,
       e.endMs==null?null:e.endMs-e.startMs]);
   }
-  return [["measure","source","start_ms","end_ms","span_ms","au6_minus_au12_onset_ms",
+  const columns=["measure","source","start_ms","end_ms","span_ms","au6_minus_au12_onset_ms",
     "arm","peak_ms","unobserved_within_window_ms","coverage_ms","au6_method","gaze_reference","au12_with_au6","motion_method","toward_caregiver",
-    "smile_evidence","measured_smile_ms"],
-    rows.map(row=>Array.from({length:17},(_,i)=>row[i]??null))];
+    "smile_evidence","measured_smile_ms","observed_start_ms","gap_start_ms","gap_end_ms"];
+  return [columns,rows.map(row=>Array.from({length:columns.length},(_,i)=>row[i]??null))];
 }
 
 export function expressionCsv(track,review) {

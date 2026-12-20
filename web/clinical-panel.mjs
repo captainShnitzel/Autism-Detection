@@ -94,6 +94,9 @@ export function installClinicalPanel({field,state,reference,request,seekButton,e
       row.insertCell().textContent=e.endMs==null ? "—" : seconds(e.endMs-e.startMs);
       row.insertCell().textContent=e.endMs==null ? "Point only" :
         e.evidence ? e.evidence.join(" / ")+(e.unobservedMs ? " · "+seconds(e.endMs-e.startMs-e.unobservedMs)+" measured" : "") :
+        e.observedStartMs!=null ? "Estimated onset before blink · confirmed from "+seconds(e.observedStartMs) :
+        e.gapStartMs!=null ? e.side+" arm · peak "+seconds(e.peakMs)+" · tracking gap "+
+          seconds(e.gapStartMs)+" – "+seconds(e.gapEndMs) :
         e.unobservedMs ? (e.observedEndMs!=null ? "Profile end estimate. " : "")+seconds(e.unobservedMs)+" unobserved" : e.overlap!==undefined ? (e.overlap===null ? "AU6 unknown" : e.overlap ? "With AU6" : "Without AU6") :
         e.lagMs!=null ? "AU6 lag "+seconds(e.lagMs) :
         e.method && !e.side ? e.method : e.side ? e.side+" arm"+(e.peakMs!=null ? " · peak "+seconds(e.peakMs) : "")+
@@ -105,7 +108,7 @@ export function installClinicalPanel({field,state,reference,request,seekButton,e
     if (selected==="au12" && review.expressions.mouthSamples)
       notes.push("PyAFAR supports one mouth event across a tracking gap. Only the measured fragments contribute to duration and smiles.");
     if (selected==="au6" && review.expressions.cheekSamples)
-      notes.push("PyAFAR supports one cheek event across a tracking gap. The gap contributes no measured time or smiles.");
+      notes.push("Only confirmed cheek measurements contribute to duration and smile overlap. Estimated onsets and tracking gaps are excluded from these totals.");
     if (selected==="synchrony") notes.push("Only simultaneous AU12 and AU6 contribute here. This measure keeps the original combined smile definition.");
     if (selected==="smile") notes.push("Overlapping lip-corner pulls, combined smiles and candidate signals count once. The span may include a tracking gap. Only measured time contributes to the total.");
     if (selected==="smile" && labels.smile==null) notes.push("An independent overall smile annotation is needed to score this estimate.");

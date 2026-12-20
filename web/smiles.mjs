@@ -352,29 +352,57 @@ function describe(frames,method,au12,au6,settings) {
     coactivation:classify(au12,frames)};
 }
 
+function reliableAction(s,key,minimum) {
+  const box=s?.infant;
+  return !s?.subjectMismatch && Array.isArray(box) && box.length===4 && box.every(score) &&
+    box[2]>box[0] && box[3]>box[1] && score(s.actions?.[key]) && s.actions[key]>=minimum;
+}
+
+function sameTrack(a,b,maxStep=250) {
+  const [l,t,r,bottom]=a.infant;
+  const box=b.infant;
+  return b.time>a.time && b.time-a.time<=maxStep &&
+    box[0]<r && box[2]>l && box[1]<bottom && box[3]>t;
+}
+
 // A second model may follow the release of an already established action.
 // Never create an onset, fill missing face measurements or cross a new event.
 function supportedEnds(events,key,field,frames,samples) {
   let i=0,j=0;
-  const strong=s=>s?.infant && score(s.actions?.[key]) && s.actions[key]>=.5;
+  const strong=s=>reliableAction(s,key,.5);
+  const off=field==="lift" ? expressionSettings.liftOff : expressionSettings.cheekOff;
   return events.map(({startMs,endMs},n)=>{
     while(i<samples.length && samples[i].time<endMs) i++;
     const a=samples[i-2],b=samples[i-1];
-    if (!strong(a) || !strong(b) || a.time<startMs || b.time-a.time>250 ||
+    if (!strong(a) || !strong(b) || a.time<startMs || !sameTrack(a,b) ||
         endMs-b.time>250) return {startMs,endMs};
     const limit=Math.min(endMs+700,events[n+1]?.startMs??Infinity);
     let last=endMs;
     while(j<frames.length && frames[j].time<endMs) j++;
     for(let k=i;k+1<samples.length;k++){
       const s=samples[k], next=samples[k+1].time;
-      if (!s.infant || !score(s.actions?.[key]) || s.actions[key]<.35 || next>=limit ||
-          next-s.time>250 || s.time-last>100 || s.time-samples[k-1].time>250) break;
-      let p=j, at=last;
+      // The mouth can remain pulled after the cheek releases. Weak AU6
+      // readings alone cannot prolong a measured return to baseline.
+      if (!reliableAction(s,key,.35) || next>=limit ||
+          next-s.time>250 || s.time-last>100 || !sameTrack(samples[k-1],s)) break;
+      const weakCheek=key==="au6" && !strong(s);
+      let p=j, at=last, residual=0, quietMs=0;
       while (p<frames.length && frames[p].time<next) {
         const f=frames[p++];
         if(f.time!==at || !Number.isFinite(f[field]) || f.end<=f.time) break;
         at=f.end;
+        if(weakCheek) {
+          // A weak sample needs repeated residual movement in its own
+          // window. End after half a dwell at the local noise floor.
+          if(f[field]>=off/3) {
+            quietMs=0;
+            if(f.time>=s.time) residual++;
+          } else quietMs+=f.end-f.time;
+          if(quietMs>=expressionSettings.cheekMs/2) break;
+        }
       }
+      if(weakCheek && residual<2) break;
+      if(quietMs>=expressionSettings.cheekMs/2) { last=at; break; }
       if(at!==next) break;
       last=next;
       j=p;
@@ -404,30 +432,28 @@ function cheekEpisodes(events,frames,field,samples) {
     // inside the gap. One missing 5 Hz sample at a time is allowed.
     const from=Math.max(a.startMs,start-450), to=Math.min(b.endMs,end+450);
     while(si<samples.length && samples[si].time<from) si++;
-    let before=0, inside=0, after=0, last=null, missing=false;
+    let before=0, inside=0, after=0, last=null, missing=false, skipped=0;
     for(let i=si;i<samples.length && samples[i].time<to;i++) {
-      const s=samples[i], box=s.infant, au=s.actions?.au6;
+      const s=samples[i], au=s.actions?.au6;
       if (s.subjectMismatch) return false;
-      if (!box && !s.actions && !missing) { missing=true; continue; }
-      if (!Array.isArray(box) || box.length!==4 || !box.every(score) ||
-          box[2]<=box[0] || box[3]<=box[1] || !score(au) || au<.5) return false;
-      if (last) {
-        const [l,t,r,bottom]=last.infant;
-        if (s.time-last.time>450 || box[0]>=r || box[2]<=l || box[1]>=bottom || box[3]<=t)
-          return false;
-      }
+      if (!s.infant && !s.actions && !missing) { missing=true; skipped++; continue; }
+      if (!reliableAction(s,"au6",.5) || (last && !sameTrack(last,s,450))) return false;
       missing=false;
       if(s.time<start) before+=Number(au>=.7);
       else if(s.time>=end) after+=Number(au>=.7);
       else inside++;
       last=s;
     }
-    return before>=2 && after>=2 && inside>=Math.max(1,Math.ceil(gap/400));
+    if (before<2 || after<2 || inside<Math.max(1,Math.ceil(gap/400))) return false;
+    // An interrupted cheek track can still anchor an independently
+    // supported mouth pull. Only join cheeks if the gap is no longer
+    // than an observed flank and the second model dropped out at most once.
+    return {join:skipped<=1 && gap<=Math.max(start-a.startMs,b.endMs-end)};
   }
   for(const next of events) {
-    const prev=grouped.at(-1);
-    if(prev && supported(prev,next)) {
-      gaps.push({before:prev,after:next});
+    const prev=grouped.at(-1), link=prev && supported(prev,next);
+    if(link) gaps.push({before:prev,after:next});
+    if(link?.join) {
       grouped[grouped.length-1]={startMs:prev.startMs,endMs:next.endMs,
         unobservedMs:next.startMs-prev.endMs,method:"PyAFAR-supported grouping"};
     } else grouped.push(next);
@@ -436,7 +462,7 @@ function cheekEpisodes(events,frames,field,samples) {
 }
 
 // A lost fit may split both actions. Require an independently supported
-// cheek episode and AU12 evidence on both sides and inside the same gap.
+// cheek link and AU12 evidence on both sides and inside the same gap.
 // Use only the measured fragments for overlap, duration and frame state.
 function mouthEpisodes(events,gaps,frames,samples) {
   const grouped=[];
@@ -489,6 +515,40 @@ function mouthEpisodes(events,gaps,frames,samples) {
   return grouped;
 }
 
+// A blink can interrupt a bilateral rise just before it meets the dwell
+// requirement. Estimate only the onset of a confirmed episode. The lead-in
+// and blink stay out of measured duration, frame flags and smile overlap.
+function blinkOnsets(events,frames,samples) {
+  const {liftOn,maxBlink,cheekMs}=expressionSettings;
+  let i=0, j=0;
+  return events.map(event=>{
+    const onset=event.startMs;
+    while(i<frames.length && frames[i].time<onset) i++;
+    if(frames[i]?.time!==onset || !(frames[i].lift>=liftOn)) return event;
+    let first=i, blink=false;
+    while(first>0 && frames[first-1].lift==null) {
+      const f=frames[--first];
+      if(f.end!==frames[first+1].time || !score(f.blink) || onset-f.time>300) return event;
+      if(f.blink>=maxBlink) blink=true;
+    }
+    if(!blink) return event;
+    const gap=frames[first].time;
+    let start=first;
+    while(start>0 && !frames[start-1].au6 && frames[start-1].lift>=liftOn &&
+          frames[start-1].end===frames[start].time && gap-frames[start-1].time<=cheekMs) start--;
+    // Allow half a frame of timestamp quantization, never a lone spike.
+    if(first-start<3 || gap-frames[start].time+(frames[start].end-frames[start].time)/2<cheekMs)
+      return event;
+    while(j<samples.length && samples[j].time<onset) j++;
+    const a=samples[j-1], b=samples[j];
+    if(!reliableAction(a,"au6",.5) || !reliableAction(b,"au6",.5) ||
+        a.time<gap || b.time>=event.endMs || !sameTrack(a,b)) return event;
+    const startMs=frames[start].time;
+    return {...event,startMs,observedStartMs:onset,method:"blink onset estimate",
+      unobservedMs:(event.unobservedMs??0)+onset-startMs};
+  });
+}
+
 // Always start from the immutable worker result, including when switching
 // targets, replacing a scene pass, or finishing movement analysis.
 export function expressionReview(raw,scene,profile) {
@@ -514,6 +574,8 @@ export function expressionReview(raw,scene,profile) {
     if(grouped.length<cheek.length) {
       out.cheekSamples=cheek;
       out.au6=grouped;
+    }
+    if(gaps.length) {
       const pulls=mouthEpisodes(mouth,gaps,frames,samples);
       if(pulls.length<mouth.length) {
         out.mouthSamples=mouth;
@@ -521,6 +583,10 @@ export function expressionReview(raw,scene,profile) {
         out.coactivation=classify(pulls,frames);
       }
     }
+  }
+  if (samples?.length && raw.method==="lower-lid proxy") {
+    out.au6=blinkOnsets(out.au6,frames,samples);
+    if(out.au6.some(e=>e.observedStartMs!=null)) out.cheekSamples=cheek;
   }
   if (crop) {
     out.smileReview=crop.candidates;
