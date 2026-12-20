@@ -2,19 +2,21 @@ import {gazeAt} from "./gaze.mjs";
 import {gazeSummary} from "./gaze-summary.mjs";
 import {totalMs} from "./clinical.mjs";
 import {timecode} from "./metrics.mjs";
-import {expressionLabels, expressionState, mouthOnlyMs} from "./smiles.mjs";
+import {expressionLabels, expressionState, mouthOnlyMs, overallSmiles} from "./smiles.mjs";
 
 // Whole-clip values are independent of the current playhead. A missing
 // observation window must stay distinguishable from zero detections.
 export function clipSummary(result) {
   const {towardMs, returns, validMs} = gazeSummary(result);
   const {smile, jointMs} = result.expressions;
+  const overall=overallSmiles(result.expressions);
   const seconds = ms => ms > 0 && ms < 100 ? "<0.1 s" : (ms / 1000).toFixed(1) + " s";
   const rows=[
     ["clip", "Full clip", timecode(result.durationMs)],
     ["toward", result.cameraInSideView ? "Toward camera" : "Toward target", validMs ? seconds(towardMs) : "—"],
     ["returns", "Gaze returns", validMs ? String(returns) : "—"],
     ["disengagement", "Disengagements", validMs ? String(result.events.length) : "—"],
+    ["smiles", "All smiles", overall.validMs ? overall.events.length + " · " + seconds(overall.durationMs) : "—"],
     ["mouth", "Mouth only", jointMs ? seconds(mouthOnlyMs(result.expressions)) : "—"],
     ["smiling", "Combined smiles", jointMs ? smile.length + " · " + seconds(totalMs(smile)) : "—"],
   ];
@@ -23,7 +25,7 @@ export function clipSummary(result) {
     rows.push([kind,label,valid && events ? String(events.length) : "—"]);
   }
   if (e.smileReview || a) {
-    count("candidate","Smile candidates",e.smileReview,e.reviewMs??jointMs);
+    count("candidate","Candidate signals",e.smileReview,e.reviewMs??jointMs);
     count("au12","Mouth pulls",e.au12,e.mouthMs);
     count("au6","Cheek raises",e.au6,e.cheekMs);
     count("reach","Reaches",a?.reach,a?.trackedMs);

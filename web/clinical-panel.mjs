@@ -93,6 +93,7 @@ export function installClinicalPanel({field,state,reference,request,seekButton,e
       row.insertCell().append(e.endMs==null ? "—" : seekButton(e.endMs));
       row.insertCell().textContent=e.endMs==null ? "—" : seconds(e.endMs-e.startMs);
       row.insertCell().textContent=e.endMs==null ? "Point only" :
+        e.evidence ? e.evidence.join(" / ")+(e.unobservedMs ? " · "+seconds(e.endMs-e.startMs-e.unobservedMs)+" measured" : "") :
         e.unobservedMs ? (e.observedEndMs!=null ? "Profile end estimate. " : "")+seconds(e.unobservedMs)+" unobserved" : e.overlap!==undefined ? (e.overlap===null ? "AU6 unknown" : e.overlap ? "With AU6" : "Without AU6") :
         e.lagMs!=null ? "AU6 lag "+seconds(e.lagMs) :
         e.method && !e.side ? e.method : e.side ? e.side+" arm"+(e.peakMs!=null ? " · peak "+seconds(e.peakMs) : "")+
@@ -105,8 +106,8 @@ export function installClinicalPanel({field,state,reference,request,seekButton,e
       notes.push("PyAFAR supports one mouth event across a tracking gap. Only the measured fragments contribute to duration and smiles.");
     if (selected==="au6" && review.expressions.cheekSamples)
       notes.push("PyAFAR supports one cheek event across a tracking gap. The gap contributes no measured time or smiles.");
-    if (selected==="synchrony" || selected==="smile")
-      notes.push("Combined smile and AU overlap use the same estimated times with separate manual labels.");
+    if (selected==="synchrony") notes.push("Only simultaneous AU12 and AU6 contribute here. This measure keeps the original combined smile definition.");
+    if (selected==="smile") notes.push("Overlapping lip-corner pulls, combined smiles and candidate signals count once. The span may include a tracking gap. Only measured time contributes to the total.");
     if (selected==="smile" && labels.smile==null) notes.push("An independent overall smile annotation is needed to score this estimate.");
     if (movement(selected)) {
       notes.push("Check the video at each peak. The windows show movement evidence and cannot establish intent.");
@@ -116,7 +117,8 @@ export function installClinicalPanel({field,state,reference,request,seekButton,e
     if (review.events[selected]?.some(e=>["profile flow","profile sweep"].includes(e.method)))
       notes.push("Side-view tracking uses image motion near a recently tracked shoulder. The wrist may be obscured at the peak.");
     if (selected==="caregiverReach") notes.push("This subset requires a second person in view. Direction cannot establish intent or contact.");
-    if (selected==="smileReview") notes.push(review.expressions.reviewMs ? "Side-view candidates use corner pull and eye narrowing across rotated crops. AU6 is unverified. These do not count as combined smiles." : "Mouth and cheek cues rose together. These extra candidates are excluded from combined smile counts.");
+    if (selected==="smileReview") notes.push((review.expressions.reviewMs ? "Side-view crops show a corner pull and eye narrowing. AU6 is unverified." :
+      "Mouth and cheek cues rose together.")+" These signals already contribute to the overall smile count.");
     if (score?.pointMatches) {
       const {tp,fp,fn,toleranceMs,rows}=score.pointMatches;
       notes.push(tp+" matched, "+fp+" extra and "+fn+" missed peaks at ±"+toleranceMs+" ms, paired one to one.");
@@ -128,6 +130,10 @@ export function installClinicalPanel({field,state,reference,request,seekButton,e
     if (score?.matches) notes.push(score.matches.tp+" matched, "+score.matches.fp+" extra and "+
       score.matches.fn+" missed intervals at ±"+score.matches.toleranceMs+" ms on both boundaries. "+
       "Intervals must overlap. This tolerance affects matching only.");
+    if (score?.overlapMatches) {
+      const {tp,fp,fn}=score.overlapMatches;
+      notes.push("With any measured overlap, "+tp+" matched, "+fp+" extra and "+fn+" missed. Each interval can match once.");
+    }
     if (score?.points.length && !score.pointOnly) {
       for (const point of score.points) if (point.nearestMs!=null) {
         notes.push("Closest "+(selected==="reach"?"peak":"start")+" to "+seconds(point.startMs)+
@@ -138,13 +144,13 @@ export function installClinicalPanel({field,state,reference,request,seekButton,e
       "Duration comparison stops at "+seconds(score.stop)+".");
     field("clinical-detail").textContent=notes.join(" ");
   }
-  function renderSummary({gaze,au12,au6,smileMs,jointMs,coactivation:c,counts}) {
+  function renderSummary({gaze,au12,au6,smileMs,coactivation:c,counts}) {
     const rate = n => n == null ? "—" : n.toFixed(2);
     field("toward-per-minute").textContent = gaze.validMs ? rate(gaze.towardSecondsPerMinute)+" s" : "—";
     field("returns-per-minute").textContent = rate(gaze.returnsPerMinute);
     field("smile-duration").textContent = seconds(smileMs);
-    field("smile-coverage").textContent = percent(jointMs/review.durationMs);
-    for (const key of ["smile","smileReview","reach","caregiverReach","gesture"])
+    field("smile-coverage").textContent = percent(review.coverage.smile/review.durationMs);
+    for (const key of ["smile","synchrony","smileReview","reach","caregiverReach","gesture"])
       field("count-"+key).textContent=counts[key]??"—";
     field("reach-coverage").textContent=percent(review.coverage.reach/review.durationMs);
     const actions=field("action-rates");
@@ -166,8 +172,8 @@ export function installClinicalPanel({field,state,reference,request,seekButton,e
     renderSummary(review.summary);
     arms.display();
     const method=review.expressions.method;
-    field("expression-note").textContent="Blue marks mouth activity (AU12) without cheek activity (AU6). "+
-      "Purple marks a combined smile. Rose marks additional smile candidates for review. Missing evidence stays uncertain. "+
+    field("expression-note").textContent="All smiles includes blue lip-corner pulls, purple combined smiles and rose partial smiles. "+
+      "Overlapping signals count once. Cheek raises alone are excluded. "+
       "AU6 method · "+method+". Positive lag means AU6 began later.";
     try { scores=scoreReview(review,labels,state.cameraIntervals.length>0); }
     catch(e) { scores={}; status(e.message+" This row was excluded from comparison.",true); }

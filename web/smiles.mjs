@@ -10,17 +10,64 @@ export const expressionSettings = Object.freeze({
 // Frame display is separate from the two action detectors. A null overlap
 // means one region was unscorable, even if the other action was confirmed.
 export function expressionState(frame) {
-  if (frame?.profileCandidate) return "candidate";
-  if (frame?.smile == null) return "uncertain";
-  if (frame.smile) return "smiling";
-  if (frame.reviewSmile) return "candidate";
-  return frame.au12 ? "mouth" : "absent";
+  if (frame?.smile) return "smiling";
+  if (frame?.profileCandidate || frame?.reviewSmile) return "candidate";
+  if (frame?.au12) return "mouth";
+  return frame?.smile == null ? "uncertain" : "absent";
 }
 
 export const expressionLabels = Object.freeze({
-  mouth: "Mouth activity", smiling: "Combined smile", candidate:"Smile candidate",
+  mouth: "Lip-corner smile", smiling: "Combined smile", candidate:"Partial smile",
   absent: "No smile detected", uncertain: "Smile uncertain",
 });
+
+// The worker's smile flag remains the original AU12/AU6 intersection.
+// Count overlapping evidence once. Touching endpoints and separate movements
+// stay distinct. Only an already supported AU12 group may span a lost fit.
+function smileWindows(mouth, expressions) {
+  const inputs=[];
+  const add=(events,source)=>{
+    for(const {startMs,endMs} of events??[]) {
+      if(endMs>startMs) inputs.push({startMs,endMs,source});
+    }
+  };
+  add(mouth,"AU12");
+  add(expressions.synchrony??expressions.smile,"AU12 + AU6");
+  add(expressions.smileReview,expressions.reviewMs ? "Profile" : "Joint rise");
+  inputs.sort((a,b)=>a.startMs-b.startMs || b.endMs-a.endMs);
+  const events=[];
+  for(const {startMs,endMs,source} of inputs) {
+    const last=events.at(-1);
+    if(!last || startMs>=last.endMs) {
+      events.push({startMs,endMs,evidence:[source]});
+    } else {
+      last.endMs=Math.max(last.endMs,endMs);
+      if(!last.evidence.includes(source)) last.evidence.push(source);
+    }
+  }
+  return events;
+}
+
+export function overallSmiles(expressions) {
+  const events=smileWindows(expressions.au12,expressions);
+  const samples=expressions.mouthSamples ? smileWindows(expressions.mouthSamples,expressions) : events;
+  let i=0, durationMs=0;
+  for(const event of events) {
+    let measured=0;
+    while(i<samples.length && samples[i].startMs<event.endMs) {
+      measured+=samples[i].endMs-samples[i].startMs;
+      i++;
+    }
+    const gap=event.endMs-event.startMs-measured;
+    if(gap>0) event.unobservedMs=gap;
+    durationMs+=measured;
+  }
+  // Profile analysis reports aggregate coverage, so do not add potentially
+  // overlapping coverage times. Measured positives always supply a lower bound.
+  const validMs=Math.max(expressions.mouthMs??0,expressions.jointMs??0,
+    expressions.reviewMs??0,durationMs);
+  return {events,samples,validMs,durationMs};
+}
 
 // Count only the measured part of a mouth event outside AU6. Splitting
 // one mouth event around an overlap must not inflate the event count.

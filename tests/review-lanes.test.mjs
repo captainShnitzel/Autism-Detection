@@ -66,13 +66,13 @@ test("a triangle seeks to the exact departure while either band seeks freely", (
   assert.equal(at(1002,16),2000);
 });
 
-test("clip summary separates returns from disengagements and uses overlap events for smiles", () => {
+test("clip summary keeps inclusive smiles and combined smiles separate", () => {
   const result = review();
-  assert.deepEqual(clipSummary(result).map(row=>row[2]), ["00:02.000","0.7 s","2","2","0.0 s","1 · 0.4 s"]);
+  assert.deepEqual(clipSummary(result).map(row=>row[2]), ["00:02.000","0.7 s","2","2","1 · 0.4 s","0.0 s","1 · 0.4 s"]);
   result.expressions.smile = [];
   assert.equal(clipSummary(result).at(-1)[2], "0 · 0.0 s");
   result.observableMs = result.expressions.jointMs = 0;
-  assert.deepEqual(clipSummary(result).slice(1).map(row=>row[2]), ["—","—","—","—","—"]);
+  assert.deepEqual(clipSummary(result).slice(1).map(row=>row[2]), ["—","—","—","—","—","—"]);
 });
 
 test("mouth activity, overlap and uncertainty stay distinct in labels, both timelines and totals", () => {
@@ -87,16 +87,16 @@ test("mouth activity, overlap and uncertainty stay distinct in labels, both time
       {time:1400,end:1600,au12:false,au6:true,smile:false},
       {time:1600,end:1800,au12:false,au6:false,smile:false},
     ],
-    jointMs:1700, smile:[{startMs:400,endMs:900}],
+    mouthMs:1800, au12:[{startMs:0,endMs:1400}], jointMs:1700, smile:[{startMs:400,endMs:900}],
   };
   const at = ms => reviewLabels(result, ms)[1].text;
   assert.deepEqual([399,400,899,900,1000,1400,1600,1800].map(at), [
-    "Mouth activity","Combined smile","Combined smile","Smile uncertain",
-    "Mouth activity","No smile detected","No smile detected","Smile uncertain",
+    "Lip-corner smile","Combined smile","Combined smile","Lip-corner smile",
+    "Lip-corner smile","No smile detected","No smile detected","Smile uncertain",
   ]);
   assert.deepEqual(paint(result).bands.slice(-4), [
     [reviewColors.mouth,0,30,200,15], [reviewColors.smiling,200,30,250,15],
-    [reviewColors.mouth,500,30,200,15], [reviewColors.absent,700,30,200,15],
+    [reviewColors.mouth,450,30,250,15], [reviewColors.absent,700,30,200,15],
   ]);
-  assert.deepEqual(clipSummary(result).slice(-2).map(row=>row[2]), ["0.8 s","1 · 0.5 s"]);
+  assert.deepEqual(clipSummary(result).slice(-3).map(row=>row[2]), ["1 · 1.4 s","0.8 s","1 · 0.5 s"]);
 });

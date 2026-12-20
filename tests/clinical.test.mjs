@@ -138,7 +138,7 @@ test("video summary and CSV count events once and distinguish zero from unscored
   assert.deepEqual([smile,smileReview,n,caregiverReach,gesture],[1,0,2,1,null]);
   const [header,[row]]=clinicalSummaryCsv(rr,"camera","test");
   assert.equal(header.length,row.length);
-  assert.deepEqual(row.slice(-8),[1,0,2,1,null,1000,800,0]);
+  assert.deepEqual(row.slice(-11),[1,0,2,1,null,1000,800,0,1,600,2000]);
   const [fields,events]=eventCsv(rr,{},"camera");
   assert.equal(events.find(e=>e[0]==="reach")[fields.indexOf("toward_caregiver")],true);
 });

@@ -52,8 +52,8 @@ function drawSummary(canvas, result, unit, margin, top) {
 }
 
 function drawKey(ctx, width, y, unit) {
-  const items = [["toward", "Toward"], ["away", "Away"], ["mouth", "Mouth only"], ["smiling", "Combined smile"],
-    ["candidate", "Candidate"], ["absent", "No smile"], ["uncertain", "Uncertain"], ["disengagement", "Disengagement"]];
+  const items = [["toward", "Toward"], ["away", "Away"], ["mouth", "Lip-corner smile"], ["smiling", "Combined smile"],
+    ["candidate", "Partial smile"], ["absent", "No smile"], ["uncertain", "Uncertain"], ["disengagement", "Disengagement"]];
   const size = unit * .022, symbol = size * .78;
   ctx.font = font(size, 500);
   const widths = items.map(([, label]) => Math.ceil(ctx.measureText(label).width) + size * 1.15);

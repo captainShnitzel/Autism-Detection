@@ -42,7 +42,7 @@ test("gaze stays above smile at fixed coordinates through all status changes", t
   labels.length = positions.length = 0;
   const corners = [0,40,80,120].map(ms=>render(ms)[2].slice(0,2));
   for (const corner of corners) assert.deepEqual(corner, corners[0]);
-  assert.deepEqual(labels, ["Gaze toward target","No smile detected","Gaze away","Mouth activity",
+  assert.deepEqual(labels, ["Gaze toward target","No smile detected","Gaze away","Lip-corner smile",
     "Gaze away","Combined smile","Gaze uncertain","Smile uncertain"]);
   assert.equal(positions[0][0], positions[1][0]);
   assert.ok(positions[0][1] < positions[1][1]);
@@ -79,7 +79,7 @@ test("portrait and landscape MP4s fit the summary, labels, timeline and cursor w
   for (const size of [[576,1024],[1920,1080],[160,90]]) {
     labels.length = 0;
     const draw = overlayRenderer(size, review);
-    assert.ok(["Full clip","Gaze","Smile","Disengagement","Mouth only","Combined smiles"].every(s=>labels.includes(s)));
+    assert.ok(["Full clip","Gaze","Smile","Disengagement","All smiles","Mouth only","Combined smiles"].every(s=>labels.includes(s)));
     labels.length = 0;
     const [ms, summary, badges, strip, cursor] = draw(0);
     assert.equal(ms, 0);
@@ -194,6 +194,7 @@ test("player and clean MP4 share full-clip reach and smile counts even outside a
   assert.equal(value("reach"),"2");
   assert.equal(value("directed"),"1");
   assert.equal(value("gesture"),"—");
+  assert.equal(value("smiles"),"1 · 0.4 s");
   assert.equal(value("smiling"),"1 · 0.4 s");
   assert.equal(value("candidate"),"0");
   assert.equal(reviewLabels(review,200)[2].kind,"directed");
