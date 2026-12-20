@@ -84,12 +84,19 @@ export function scoreMeasure(predictions, references, durationMs, toleranceMs=de
     iou:unionMs ? sharedMs/unionMs : null, matches};
 }
 
+export function measuredEvents(review,key) {
+  if (key==="gaze") return review.gazeSamples;
+  if (key==="au6") return review.expressions?.cheekSamples;
+  if (key==="au12") return review.expressions?.mouthSamples;
+  return null;
+}
+
 export function scoreReview(review, references, calibrated=false) {
   const scores={};
   for (const key of Object.keys(measures)) {
     if (key==="gaze" && calibrated) continue;
     const score=scoreMeasure(review.events[key]??[],references?.[key],review.durationMs);
-    const samples=key==="gaze" ? review.gazeSamples : key==="au6" ? review.expressions?.cheekSamples : null;
+    const samples=measuredEvents(review,key);
     if (score?.matches && samples && review.events[key].some(e=>e.unobservedMs)) {
       const observed=scoreMeasure(samples,references[key],review.durationMs);
       const bounds=merge(score.labels.filter(e=>e.endMs!=null),score.stop).map(e=>[e.startMs,e.endMs]);

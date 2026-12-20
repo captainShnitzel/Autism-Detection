@@ -42,3 +42,37 @@ test("repeated supported folds form one gesture that stops at a reach",()=>{
   assert.equal(result.gesture[0].endMs,1500);
   assert.deepEqual(arms,before);
 });
+
+function lean(i,k) {
+  if(k===0) return null;
+  const u=Math.min(1,Math.max(0,(i-9)/10));
+  const x=.25+.15*u, y=.45, dx=.08+.18*u;
+  return [[x,y],[x+dx/2,y+.065*(1-u)],[x+dx,y]];
+}
+
+test("a single bent arm can extend during a lean without assigning intent",()=>{
+  const {track,arms}=sample(lean,42);
+  const copy=structuredClone(arms);
+  const result=movementReview(track,arms);
+  assert.equal(result.reach.length,1);
+  const [e]=result.reach;
+  assert.equal(e.side,"right");
+  assert.equal(e.towardCaregiver,null);
+  assert.ok(e.startMs<e.peakMs && e.peakMs<e.endMs);
+  assert.deepEqual(movementReview(track,result).reach,result.reach);
+  assert.deepEqual(arms,copy);
+});
+
+test("lean requires a measured bend and sustained extension without long gaps",()=>{
+  for (const fn of [
+    (i,k)=>i>=13 && i<=17?null:lean(i,k),
+    (i,k)=>i>=23?null:lean(i,k),
+    (i,k)=>lean(i,k)?.map(([x,y])=>[x,.45]),
+    (i,k)=>lean(2,k)?.map(([x,y])=>[x+.01*i,y]),
+    (i,k)=>lean(2,k)?.map(([x,y])=>[x*(.5+i*.03),y*(.5+i*.03)]),
+    (i,k)=>lean(i,k)?.map(([x,y])=>[x-lean(i,k)[0][0]+.3,y]),
+  ]) {
+    const {track,arms}=sample(fn,42);
+    assert.deepEqual(movementReview(track,arms).reach,[]);
+  }
+});

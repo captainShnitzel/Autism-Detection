@@ -14,7 +14,7 @@ from frame_pipeline import thread_budget, converted
 
 SIDES = ("left", "right")
 MAX_STEP_MS = 100
-OVERLAY_VERSION = 3
+OVERLAY_VERSION = 4
 
 
 @dataclass(frozen=True)
@@ -254,6 +254,35 @@ def _track(video_path, model_path, body, head, joints, extra=None, progress=None
         return samples, duration
 
 
+def _held_lifts(run, values):
+    """Require a lowered arm, a sustained forward lift and a measured release."""
+    low = hold = None
+    strong = 0
+    for i, (t, end, _) in enumerate(run):
+        a = values[i]
+        if i and run[i-1][1] != t:
+            low = hold = None
+        if hold is not None:
+            if a.up < -.8:
+                if 800 <= t - hold <= 3500 and strong >= 500:
+                    yield low, t
+                low = hold = None
+            elif t - hold > 3500:
+                low = hold = None
+            else:
+                if a.forward >= .4 and a.extension <= .85:
+                    strong += end - t
+                continue
+        if low is not None and t - low > 1500:
+            low = None
+        if a.up <= -1 and a.extension >= .9 and a.forward <= .35:
+            low, origin = t, a
+        elif (low is not None and t - low >= 150 and a.up >= -.4 and
+              a.up - origin.up >= .6 and a.forward >= .45 and a.extension <= .85 and
+              abs(origin.x) - abs(a.x) >= .3 and a.x * origin.x >= 0):
+            hold, strong = t, end - t
+
+
 def _propose(run, side, output):
     """Look for motion in observations at most 100 ms apart from one arm only."""
     if len(run) < 4:
@@ -312,6 +341,16 @@ def _propose(run, side, output):
             if kind == "reach":
                 event["peakMs"] = max(group, key=lambda w: w[3])[2]
             output[kind].append(event)
+
+    # A hand coming toward the camera can shorten in projection and stay
+    # below shoulder height. Report it only as a possible gesture. Existing
+    # proposals on this arm take priority over the additional pattern.
+    for start, stop in _held_lifts(run, values):
+        if any(e["side"] == side and e["startMs"] < stop and start < e["endMs"]
+               for key in ("reach", "gesture") for e in output[key]):
+            continue
+        output["gesture"].append(dict(startMs=start, endMs=stop, side=side,
+                                      unobservedMs=0, method="sustained hand lift"))
 
 
 def summarize_arms(samples, duration_ms):

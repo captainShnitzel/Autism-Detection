@@ -340,7 +340,7 @@ function supportedEnds(events,key,field,frames,samples) {
 // measurement supports continuity across a lost fit. Keep the original
 // samples for durations, expression states and mouth/cheek overlap.
 function cheekEpisodes(events,frames,field,samples) {
-  const grouped=[];
+  const grouped=[], gaps=[];
   let fi=0, si=0;
   function supported(a,b) {
     const start=a.endMs, end=b.startMs, gap=end-start;
@@ -380,9 +380,64 @@ function cheekEpisodes(events,frames,field,samples) {
   for(const next of events) {
     const prev=grouped.at(-1);
     if(prev && supported(prev,next)) {
+      gaps.push({before:prev,after:next});
       grouped[grouped.length-1]={startMs:prev.startMs,endMs:next.endMs,
         unobservedMs:next.startMs-prev.endMs,method:"PyAFAR-supported grouping"};
     } else grouped.push(next);
+  }
+  return {grouped,gaps};
+}
+
+// A lost fit may split both actions. Require an independently supported
+// cheek episode and AU12 evidence on both sides and inside the same gap.
+// Use only the measured fragments for overlap, duration and frame state.
+function mouthEpisodes(events,gaps,frames,samples) {
+  const grouped=[];
+  let fi=0, si=0, ci=0;
+  function supported(a,b) {
+    const start=a.endMs, end=b.startMs, gap=end-start;
+    if (a.unobservedMs || gap<=0 || gap>1500 || gap>(start-a.startMs)+(b.endMs-end)) return 0;
+    while(ci<gaps.length && gaps[ci].after.startMs<=start) ci++;
+    const pair=gaps[ci];
+    // Both mouth fragments must overlap the corresponding measured cheek
+    // fragments. The mouth interruption must fit inside the cheek gap.
+    if (!pair || a.startMs>=pair.before.endMs || pair.before.endMs>start ||
+        end>pair.after.startMs || pair.after.startMs>=b.endMs) return 0;
+    while(fi<frames.length && frames[fi].time<start) fi++;
+    let at=start, missing=0, low=0;
+    for(let i=fi; i<frames.length && frames[i].time<end; i++) {
+      const f=frames[i];
+      if (f.time!==at || f.end<=at) return 0;
+      if(f.mouthIntensity==null) missing+=f.end-at;
+      else if(!Number.isFinite(f.mouthIntensity)) return 0;
+      low=f.mouthIntensity!=null && f.mouthIntensity<expressionSettings.mouthOff ? low+f.end-at : 0;
+      if(low>=expressionSettings.mouthMs) return 0;
+      at=f.end;
+    }
+    if(at!==end || missing<gap*.75) return 0;
+    const from=Math.max(a.startMs,start-450), to=Math.min(b.endMs,end+450);
+    while(si<samples.length && samples[si].time<from) si++;
+    let before=0, during=0, after=0, positive=false, last=null;
+    for(let i=si;i<samples.length && samples[i].time<to;i++) {
+      const s=samples[i], au=s.actions?.au12;
+      if(s.subjectMismatch) return 0;
+      if(!s.infant && !s.actions) continue;
+      if(!s.infant || !score(au) || au<.2 || (last!=null && s.time-last>450)) return 0;
+      if(s.time<start) before+=Number(au>=.7);
+      else if(s.time>=end) after+=Number(au>=.7);
+      else {
+        during++;
+        if(au>=.5) positive=true;
+      }
+      last=s.time;
+    }
+    return before>=2 && after>=2 && positive && during>=Math.ceil(gap/400) ? missing : 0;
+  }
+  for(const e of events) {
+    const prev=grouped.at(-1), gap=prev && supported(prev,e);
+    if(gap) grouped[grouped.length-1]={startMs:prev.startMs,endMs:e.endMs,
+      unobservedMs:gap,method:"PyAFAR-supported mouth grouping"};
+    else grouped.push(e);
   }
   return grouped;
 }
@@ -408,10 +463,16 @@ export function expressionReview(raw,scene,profile) {
   const out=describe(frames,raw.method,mouth,cheek,expressionSettings);
   out.mode=raw.mode;
   if (samples?.length && cheek.length>=2) {
-    const grouped=cheekEpisodes(cheek,frames,raw.method==="cheekSquint"?"cheek":"lift",samples);
+    const {grouped,gaps}=cheekEpisodes(cheek,frames,raw.method==="cheekSquint"?"cheek":"lift",samples);
     if(grouped.length<cheek.length) {
       out.cheekSamples=cheek;
       out.au6=grouped;
+      const pulls=mouthEpisodes(mouth,gaps,frames,samples);
+      if(pulls.length<mouth.length) {
+        out.mouthSamples=mouth;
+        out.au12=pulls;
+        out.coactivation=classify(pulls,frames);
+      }
     }
   }
   if (crop) {

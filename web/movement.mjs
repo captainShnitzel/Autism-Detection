@@ -63,6 +63,54 @@ function bilateral(rows) {
   return events;
 }
 
+// A moving shoulder rules out the stationary extension test. For a lean,
+// require a bent arm, coordinated shoulder and wrist travel, a large
+// shoulder-relative change and a sustained straight arm. Neither a pan
+// nor a uniform zoom alone changes elbow extension.
+function leaning(rows,k,side) {
+  const events=[];
+  let history=[],active=[];
+  function finish() {
+    if(active.length>=3 && active.at(-1).t-active[0].t>=100) {
+      const peak=active.reduce((a,b)=>a.r>=b.r?a:b);
+      events.push({startMs:active[0].start,peakMs:peak.t,endMs:active.at(-1).end,
+        side,method:"extension with lean",towardCaregiver:null});
+    }
+    active=[];
+  }
+  for(const [i,{t,points}] of rows.entries()) {
+    const p=points[k];
+    if(!p) continue;
+    if(history.length && t-history.at(-1).t>100) history=[];
+    if(active.length && t-active.at(-1).t>100) finish();
+    while(history.length && t-history[0].t>1000) history.shift();
+    const prior=[];
+    if(p.extension>=.93) {
+      for(const a of history) {
+        if(t-a.t<300) break;
+        if(a.extension>=.75 || p.r<1.8*a.r || p.length<1.3*a.length) continue;
+        const hand=sub(p.hand,a.hand), shoulder=sub(p.s,a.s);
+        if(norm(hand)>=.5*p.length && norm(shoulder)>=.5*p.length &&
+            norm(sub(p.v,a.v))>=.4*p.length && cosine(hand,shoulder)>=.5) prior.push(a);
+      }
+    }
+    history.push({t,...p});
+    if(prior.length<3 || prior.at(-1).t-prior[0].t<60) continue;
+    let end=t, last=t, measured=0;
+    for(let j=i;j<rows.length && rows[j].t-t<=450;j++) {
+      const next=rows[j].points[k];
+      if(!next) continue;
+      if(rows[j].t-last>100 || next.extension<.9) break;
+      last=rows[j].t;
+      end=rows[j].end;
+      measured+=end-last;
+    }
+    if(measured>=350) active.push({start:prior[0].t,t,end,r:p.r});
+  }
+  finish();
+  return events;
+}
+
 function runs(rows,side) {
   const groups=[];
   let current=[];
@@ -158,7 +206,7 @@ export function movementReview(track,arms) {
   const rows=track.gaze.map(([t],i)=>({t,end:Math.min(track.gaze[i+1]?.[0]??arms.durationMs,t+100),
     points:[0,1].map(k=>point(arms.joints[t]?.[k],width,height))}));
   const reach=[...arms.reach];
-  for(const e of bilateral(rows)) {
+  for(const e of [...bilateral(rows),...leaning(rows,0,"left"),...leaning(rows,1,"right")]) {
     if(!reach.some(r=>r.startMs<=e.endMs+150 && r.endMs>=e.startMs-150)) reach.push(e);
   }
   reach.sort((a,b)=>a.startMs-b.startMs);

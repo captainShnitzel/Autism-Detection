@@ -88,6 +88,37 @@ class ArmReview(unittest.TestCase):
         self.assertEqual(result["gesture"][0]["side"], "right")
         self.assertEqual(result["reach"], [])
 
+    def test_sustained_lift_uses_depth_and_measured_release(self):
+        # The hand rises below shoulder level, moves forward, then lowers.
+        low = Arm(.94, -1.15, .95, .10)
+        middle = Arm(.76, -.74, .90, .30)
+        held = Arm(.43, -.33, .75, .58)
+        positions = [low]*6 + [middle]*4 + [held]*20 + [middle]*2 + [low]*5
+        for side, sign in [("left", 1), ("right", -1)]:
+            track = [(50*i, {side: Arm(sign*a.x, a.up, a.extension, a.forward)})
+                     for i, a in enumerate(positions)]
+            result = summarize_arms(track, 50*len(track))
+            self.assertEqual(result["reach"], [])
+            self.assertEqual(len(result["gesture"]), 1)
+            event = result["gesture"][0]
+            self.assertEqual(event["method"], "sustained hand lift")
+            self.assertEqual(event["side"], side)
+            self.assertEqual(event["unobservedMs"], 0)
+            self.assertEqual((event["startMs"], event["endMs"]), (250, 1600))
+
+    def test_no_lift_for_gaps_brief_motion_flat_depth_or_no_release(self):
+        low = Arm(.94, -1.15, .95, .10)
+        middle = Arm(.76, -.74, .90, .30)
+        held = Arm(.43, -.33, .75, .58)
+        flat = Arm(.43, -.33, .75, .10)
+        onset, release = [low]*6 + [middle]*4, [middle]*2 + [low]*5
+        for positions in [onset + [held]*8 + release, onset + [flat]*20 + release,
+                          onset + [held]*20, onset + [held]*12 + [None] + [held]*10 + release,
+                          [held]*20 + release, onset + [held]*85 + release]:
+            track = [(50*i, {"left": a} if a else {}) for i, a in enumerate(positions)]
+            result = summarize_arms(track, 50*len(track))
+            self.assertEqual(result["gesture"], [])
+
     def test_reject_bad_timestamps(self):
         with self.assertRaises(ValueError):
             summarize_arms([(200, {}), (100, {})], 400)

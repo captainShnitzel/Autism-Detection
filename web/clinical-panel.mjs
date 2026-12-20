@@ -1,4 +1,4 @@
-import {clinicalReview, scoreReview, eventCsv, expressionCsv, clinicalSummaryCsv, measures, totalMs} from "./clinical.mjs";
+import {clinicalReview, scoreReview, eventCsv, expressionCsv, clinicalSummaryCsv, measures, totalMs, measuredEvents} from "./clinical.mjs";
 import {installArmPanel} from "./arm-panel.mjs";
 import {installScene} from "./scene-panel.mjs";
 import {parseIntervals} from "./intervals.mjs";
@@ -101,6 +101,8 @@ export function installClinicalPanel({field,state,reference,request,seekButton,e
     const notes=[];
     if (!review.coverage[selected]) notes.push("No usable observations. This measure is unscored.");
     if (selected==="gaze" && state.cameraIntervals.length) notes.push("Clear calibration windows for an independent full-clip comparison.");
+    if (selected==="au12" && review.expressions.mouthSamples)
+      notes.push("PyAFAR supports one mouth event across a tracking gap. Only the measured fragments contribute to duration and smiles.");
     if (selected==="au6" && review.expressions.cheekSamples)
       notes.push("PyAFAR supports one cheek event across a tracking gap. The gap contributes no measured time or smiles.");
     if (selected==="synchrony" || selected==="smile")
@@ -187,7 +189,7 @@ export function installClinicalPanel({field,state,reference,request,seekButton,e
       };
       row.insertCell().append(button);
       row.insertCell().textContent=review.summary.counts[k]??"—";
-      const measured=k==="au6" ? review.expressions.cheekSamples : k==="gaze" ? review.gazeSamples : null;
+      const measured=measuredEvents(review,k);
       row.insertCell().textContent=!coverage || movement(k) ? "—" : seconds(totalMs(measured??events));
       row.insertCell().textContent=s?.pointOnly ? "Point" : s && !s.labels.length ? "na" :
         s?.referenceMs!=null ? seconds(s.referenceMs)+(s.points.length ? " + point" : "") : "—";
