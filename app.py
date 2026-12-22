@@ -29,6 +29,8 @@ import arm_worker
 WEB = Path(__file__).resolve().parent / "web"
 ASSETS = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/css"),
           "/export.mjs": ("export.mjs", "text/javascript"),
+          "/annotations.mjs": ("annotations.mjs", "text/javascript"),
+          "/comparison.mjs": ("comparison.mjs", "text/javascript"),
           "/stabilize.mjs": ("stabilize.mjs", "text/javascript"),
           "/review.mjs": ("review.mjs", "text/javascript"),
           "/smiles.mjs": ("smiles.mjs", "text/javascript"),
@@ -65,8 +67,10 @@ root.withdraw()
 root.attributes('-topmost', True)
 if len(sys.argv) > 1:
     source = Path(sys.argv[1])
+    filename = ('review-' + sys.argv[2] + '.mp4' if len(sys.argv) > 2
+                else source.stem + '-overlay.mp4')
     print(filedialog.asksaveasfilename(parent=root, title='Save video with overlay',
-          initialdir=str(source.parent), initialfile=source.stem + '-overlay.mp4',
+          initialdir=str(source.parent), initialfile=filename,
           filetypes=[('MP4 video', '*.mp4')], defaultextension='.mp4', confirmoverwrite=True))
 else:
     print(filedialog.askopenfilename(title='Open local recording',
@@ -318,10 +322,12 @@ class Analysis:
                 self.finished.notify_all()
 
 
-def select_video(save_for=None):
+def select_video(save_for=None, comparison_id=None):
     command = [sys.executable, "-c", PICKER]
     if save_for is not None:
         command.append(str(save_for))
+        if comparison_id:
+            command.append(comparison_id)
     result = subprocess.run(command, capture_output=True,
                             encoding="utf-8", env={**os.environ, "PYTHONUTF8": "1"})
     if result.returncode:
@@ -447,6 +453,11 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(projects.open(path) if path else None)
         elif route == "/api/export":
             self.send_json(self.server.exports.handle(project_id, data))
+        elif route == "/api/response-sheet":
+            from response_sheet import response_sheet
+            projects.read(project_id)
+            self.send_data(response_sheet(project_id, data),
+                           "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
         elif route == "/api/review":
             self.send_json(projects.save_review(project_id, data.get("revision"), data.get("review")))
         elif route == "/api/analysis":

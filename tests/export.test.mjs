@@ -31,6 +31,34 @@ function canvasStub(t) {
   return {strokes, labels, positions, arcs, images};
 }
 
+test("review MP4 uses separate lanes, sends changes once and clears expired captions", async t => {
+  const {labels} = canvasStub(t);
+  const layout={width:1920,height:1080,videoWidth:1008,videoHeight:568};
+  const comparison={projectId:"a".repeat(64),language:"en",lanes:[{
+    key:"smile",aiScored:true,programScored:true,
+    ai:[{id:"A01",status:"Likely",startMs:0,endMs:100}],
+    program:[{id:"P01",status:"Marked",startMs:200,endMs:350}],
+  }]};
+  const track={samples:[[0],[40],[100],[200],[350],[2300]]};
+  let frames;
+  const request=async (url,body)=>{
+    if (body.frames) {
+      frames=body.frames;
+      return {saved:"review.mp4"};
+    }
+    assert.deepEqual(body,{comparison:comparison.projectId});
+    return {layout,total:track.samples.length,token:"example",patchCache:0};
+  };
+  const saved=await exportMP4(request,comparison.projectId,track,{durationMs:2350},
+    new AbortController().signal,()=>{}, {comparison});
+  assert.equal(saved,"review.mp4");
+  assert.deepEqual(frames.map(r=>r[0]),track.samples.flat());
+  assert.equal(frames[1].length,2); // Only the clock changes.
+  assert.equal(frames.at(-1).length,3); // Replace the old caption with two blanks.
+  for (const label of ["A01","P01","AI visual review","Program","Ended · Detected","No mark"])
+    assert.ok(labels.includes(label));
+});
+
 test("gaze stays above smile at fixed coordinates through all status changes", t => {
   const {positions, labels} = canvasStub(t);
   const render = overlayRenderer([576,1024], {

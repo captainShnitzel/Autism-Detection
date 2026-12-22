@@ -1,4 +1,29 @@
-# Gaze Review v0.2.31
+# Gaze Review v0.2.31 · Annotation review
+
+This branch adds a clinician review export to the v0.2.31 detector. It keeps two independent lists of findings with their original times. It does not align them to the nearest event, apply the ±500 ms scoring rule or feed annotations back into detection.
+
+## Preparing a review
+
+1. Start `Run-Gaze-Review.cmd` and open the original recording. Keep **Near camera** as the gaze target. Wait for the current analysis and any arm or scene passes to finish.
+2. In **Compare annotations**, choose Hebrew (default) or English. Click **Load AI annotations** and select the visual annotations JSON, version 1.0. The same file can contain many recordings. The app checks the original file's SHA-256, frame count and duration. Renaming the clip is fine. Editing or re-encoding it requires a new matching reference.
+3. Open **Review each finding** to jump to a timestamp. Use **Export review MP4** to save the full comparison. The regular **Export MP4** button still creates the technical overlay.
+4. After the export succeeds, click **Save Excel response sheet**. Save the video and its sheet together before clearing the reference or changing clips. The sheet uses the findings and language of the last successful review export, even if settings have since changed. Re-export both files after changing the analysis.
+
+The reviewer needs only the MP4 and Excel workbook. Keep both private. A short clip code appears in both files. The app reads the chosen JSON in the browser. The local encoder receives image patches and the local workbook writer receives the rows for the selected recording. Neither export changes the source files. This feature uses the existing analysis setup and openpyxl dependency.
+
+## Reviewing the recording
+
+**A** identifies observations from the saved AI visual review. **P** identifies findings from the program. Pause at a number and find that row in the workbook. Judge each source separately, even when both point to the same movement. Choose **Agree**, **Disagree** or **Unsure**. If the behavior is right and only the time is wrong, choose **Agree** and enter corrected times in seconds from the beginning. Use **Missed events** to add something neither source marked. Leave the end blank for a single moment.
+
+The video shows the entire upright picture with a comparison panel beside it. Times are minutes, seconds and thousandths of a second. A single timestamp marks a moment. An **Ended** or **Earlier** caption stays dimmed for up to 1.8 seconds to help catch brief findings. It does not extend the recorded event. Estimated boundaries and gaps in tracked events are labeled separately.
+
+The main rows cover looking toward the camera, looking away, smiles including partial smiles, lip-corner lifts, cheek lifts, reaching and gestures. The program's look-away rows come from recorded departures. A gap between looks is insufficient. When present, caregiver-directed reaches, simultaneous cheek and lip movement and possible smile signals also appear as separate detail rows. These may describe the same movement as another row. Do not add them to the totals. Reach peaks are in the workbook. Expand the grouped columns for original observation IDs, notes and timing details.
+
+**No mark** means there is no entry at that time. **Unassessed** means that source has no scored coverage for that behavior. **None seen** is an explicit visual observation. **Unclear** is a request for judgment. The AI file contains provisional reviews of sampled frames. Neither source establishes intent, eye contact or a diagnosis.
+
+## Adding future recordings
+
+Use the `gaze-visual-annotations` v1.0 JSON schema. Each video needs its original `sha256`, `duration_s`, `source_frame_count`, `reference` and `observations`. Use keys `gaze`, `away`, `smile`, `au12`, `au6`, `reach` and `gesture`. Each observation has a unique `id`, `measure`, `start_s`, `end_s` (null for an instant), `status`, boolean `positive` and optional `observation` note. Only `Visible` and `Likely` are positive. Keep `Unclear` and `Absent` rows for review. Each reference value is null for unscored, an empty list for explicit absence, or a chronological list of positive [start, end] pairs in seconds. The importer checks that positive rows and reference pairs agree. Keep source JSON, videos and completed sheets outside version control.
 
 ## Changes in v0.2.31
 

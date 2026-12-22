@@ -1,5 +1,6 @@
 import {departureMarker, drawEyeOverlay, laneLayout, paintReviewLanes, reviewColors} from "./charts.mjs";
 import {clipSummary, reviewLabels} from "./overlay.mjs";
+import {comparisonRenderer} from "./comparison.mjs";
 
 const backgrounds = {
   candidate:"#8b3154", directed:"#07584e", reach:"#10695d", gesture:"#635325", neutral:"#37465c",
@@ -235,12 +236,14 @@ export function overlayDictionary() {
 
 export async function exportMP4(request, id, track, result, signal, progress, options = null, completed = null) {
   const url = "/api/export?id=" + id;
-  const {token, size, total, cancelled, patchCache} = await request(url, {});
+  const comparison = options?.comparison;
+  const start = comparison ? {comparison:comparison.projectId} : {};
+  const {token, size, total, cancelled, patchCache, layout} = await request(url, start);
   if (cancelled) return null;
   let saved;
   try {
     if (total !== track.samples.length) throw new Error("Analysis changed. Reopen the video.");
-    const render = overlayRenderer(size, result, track, options);
+    const render = comparison ? comparisonRenderer(layout, comparison, png) : overlayRenderer(size, result, track, options);
     const pack = patchCache === 1 ? overlayDictionary() : row => row;
     progress(0, total);
     for (let i = 0; i < total;) {
@@ -248,7 +251,8 @@ export async function exportMP4(request, id, track, result, signal, progress, op
       const frames = [];
       let bytes = 0;
       while (i < total && frames.length < 8 && bytes < 1_000_000) {
-        const row = pack(render(track.samples[i++][0]));
+        const ms = track.samples[i++][0];
+        const row = pack(render(ms, track.samples[i]?.[0] ?? result.durationMs));
         for (const patch of row.slice(1)) bytes += patch[2].length ?? 8;
         frames.push(row);
       }

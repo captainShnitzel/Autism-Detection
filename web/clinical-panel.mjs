@@ -211,5 +211,5 @@ export function installClinicalPanel({field,state,reference,request,seekButton,e
     ...clinicalSummaryCsv(review,reference.value,state.result.reviewVersion));
   field("clinical-export").onclick=()=>exportCsv("clinical-intervals.csv",...eventCsv(review,scores,reference.value));
   field("expression-export").onclick=()=>exportCsv("expression-frames.csv",...expressionCsv(state.track,review));
-  return {render,automaticArms:arms.automatic,automaticScene:scene.automatic,reset(){clear(); scene.reset(); arms.reset(); review=null; selected="smile";}};
+  return {render, current:()=>review, automaticArms:arms.automatic,automaticScene:scene.automatic,reset(){clear(); scene.reset(); arms.reset(); review=null; selected="smile";}};
 }

@@ -26,6 +26,33 @@
     <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
     <div class="workspace">
       <div class="left-column">
+        <section class="panel annotation-panel" aria-labelledby="annotation-title">
+          <div class="panel-head">
+            <h2 id="annotation-title">Compare annotations</h2>
+            <label>Review language
+              <select id="annotation-language">
+                <option value="he" lang="he">עברית</option>
+                <option value="en">English</option>
+              </select>
+            </label>
+          </div>
+          <p>Compare <strong>AI visual review</strong> with <strong>this program</strong> in one video. Each finding has a number on the response sheet.</p>
+          <div class="button-row">
+            <input type="file" id="annotation-file" hidden accept=".json,application/json">
+            <button type="button" class="secondary" id="annotation-load" disabled>Load AI annotations…</button>
+            <button type="button" class="primary" id="annotation-export" disabled>Export review MP4…</button>
+            <button type="button" class="secondary" id="annotation-sheet" disabled>Save Excel response sheet</button>
+            <button type="button" class="secondary" id="annotation-clear" hidden>Clear</button>
+          </div>
+          <p id="annotation-status" class="muted" role="status">Open a recording and let the analysis finish.</p>
+          <details id="annotation-list" hidden>
+            <summary>Review each finding</summary>
+            <div class="clinical-scroll"><table>
+              <thead><tr id="annotation-head"></tr></thead>
+              <tbody id="annotation-rows"></tbody>
+            </table></div>
+          </details>
+        </section>
         <section class="panel player-panel" aria-label="Video player">
           <div class="panel-head file-head">
             <h2 id="filename">Recording</h2>

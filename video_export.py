@@ -2,6 +2,7 @@
 import base64
 from concurrent.futures import Future
 from contextlib import nullcontext
+from fractions import Fraction
 from export_codec import choose_codec, video_stream, media
 from frame_store import FramePool, completed_blocks, descriptor
 from pathlib import Path
@@ -65,18 +66,36 @@ def composite(image, overlay, cache=None):
     region[:] = (patch[:, :, :3] * alpha + region * (255 - alpha) + 127) // 255
 
 
-def encode_video(path, temporary, size, overlays, report=None):
+def comparison_layout(size):
+    """Keep the entire upright recording beside the review, reserving space for labels."""
+    width, height = size
+    scale = min(1008 / width, 1080 / height)
+    return {"width": 1920, "height": 1080,
+            "videoWidth": max(2, 2 * round(width * scale / 2)),
+            "videoHeight": max(2, 2 * round(height * scale / 2))}
+
+
+def encode_video(path, temporary, size, overlays, report=None, layout=None):
     import av
     import cv2
+    import numpy as np
     width, height = size
+    output_size = size
+    if layout:
+        output_size = layout["width"], layout["height"]
+        rect = layout["videoWidth"], layout["videoHeight"]
+        # Review patches replace whole cells only on changes. Keep one canvas per job.
+        board = np.full((output_size[1], output_size[0], 3), (48, 33, 20), dtype=np.uint8)
     with (av.open(str(path)) as source,
           av.open(str(temporary), "w", format="mp4", options={"movflags": "+faststart"}) as output):
         video = source.streams.video[0]
         origin = (source.start_time or 0) / av.time_base
         report = {} if report is None else report
         entries = completed_blocks(descriptor())
-        codec = choose_codec(video, size, report)
-        stream = video_stream(output, video, size, codec)
+        codec = choose_codec(video, output_size, report)
+        stream = video_stream(output, video, output_size, codec)
+        if layout:
+            stream.cctx.sample_aspect_ratio = Fraction(1, 1)
         report.update(encoder=codec, reusedFrames=bool(entries))
         audio = source.streams.audio[0] if source.streams.audio else None
         if audio is not None:
@@ -115,9 +134,13 @@ def encode_video(path, temporary, size, overlays, report=None):
                       else oriented_pixels(frame, "bgr24"))
             if pixels.shape[:2] != (height, width):
                 raise ProjectError("The video changes size during playback.")
+            if layout:
+                interpolation = cv2.INTER_AREA if rect[0] < width else cv2.INTER_LINEAR
+                cv2.resize(pixels, rect, dst=board[:rect[1], :rect[0]], interpolation=interpolation)
+                pixels = board
             for patch in row[1:]:
                 composite(pixels, patch, patches)
-            if width % 2 or height % 2:
+            if not layout and (width % 2 or height % 2):
                 pixels = cv2.copyMakeBorder(pixels, 0, height % 2, 0, width % 2, cv2.BORDER_REPLICATE)
             rendered = av.VideoFrame.from_ndarray(pixels, format="bgr24")
             rendered.time_base = time_base
@@ -139,12 +162,13 @@ def encode_video(path, temporary, size, overlays, report=None):
 
 class ExportJob:
     """One encoder thread. Keep at most one extra batch of overlays in memory."""
-    def __init__(self, project_id, total, path, identity, destination, frames=None):
+    def __init__(self, project_id, total, path, identity, destination, frames=None, comparison=False):
         self.frames = frames if isinstance(frames, FramePool) else None
         self.report = {}
         self.project_id = project_id
         self.token = secrets.token_urlsafe(24)
         self.size = display_size(path)
+        self.layout = comparison_layout(self.size) if comparison else None
         self.total = total
         self.sent = 0
         self.queue = Queue(maxsize=1)
@@ -174,7 +198,7 @@ class ExportJob:
                 temporary = Path(file.name)
             try:
                 with self.frames.use(path, existing_only=True) if self.frames else nullcontext():
-                    encode_video(path, temporary, self.size, self.overlays(), self.report)
+                    encode_video(path, temporary, self.size, self.overlays(), self.report, self.layout)
                 if self.cancelled.is_set():
                     raise ProjectError("Export cancelled.")
                 if identity != file_identity(path):
@@ -229,7 +253,10 @@ class VideoExports:
         self.job = None
 
     def handle(self, project_id, data):
-        if data:
+        comparison = data.keys() == {"comparison"}
+        if comparison and data["comparison"] != project_id:
+            raise ProjectError("These annotations belong to a different recording.", 409)
+        if data and not comparison:
             job = self.job
             if not job or job.project_id != project_id or data.get("token") != job.token:
                 raise ProjectError("No matching video export.", 409)
@@ -245,7 +272,7 @@ class VideoExports:
                 raise ProjectError("Complete gaze analysis before exporting.", 409)
             path, _, identity = self.analysis.projects.video(project_id)
             # Only the native dialog can select a destination. No request accepts a path.
-            name = self.picker(path)
+            name = self.picker(path, project_id[:8]) if comparison else self.picker(path)
             if not name:
                 return {"cancelled": True}
             destination = Path(name)
@@ -254,7 +281,10 @@ class VideoExports:
             if destination == path or (destination.exists() and destination.samefile(path)):
                 raise ProjectError("Choose a different filename to keep the original video.")
             job = self.job = ExportJob(project_id, status["summary"]["processed"], path, identity, destination,
-                                       getattr(self.analysis, "frames", None))
-            return {"token": job.token, "size": job.size, "total": job.total, "patchCache": 1}
+                                       getattr(self.analysis, "frames", None), comparison)
+            reply = {"token": job.token, "size": job.size, "total": job.total, "patchCache": 1}
+            if comparison:
+                reply.update(layout=job.layout, patchCache=0)
+            return reply
         finally:
             self.lock.release()

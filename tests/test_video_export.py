@@ -65,6 +65,30 @@ class ExportTests(unittest.TestCase):
     def start(self):
         return self.exports.handle("test", {})
 
+    def test_review_requires_same_recording_before_picker(self):
+        with self.assertRaisesRegex(ProjectError, "different recording"):
+            self.exports.handle("test", {"comparison": "wrong"})
+        self.picker.assert_not_called()
+
+    def test_review_keeps_audio_timestamps_upright_picture_and_last_panel(self):
+        recording(self.source, audio="aac", rotation=-90)
+        start = self.exports.handle("test", {"comparison": "test"})
+        self.picker.assert_called_once_with(self.source, "test")
+        self.assertEqual(start["layout"], dict(width=1920, height=1080, videoWidth=720, videoHeight=1080))
+        self.assertEqual(start["patchCache"], 0)
+        rows = [[ms] for ms in TIMES]
+        rows[0].append([900, 20, square()[2]])
+        self.exports.handle("test", {"token": start["token"], "frames": rows})
+        self.assertEqual(packets(self.source), packets(self.target))
+        with av.open(str(self.target)) as out:
+            frames = list(out.decode(video=0))
+            self.assertEqual([round(f.time * 1000) for f in frames], TIMES)
+            for frame in frames:
+                self.assertEqual((frame.width, frame.height, frame.rotation), (1920, 1080, 0))
+                pixels = frame.to_ndarray(format="bgr24")
+                self.assertGreater(pixels[28, 908, 2], 220)
+                self.assertLess(pixels[28, 708, 2], 20)
+
     def test_oriented_vfr_overlay_and_original_aac_packets(self):
         recording(self.source, audio="aac", rotation=-90)
         identity = file_identity(self.source)

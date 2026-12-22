@@ -50,6 +50,13 @@ button:focus-visible, select:focus-visible, input:focus-visible, canvas:focus-vi
 #export-status[data-error="true"] { color: #8b410d; }
 #export-progress { accent-color: var(--accent); flex: 1; min-width: 4rem; height: .7rem; }
 #filename { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.annotation-panel { padding: .9rem 1rem; border-top: .25rem solid var(--accent); }
+.annotation-panel .panel-head { flex-wrap: wrap; align-items: center; padding: 0; }
+.annotation-panel .button-row { margin: .8rem 0; }
+.annotation-panel p, .annotation-panel label { font-size: .92rem; line-height: 1.45; }
+.annotation-panel details { margin-top: .65rem; }
+.annotation-panel .clinical-scroll { max-height: 18rem; }
+#annotation-status[data-error="true"] { color: #98431a; }
 #clip-length { flex: none; font-variant-numeric: tabular-nums; }
 .muted { color: var(--muted); font-size: .82rem; }
 

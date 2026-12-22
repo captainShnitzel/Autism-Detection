@@ -3,6 +3,7 @@ import {expressionReview} from "./smiles.mjs";
 import {SmileAnalysis} from "./parallel.mjs";
 import {clipSummary, reviewLabels, frameAt} from "./overlay.mjs";
 import {exportMP4} from "./export.mjs";
+import {readVisual, compareAnnotations, copy, reviewSheet} from "./annotations.mjs";
 import {installClinicalPanel} from "./clinical-panel.mjs";
 import {endReasons, rollingRate, summarize, timecode} from "./metrics.mjs";
 import {drawEyeOverlay, drawTimeline, drawReviewLanes, reviewTimeAtPointer, timeAtPointer} from "./charts.mjs";
@@ -17,11 +18,12 @@ import {defaults, reviewGaze, reviewColumns, version} from "./review.mjs";
 import {references} from "./gaze.mjs";
 
 const field = id => document.getElementById(id);
-field("release").textContent = "v" + version;
-document.title = "Gaze Review v" + version;
+field("release").textContent = "v" + version + " · Annotation review";
+document.title = "Annotation review · Gaze Review v" + version;
 const video = field("video");
 const timeline = field("timeline");
 const reference = field("reference");
+const annotation = {visual:null, sheet:null, preview:null, error:"", epoch:0};
 const rolling = field("rolling");
 const metrics = ["gaze-time", "looks", "breaks", "range-rate", "coverage", "gaze-share"];
 const exports = ["export-events", "export-intervals", "export-summary", "export-rate", "export-frames", "export-run", "export-gaps"];
@@ -70,6 +72,7 @@ function syncControls() {
   field("export-tracking").disabled = !state.result || state.busy;
   field("export-comparison").disabled = pending || state.busy || !state.scores?.some(score=>score.rows.length);
   field("export-mp4").disabled = state.busy || pending || state.phase !== "ready" || !state.result;
+  syncAnnotations();
   field("scene-run").disabled = field("movement-run").disabled = state.busy || pending;
   field("analyze").hidden = !state.faceEnabled || state.phase !== "error";
   field("rerun").hidden = !state.result || state.phase !== "ready" || !state.faceEnabled;
@@ -576,6 +579,7 @@ function showProject(project) {
   syncGpuWorker(null);
   video.pause();
   state.project = project;
+  resetAnnotations();
   field("export-feedback").hidden = true;
   clinic.reset();
   restoreDefaults();
@@ -666,6 +670,10 @@ function exportCsv(filename, headings, rows) {
   const safeValue = value => typeof value === "string" && /^[-=+@]/.test(value) ? "'" + value : value;
   const line = values => values.map(value => `"${String(safeValue(value) ?? "").replaceAll('"', '""')}"`).join(",");
   const blob = new Blob(["\ufeff", [headings, ...rows].map(line).join("\r\n"), "\r\n"], {type: "text/csv;charset=utf-8"});
+  downloadFile(filename,blob);
+}
+
+function downloadFile(filename,blob) {
   const url = URL.createObjectURL(blob);
   const download = document.createElement("a");
   download.href = url;
@@ -927,7 +935,105 @@ field("export-frames").onclick = () => exportCsv("gaze-frames.csv",
   ...frameCsv(state.track, state.result, reference.value));
 field("export-run").onclick = () => exportCsv("gaze-performance.csv", ...runCsv(state.run));
 
-field("export-mp4").onclick = async () => {
+function resetAnnotations() {
+  annotation.epoch++;
+  annotation.visual = annotation.sheet = annotation.preview = null;
+  annotation.error = field("annotation-file").value = "";
+  field("annotation-list").open = false;
+  field("annotation-rows").replaceChildren();
+}
+
+function syncAnnotations() {
+  const status=field("annotation-status"), current=clinic.current();
+  const input=annotation.visual;
+  const pending=field("export-mp4").disabled || !current || !state.track;
+  const wrongTarget=reference.value!=="camera";
+  const outdated=input && (input.projectId!==state.project?.id ||
+    input.frameCount!==state.track?.samples.length || input.durationMs!==state.durationMs);
+  const ready=!pending && !wrongTarget && input && !outdated;
+  field("annotation-load").disabled=pending || wrongTarget;
+  field("annotation-language").disabled=state.busy;
+  field("annotation-clear").hidden=!input && !annotation.error;
+  field("annotation-clear").disabled=state.busy;
+  field("annotation-export").disabled=!ready;
+  field("annotation-sheet").disabled=state.busy || !annotation.sheet;
+  field("annotation-list").hidden=!ready;
+  status.dataset.error=String(!!annotation.error || !!outdated);
+  if (!ready) {
+    status.textContent=annotation.error || (state.busy && input ? "Preparing the export…" :
+      pending ? "Open a recording and let the analysis finish." :
+      wrongTarget ? "Choose Near camera as the gaze reference to compare the same target." :
+      outdated ? "Recording or analysis changed. Load the AI file again." :
+      "Choose the visual annotations JSON. Only the entry for this recording will be used.");
+    return;
+  }
+  const lang=field("annotation-language").value;
+  if (annotation.preview?.review!==current || annotation.preview.language!==lang) {
+    const data=compareAnnotations(input,current,state.result.events,lang);
+    annotation.preview={...data,review:current};
+    const t=copy[lang];
+    const head=field("annotation-head"), body=field("annotation-rows");
+    head.replaceChildren();
+    for (const name of [...t.headers.slice(1,5),t.start,t.end]) {
+      const th=document.createElement("th");
+      th.textContent=name;
+      head.append(th);
+    }
+    body.replaceChildren();
+    for (const e of data.records) {
+      const row=body.insertRow();
+      for (const value of [e.id,t[e.source],t[e.key],t[e.status]]) row.insertCell().textContent=value;
+      for (const ms of [e.startMs,e.endMs]) {
+        const td=row.insertCell();
+        if (ms!=null) td.append(seekButton(ms));
+      }
+    }
+  }
+  const {ai,program}=annotation.preview;
+  status.textContent=ai.length+" AI observations · "+program.length+" program findings. "+
+    (annotation.sheet ? "The response sheet matches the last saved review MP4." :
+      "Export the review MP4 to enable its matching response sheet.");
+}
+
+field("annotation-load").onclick=()=>field("annotation-file").click();
+field("annotation-language").onchange=syncAnnotations;
+field("annotation-clear").onclick=()=>{ resetAnnotations(); syncAnnotations(); };
+field("annotation-file").onchange=async event=>{
+  const file=event.target.files[0];
+  if (!file) return;
+  resetAnnotations();
+  const epoch=annotation.epoch;
+  try {
+    if (file.size>16*1024*1024) throw new Error("Choose a visual annotations file under 16 MB.");
+    const data=JSON.parse(await file.text());
+    if (epoch!==annotation.epoch) return;
+    annotation.visual=readVisual(data,state.project.id,state.durationMs,state.track.samples.length);
+  } catch (error) {
+    if (epoch!==annotation.epoch) return;
+    annotation.error=error instanceof SyntaxError ? "Choose a valid visual annotations JSON file." : error.message;
+  }
+  syncAnnotations();
+};
+field("annotation-sheet").onclick=async ()=>{
+  const sheet=annotation.sheet;
+  if (!sheet || state.busy) return;
+  try {
+    const response=await fetch("/api/response-sheet?id="+sheet.projectId, {
+      method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(sheet.data),
+    });
+    if (!response.ok) throw new Error((await response.json()).error);
+    downloadFile("review-"+sheet.projectId.slice(0,8)+".xlsx", await response.blob());
+  } catch(error) {
+    notice("Could not save the response sheet. "+error.message);
+  }
+};
+field("annotation-export").onclick=()=>{
+  syncAnnotations();
+  if (!field("annotation-export").disabled) saveVideo(annotation.preview);
+};
+field("export-mp4").onclick=()=>saveVideo();
+
+async function saveVideo(comparison=null) {
   if (state.busy || state.trackingArms || state.trackingScene || !state.result || state.phase !== "ready") return;
   const status = field("export-status");
   const progress = field("export-progress");
@@ -951,11 +1057,12 @@ field("export-mp4").onclick = async () => {
         cancel.hidden = count === total;
         status.textContent = count === total ? "Finishing MP4…" :
           "Exporting video with overlay · " + Math.floor(100 * count / total) + "%";
-      }, field("export-tracking").checked ? plotOptions() : null, response => {
+      }, comparison ? {comparison} : field("export-tracking").checked ? plotOptions() : null, response => {
         if (response.encoder) details = " · " + response.encoder +
           (response.reusedFrames ? " · cached frames" : "") +
           (response.nvencFallback ? " · NVENC unavailable" : "");
       });
+    if (saved && comparison) annotation.sheet={projectId:project.id, data:reviewSheet(comparison)};
     status.textContent = saved ? "Saved " + saved + details : "Export cancelled.";
   } catch (error) {
     status.dataset.error = "true";
@@ -966,7 +1073,7 @@ field("export-mp4").onclick = async () => {
     state.busy = false;
     syncControls();
   }
-};
+}
 
 field("open").onclick = () => openProject("/api/select", {});
 field("path-form").onsubmit = event => {
