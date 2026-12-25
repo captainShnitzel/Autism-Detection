@@ -1,0 +1,101 @@
+# Gaze Review 0.3.2 | Clinician review on Windows
+
+This release adds a separate Hebrew player and editing service to the v0.2.31 annotation-review detector. The workstation is responsible for analysis, video preparation and saving. The reviewer uses a browser. No model runs on the reviewer's machine. Nothing is automatically published when the application is installed or started.
+
+## First run
+
+1. Use a 64-bit Python 3.12 installation on the host. Open **Start-Clinician.cmd**. The first run installs a separate environment in `.venv-clinician`. Keep the terminal open while using the browser.
+2. Choose **1**. A temporary 20-second test pattern with simulated program and AI findings opens locally. Try adding a missed event, editing an existing one and rejecting one. Refresh the page to check persistence. This practice data is discarded when you stop the process.
+3. Press Ctrl+C to stop the practice session. Repeat the command with option **2** for a remote test. Use only synthetic material until you have tested the outside connection and permissions.
+
+## Outside connection test
+
+On the host, connect Tailscale. Choose **2**. The launcher reads the host's full MagicDNS name. This test uses an isolated temporary folder, a single-use link that expires in 15 minutes, and a generated 720p video targeting 16 Mbps. Its decisions are for testing only. The private review folder is never loaded in this mode.
+
+Open a separate **Administrator PowerShell** on the host. Check that port 8443 has no other Tailscale service or published paths using `tailscale serve status` and `tailscale funnel status`. If the port is in use, stop here and keep the existing service intact. Once the test server prints its address, run
+
+```powershell
+tailscale funnel --https=8443 http://127.0.0.1:8765
+```
+
+Follow the Tailscale prompt if it asks you to enable Funnel, MagicDNS or HTTPS. Check that the public hostname and port match the address the launcher printed. Use the full link from **Start-Clinician**, including the part after the #. Paste it directly into a browser on another network with Tailscale off. Try a mobile hotspot, play for 20 seconds, jump between marks and save a correction. This measures the path through Funnel, which has its own bandwidth limits.
+
+Stop the foreground Funnel first with Ctrl+C. Run `tailscale funnel status` and verify the 8443 route has stopped. Then stop the review server with Ctrl+C. Use a fresh test session for another test link. Do not reuse the private invite outside testing. Never target the developer app, a filesystem folder, or local preview port 8766 with Funnel. Only the dedicated review service on 8765 belongs behind Funnel.
+
+## Select recordings on the workstation
+
+1. Start **Run-Gaze-Review.cmd** in this release. It opens the existing local analysis interface. Use the normal analysis setup, including optional research models as needed. If your installation uses a custom data directory, pass the same `--data-dir` to both Python entry points.
+2. Open an original recording. If the local browser cannot play HEVC, click **Prepare browser playback** after the error. The analysis still reads the original recording.
+3. Under **Compare annotations**, choose **Load AI annotations** immediately and select the same combined `gaze-visual-annotations` JSON for each recording. Schema 1.0 and dataset revision 2.1 are supported. The file is matched by the original video hash. The tab retains its observations during analysis. Check the status below the buttons. The comparison waits for face, arm and scene processing, matching duration and frame count, and the **Near camera** reference. Click **Use Near camera** if prompted. Changing videos or reloading the page clears the loaded JSON.
+4. Check the two finding counts. Choose **Add to clinician queue**. Wait for the confirmation before changing videos. A clean H.264 MP4 with short keyframe intervals and source audio, when present, is prepared locally. The original and its analysis remain separate. No technical overlays or Excel exports are used.
+5. Repeat for each approved video. Only queued clips are available. **Withdraw video** removes the clip from the active list. You can also use option **6** to list and withdraw a clip. Already received or buffered frames cannot be recalled. After adding new clips, refresh the review tab.
+6. Option **3** opens the real queue on this computer only. **Edits made here are real decisions** identified as local. Use option 1 to practise. A local sign-in link works once. Restart the service to generate a new link.
+
+## Arm and side-view checks
+
+The Arms percentage covers several passes. The timestamp indicates progress within the current pass. A new pass starts at the beginning of the recording.
+
+| Indicator | What is happening | What to do |
+| --- | --- | --- |
+| 0–89% | The program is measuring poses. | Keep the analysis tab open. You can select the JSON now. |
+| 90–94% | The program is checking arm extension. | Watch the timestamp. |
+| 95% | The program is verifying possible reaches. | Let this step finish to retain the reach results. |
+| 96–98% | Up to four CPU workers check facial expressions from the side with the full set of retries. | Watch the timestamp and the percentage within this pass. Each overall percentage covers about a third of the pass. |
+| 99% | The program is saving results or waiting for the face track. | Wait for the summary. |
+
+The side-view check runs when a stable reclined subject can be calibrated. It keeps the original 100 ms sampling cadence, up to seven rotations per view, adaptive retries and two-face checks. Independent image evaluations run concurrently. Head tracking consumes the original view in timestamp order before assigning any tracked retry windows. The interval rules, coverage and markers are unchanged. Set `GAZE_PROFILE_WORKERS=1` before launching for serial operation.
+
+A failed parallel worker triggers one complete serial retry. The app requests a fresh check when an older saved check was skipped or failed. If the retry also fails, the queue stays locked for that recording. Run **Update arm tracking** after fixing the error. Existing assigned videos and clinician decisions are preserved.
+
+### Comparing GPU and CPU results locally
+
+After a full side-view run, select **Compare side-view GPU** under **Compare annotations**. A cached full run can also be tested. The button appears for a calibrated view with a completed expression pass. When the automatic selection chose the whole frame, check the infant body and head regions before reanalyzing.
+
+The trial runs the same face model, two-face identity check, crops, expression channels and score thresholds in a dedicated local WebGL worker. It uses the saved regions. Older runs may need a fresh CPU reference first. The local page shows the reported graphics adapter, elapsed times, sample counts, candidate counts, event timing and coverage agreement. It compares the complete profile summary and a digest of the per-sample outputs after the detector's normal rounding. Matching event counts alone do not qualify as an exact match. A run without any usable expression measurements is inconclusive.
+
+The comparison never replaces saved measurements or sends a video to the clinician queue. A missing hardware delegate, a software renderer or a worker failure leaves the CPU results intact. The timings include worker startup and may vary with other workloads or frame caching. A single successful comparison cannot establish agreement on other clips.
+
+## Set up remote access once
+
+Option **4** prints the exact HTTPS redirect URI for this machine. Keep the terminal open. Use the [Google Cloud console](https://console.cloud.google.com/auth/clients) to create a project or select an approved one, configure Google Auth Platform branding and audience, and choose a **Web application** OAuth client. If using External testing, add the reviewer as a test user. The login requests only OpenID and email. Register the displayed URI under **Authorized redirect URIs** including port 8443 and the path `/callback`. Download the client JSON while the secret is available.
+
+Return to the terminal, press Enter, select the downloaded JSON and enter the approved Gmail or Google Workspace email. The reviewer needs an existing Google-hosted account. A third-party email registered with Google without Workspace verification will be denied. Configuration stays in the host's private profile. Protect the original client JSON and the host data folder. Do not put them in Git or send them to the reviewer.
+
+1. Close practice and local preview sessions. Use **8** for the first Google-protected test with a generated clip. For real sessions choose **5**, check the approved address and the full queue, and confirm the selection. All active clips are assigned to that one reviewer, including clips added while running.
+2. Start the same foreground Funnel command in a separate Administrator PowerShell window. Send the reviewer only the HTTPS web address printed by option 8 or 5. No fragment or secret is needed. The web address is public. Authentication and server-side authorization protect the data.
+3. Open the URL in a private browser window without signing in. Confirm the login page appears and that `/videos` returns a sign-in error. Verify that a different Google account is refused. Verify access with the assigned reviewer on the generated video in option 8. Stop the test before switching to option 5.
+4. Keep the host awake. Stop Funnel first and then the server when finished. A restart ends existing sessions. Sign-in expires after one idle hour or eight hours total. Google account identity is pinned after the first successful authorized login. A different reviewer or experiment should have a separate data directory.
+
+This software cannot prevent screen capture or copying by an authorized browser. Review access, retention, backups, protected host storage and participant consent with the project owner before remote review of identifiable recordings. The host stores ordinary local files. Restrict access to the operating system account and protect its disk and backups.
+
+## Reviewer controls
+
+Use the video selector or arrows at the top to change clips. Blue marks come from the program, purple from the visual AI reference. Click an event's title or a timeline mark to jump to it. Use the filter to isolate a behavior. Play speed and frame controls sit below the unobstructed picture.
+
+| Control | Effect |
+| --- | --- |
+| אישור | Accept the finding at the original times. Accepting an absent or unclear observation retains its status without adding a positive event. |
+| דחייה | Exclude the finding from human events. The original remains available for audit and undo. |
+| עריכה | Change the event type, start or end. Select the corresponding second-source entry only if both describe the same movement. |
+| הוספת אירוע | Add a missed event. Pause at the start, select the type, advance to the end and click סיום כאן. |
+| התחלה כאן / סיום כאן | Set either boundary from the player. Seconds with three decimal places can also be typed. Use I and O outside text fields. |
+| רגע בודד ללא משך | Mark an instant without inventing a duration. |
+| שמירת סימון | Commit the interval or point. Wait for נשמר. Unconfirmed form fields are drafts. |
+| ביטול החלטה / ביטול האיחוד | Reset a decision, or split a paired correction back into its original findings. |
+| סיום בדיקת הסרטון | Confirm completion. Unreviewed findings remain pending and are excluded. Reopen for further edits. |
+
+For an uncertain or absent source row use Edit to specify a positive finding. A single click on Agree only confirms the displayed status. Use one linked correction for a movement detected at slightly different times by the two sources. Two distinct accepted intervals remain distinct. No tolerance window merges them automatically.
+
+## Saved results and recovery
+
+The default directory is `%LOCALAPPDATA%\Gaze Review\clinician`. Every submitted change updates the SQLite record and an atomically replaced combined `reviews.json` file. Read the file again after changes. Do not save edits into the generated JSON. The SQLite database is authoritative. If a viewer locks the file, close it and click Retry. A repeated request carries the same operation ID. A conflicting tab receives an error and must reload. Unconfirmed changes are held in the open tab until retry. A refresh during an unresolved failure can lose the unsent change.
+
+Each entry in `videos` contains the clip hash, anonymous alias, source frame count, duration, detector and AI versions, source records, coverage, decisions, manual entries, pending IDs, human events, status and revision. Coverage values use the order AI, program. Timing is in integer milliseconds with inclusive start and exclusive end. A null end indicates an instant. The final positive intervals are in `humanEvents`, with `sourceIds` linking to the original entries. Exclude pending and unassessed observations from scoring. A completed review can still contain pending decisions. This clinician file has its own schema and does not overwrite or substitute for the AI input JSON.
+
+The `history` table in `review.sqlite3` stores the reviewer, operation and timestamp for each revision. Re-adding an identical snapshot preserves decisions. A changed snapshot for the same recording is refused to keep decisions attached to the right detector run. Use a separate data directory for another experiment. Withdrawing a recording preserves the review and the playback copy on disk. Securely back up the data folder with both applications closed. If moving to another machine, prepare and queue the same originals again to reconnect playback paths.
+
+## Verification
+
+Run `python -m unittest discover -s tests -p test_clinician.py` in the review environment. The older detector tests need the analysis environment. The browser regression suite runs with `node --test tests/*.test.mjs`. No Google credentials or video recordings are used by the unit tests.
+
+Official references include [Tailscale Funnel](https://tailscale.com/docs/features/tailscale-funnel), the [Funnel command](https://tailscale.com/docs/reference/tailscale-cli/funnel) and [Google OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect).

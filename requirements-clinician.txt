@@ -1,0 +1,5 @@
+starlette>=1.0,<2
+uvicorn>=0.38,<1
+httpx>=0.28,<0.29
+PyJWT[crypto]>=2.12,<3
+imageio-ffmpeg==0.6.0

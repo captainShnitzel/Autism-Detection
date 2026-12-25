@@ -36,7 +36,7 @@
               </select>
             </label>
           </div>
-          <p>Compare <strong>AI visual review</strong> with <strong>this program</strong> in one video. Each finding has a number on the response sheet.</p>
+          <p>Load the combined AI JSON for the open video. You can do this while the program analyzes the recording.</p>
           <div class="button-row">
             <input type="file" id="annotation-file" hidden accept=".json,application/json">
             <button type="button" class="secondary" id="annotation-load" disabled>Load AI annotations…</button>
@@ -44,7 +44,17 @@
             <button type="button" class="secondary" id="annotation-sheet" disabled>Save Excel response sheet</button>
             <button type="button" class="secondary" id="annotation-clear" hidden>Clear</button>
           </div>
-          <p id="annotation-status" class="muted" role="status">Open a recording and let the analysis finish.</p>
+          <div class="button-row">
+            <button type="button" id="annotation-camera" class="secondary" hidden>Use Near camera</button>
+            <button type="button" id="clinic-queue" class="primary" disabled>Add to clinician queue</button>
+            <button type="button" id="clinic-withdraw" class="secondary" disabled>Withdraw video</button>
+            <button type="button" id="clinic-prepare" class="secondary" hidden>Prepare browser playback</button>
+          </div>
+          <p class="muted" role="status" id="clinic-status" hidden></p>
+          <p id="annotation-status" class="muted" role="status">Open a video to load its AI annotations.</p>
+          <p id="arm-detail" class="muted" hidden></p>
+          <button type="button" id="profile-trial" class="secondary" hidden>Compare side-view GPU</button>
+          <p id="profile-result" class="muted" role="status" hidden></p>
           <details id="annotation-list" hidden>
             <summary>Review each finding</summary>
             <div class="clinical-scroll"><table>

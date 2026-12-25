@@ -8,16 +8,19 @@ const labels = ["Visible", "Likely", "Unclear", "Absent"];
 const secondsToMs = n => Math.round(n * 1000);
 const byTime = (a,b) => a.startMs - b.startMs || (a.endMs ?? a.startMs) - (b.endMs ?? b.startMs);
 
-export function readVisual(data, projectId, durationMs, frameCount) {
+// The project already identifies the original bytes. Check that identity and the
+// annotation structure now, even when the browser or the tracker is still busy.
+export function parseVisual(data, projectId) {
   if (data?.id !== "gaze-visual-annotations" || data.version !== "1.0" || !Array.isArray(data.videos))
     throw new Error("Choose the AI visual annotations JSON (version 1.0).");
   const matches = data.videos.filter(v => v?.sha256 === projectId);
   if (!/^[a-f0-9]{64}$/.test(projectId) || matches.length !== 1)
     throw new Error("There is no unique match for this video. Check the original recording and annotation file.");
   const v = matches[0];
-  if (!Number.isFinite(v.duration_s) || v.duration_s <= 0 || v.source_frame_count !== frameCount ||
-      !Number.isFinite(durationMs) || Math.abs(secondsToMs(v.duration_s) - durationMs) > 150)
-    throw new Error("The duration or frame count differs. Open the original clip and finish analysis.");
+  if (!Number.isFinite(v.duration_s) || secondsToMs(v.duration_s) <= 0 ||
+      !Number.isSafeInteger(secondsToMs(v.duration_s)) ||
+      !Number.isSafeInteger(v.source_frame_count) || v.source_frame_count <= 0)
+    throw new Error("The AI file needs a valid duration and source frame count.");
   if (!Array.isArray(v.observations) || !v.reference ||
       !measures.every(k => v.reference[k] === null || Array.isArray(v.reference[k])))
     throw new Error("The annotation file is missing observations or coverage.");
@@ -45,8 +48,56 @@ export function readVisual(data, projectId, durationMs, frameCount) {
         (pair[1] === null ? e.endMs !== null : !Number.isFinite(pair[1]) || secondsToMs(pair[1]) !== e.endMs);
     })) throw new Error("The observations and the reference list disagree. Check the AI file.");
   }
-  return {projectId, durationMs, frameCount, records,
+  return {projectId, frameCount:v.source_frame_count, records, alias:v.id,
+    sourceDurationMs:secondsToMs(v.duration_s), aiRevision:data.dataset_revision??data.version,
     coverage:Object.fromEntries(measures.map(k=>[k,v.reference[k] !== null]))};
+}
+
+export function matchRecording(input, projectId, durationMs, frameCount) {
+  if (input.projectId !== projectId) throw new Error("The recording changed. Load its AI JSON again.");
+  if (!Number.isFinite(durationMs) || durationMs <= 0 || Math.abs(input.sourceDurationMs-durationMs) > 150)
+    throw new Error("The duration differs. JSON " + input.sourceDurationMs + " ms, video " +
+      durationMs + " ms. Check the original recording.");
+  if (input.frameCount !== frameCount)
+    throw new Error("The frame count differs. JSON " + input.frameCount + ", analysis " +
+      frameCount + ". Check the original recording and run analysis again.");
+  return {...input, durationMs};
+}
+
+export function readVisual(data, projectId, durationMs, frameCount) {
+  return matchRecording(parseVisual(data,projectId),projectId,durationMs,frameCount);
+}
+
+// The importer never depends on the overlay exporter. Publication still
+// requires the complete program result for the same recording and target.
+export function annotationReadiness(state, input, camera, current, playbackError=false) {
+  const {project,busy,phase,track,durationMs,trackingArms,trackingScene,result}=state;
+  if (!project?.available) return {load:false, message:project ?
+    "Reopen the original recording to reconnect it." : "Open a video to load its AI annotations."};
+  if (busy) return {load:false, message:"Finishing the current operation…"};
+  const waiting=(message,error=false)=>({load:true,message,error});
+  if (!input) return waiting("Choose the visual annotations JSON. You can load it while analysis runs.");
+  if (input.projectId!==project.id) return waiting("The recording changed. Load its AI JSON again.",true);
+  if (playbackError) return waiting("Choose Prepare browser playback to open this recording.",true);
+  if (!durationMs) return waiting("Waiting for video playback information…");
+  if (phase==="error") return waiting("Analysis stopped. Check the error above and retry analysis.",true);
+  if (phase==="waiting") return waiting("Waiting for the previous recording to finish.");
+  if (phase==="idle" && !state.faceEnabled)
+    return waiting("Run Setup-Face-Analysis.cmd, then restart Gaze Review.",true);
+  const pending=[];
+  if (phase!=="ready" || !track || !result || !current) pending.push("gaze and smile analysis");
+  if (trackingArms) pending.push("arm tracking");
+  if (trackingScene) pending.push("scene analysis");
+  if (pending.length) return waiting("Waiting for "+pending.join(", ")+". The queue will unlock when ready.");
+  const profile=state.run?.limbs?.profileReview;
+  if (profile?.skipped || profile?.error || state.armFailure)
+    return waiting("Arm or side-view analysis is incomplete. Run arm tracking again before queueing.",true);
+  let matched;
+  try { matched=matchRecording(input,project.id,durationMs,track.samples.length); }
+  catch(error) { return waiting(error.message,true); }
+  if (!camera) return {...waiting("Use Near camera to compare gaze against the same target. Your JSON will stay loaded."),
+    chooseCamera:true};
+  return {load:true, matched};
 }
 
 function numbered(records, source) {

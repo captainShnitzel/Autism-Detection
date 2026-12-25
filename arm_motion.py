@@ -267,7 +267,8 @@ def appearance(path, setup, head, size, report):
                 ref = np.median(colors[-30:], axis=0)
                 threshold = np.linalg.norm(ref) * 0.77
                 if report:
-                    report(t, min(99, 90 + round(9 * t / duration)) if duration else None)
+                    # Leave room for reach verification and the distinct profile pass.
+                    report(t, min(94, 90 + int(5 * t / duration)) if duration else None)
             if threshold < 6:
                 continue
             chroma(image[y0:y1, x0:x1], out=delta)

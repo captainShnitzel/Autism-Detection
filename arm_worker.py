@@ -11,7 +11,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 
-def _attempt(path, model, body, head, gpu, origin, notify, discover, *, refresh_ms=None):
+def _attempt(path, model, body, head, gpu, origin, notify, discover, *, refresh_ms=None, single=False):
     args = [
         sys.executable,
         str(Path(__file__).with_name("limb_review.py")),
@@ -22,6 +22,10 @@ def _attempt(path, model, body, head, gpu, origin, notify, discover, *, refresh_
     ]
     if refresh_ms is not None:
         args.extend(["--refresh-profile", str(refresh_ms)])
+        if single:
+            args.append("--single-profile")
+    else:
+        args.append("--defer-profile")
     if body:
         args.extend(["--body", *map(str, body), "--head", *map(str, head)])
     elif discover:
@@ -58,11 +62,60 @@ def _attempt(path, model, body, head, gpu, origin, notify, discover, *, refresh_
     return result
 
 
+def _profile(path, model, saved, notify, *, gpu=False, origin=None, single=False):
+    from time import monotonic
+    started = monotonic()
+    notify({"percent": 96, "positionMs": 0, "backend": "WebGL GPU" if gpu else "CPU",
+            "durationMs":saved["durationMs"], "gpuWorker":None})
+    data = _attempt(path, model, saved["body"], saved["head"], gpu, origin, notify,
+                    False, refresh_ms=saved["durationMs"], single=single)
+    if "profileMetrics" in data:
+        data["profileMetrics"]["seconds"] = round(monotonic() - started, 3)
+    return data
+
+
 def refresh_profile(path, model, saved, notify):
-    notify({"percent": 96, "positionMs": 0, "backend": "CPU"})
-    patch = _attempt(path, model, saved["body"], saved["head"], False, None, notify,
-                     False, refresh_ms=saved["durationMs"])
-    return {**saved, "profileReview": patch["profileReview"]}
+    from expression_profile import PROFILE_VERSION
+    # A failed worker must never leave partial evidence in a review. Try an
+    # entirely fresh serial process, including after a native worker crash.
+    for single in (False, True):
+        try:
+            patch = _profile(path, model, saved, notify, single=single)
+            return {**saved, "profileReview":patch["profileReview"],
+                    "profileMetrics":patch.get("profileMetrics")}
+        except (OSError, RuntimeError, ValueError, KeyError) as error:
+            scheduler.checkpoint()
+            if single:
+                return {**saved, "profileMetrics":None, "profileReview":{
+                    "version":PROFILE_VERSION, "error":type(error).__name__,
+                    "validMs":0, "candidates":[]}}
+
+
+def compare_profile(path, model, saved, origin, notify):
+    """Read-only trial. All measurements used by the application stay intact."""
+    if scheduler.preference() == "cpu":
+        raise RuntimeError("GPU disabled or low GPU memory. Keep the saved CPU analysis.")
+    base = saved["profileReview"]
+    metrics = saved.get("profileMetrics") or {}
+    # Older installed builds only stored aggregate results. Rebuild a reference
+    # when per-sample provenance is missing, and compare that to the saved data.
+    if not metrics.get("digest"):
+        reference = _profile(path, model, saved, notify)
+        if reference["profileReview"] != base:
+            raise RuntimeError("CPU results differ from the saved run. Check the regions and repeat arm tracking.")
+        metrics = reference["profileMetrics"]
+    trial = _profile(path, model, saved, notify, gpu=True, origin=origin)
+    other, gpu = trial["profileReview"], trial["profileMetrics"]
+    count = metrics["samples"]
+    if count <= 0 or metrics["model"] != gpu["model"]:
+        raise RuntimeError("Missing samples or a different model. Repeat arm tracking first.")
+    same = (count == gpu["samples"] and metrics["digest"] == gpu["digest"] and base == other)
+    return {"identical":same, "eventsMatch":base["candidates"] == other["candidates"],
+            "validMsMatch":base["validMs"] == other["validMs"],
+            "cpuSeconds":metrics["seconds"], "gpuSeconds":gpu["seconds"],
+            "renderer":gpu["renderer"], "cpuSamples":count, "gpuSamples":gpu["samples"],
+            "cpuEvents":len(base["candidates"]), "gpuEvents":len(other["candidates"]),
+            "cpuWorkers":metrics["workers"], "measured":base["validMs"] > 0}
 
 
 def run(path, model, body, head, origin, notify, discover=False):

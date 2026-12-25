@@ -43,3 +43,8 @@ private/
 *.pt
 *.pth
 *.dat
+
+# Separate browser review runtime and local identity settings
+.venv-clinician/
+*.account
+*.env

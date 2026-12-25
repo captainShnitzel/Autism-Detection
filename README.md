@@ -1,10 +1,30 @@
+# Gaze Review 0.3.2 · Clinician review
+
+Open **Start-Clinician.cmd** and choose **1** to try the Hebrew browser editor. Use **Run-Gaze-Review.cmd** to analyze original recordings and assign them with **Add to clinician queue**. Follow [setup, remote access and live file details](CLINICIAN.md) before enabling external access.
+
+The detector retains v0.2.31 timing rules and the original MP4 and Excel exports. The additional review service uses a separate loopback port and private storage. The host must explicitly assign every clip. No online service starts automatically.
+
+Side-view analysis now processes independent face model calls concurrently and retains the ordered tracking decisions. Use **Compare side-view GPU** to time the local hardware on the same recording and compare the results without changing the review.
+
+## Upgrade from a previous local clinician installation
+
+Close the analysis app. In PowerShell, run these commands from the previous Gaze Review worktree. They create a sibling worktree and preserve your staged and unstaged files.
+
+```powershell
+git fetch origin
+git worktree add --track -b gaze-v0.3.2-clinician ..\Gaze-Review-0.3.2 origin/gaze-v0.3.2-clinician
+..\Gaze-Review-0.3.2\Use-Existing-Setup.cmd
+```
+
+The helper links existing model and environment directories with Windows junctions and starts the new copy. Keep the original directory. Both installations use the same default local data directory. For subsequent launches use **Run-Gaze-Review.cmd** in the new directory. Use **Start-Clinician.cmd** there to open the separate review service. For a fresh setup, run the launchers directly.
+
 # Gaze Review v0.2.31 · Annotation review
 
 This branch adds a clinician review export to the v0.2.31 detector. It keeps two independent lists of findings with their original times. It does not align them to the nearest event, apply the ±500 ms scoring rule or feed annotations back into detection.
 
 ## Preparing a review
 
-1. Start `Run-Gaze-Review.cmd` and open the original recording. Keep **Near camera** as the gaze target. Wait for the current analysis and any arm or scene passes to finish.
+1. Start `Run-Gaze-Review.cmd` and open the original recording. You can load the AI file as soon as the recording opens. The comparison and queue need **Near camera** and completed analysis. See [the arm and side-view checks](CLINICIAN.md#arm-and-side-view-checks) for the full expression pass.
 2. In **Compare annotations**, choose Hebrew (default) or English. Click **Load AI annotations** and select the visual annotations JSON, version 1.0. The same file can contain many recordings. The app checks the original file's SHA-256, frame count and duration. Renaming the clip is fine. Editing or re-encoding it requires a new matching reference.
 3. Open **Review each finding** to jump to a timestamp. Use **Export review MP4** to save the full comparison. The regular **Export MP4** button still creates the technical overlay.
 4. After the export succeeds, click **Save Excel response sheet**. Save the video and its sheet together before clearing the reference or changing clips. The sheet uses the findings and language of the last successful review export, even if settings have since changed. Re-export both files after changing the analysis.

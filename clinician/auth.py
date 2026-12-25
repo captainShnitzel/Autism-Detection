@@ -1,0 +1,100 @@
+"""Google OpenID Connect for one assigned clinician. No external login in local/test mode."""
+from base64 import urlsafe_b64encode
+import hashlib
+from pathlib import Path
+import secrets
+from time import time
+from urllib.parse import urlencode
+
+import httpx
+import jwt
+
+from .records import check
+
+AUTH = "https://accounts.google.com/o/oauth2/v2/auth"
+TOKEN = "https://oauth2.googleapis.com/token"
+KEYS = "https://www.googleapis.com/oauth2/v3/certs"
+
+
+def grant():
+    return secrets.token_urlsafe(32)
+
+
+def verified(token, config, nonce, keys):
+    # Use trusted Google keys only. Never use a URL or an algorithm from a received token.
+    kid = jwt.get_unverified_header(token)["kid"]
+    key = next(k for k in keys if k["kid"]==kid and k["kty"]=="RSA" and k["alg"]=="RS256")
+    claims = jwt.decode(token,jwt.PyJWK.from_dict(key).key,algorithms=["RS256"],
+                        audience=config["client_id"],issuer=["accounts.google.com","https://accounts.google.com"],
+                        options={"require":["exp","iat","aud","iss","sub","nonce","email","email_verified"]})
+    check(claims["nonce"]==nonce and claims.get("azp",config["client_id"])==config["client_id"]
+          and claims["email_verified"] is True and claims["email"].lower()==config["email"]
+          and (claims["email"].lower().endswith("@gmail.com") or bool(claims.get("hd")))
+          and bool(claims["sub"]),"Sign-in denied.",403)
+    return "google:"+claims["sub"]
+
+
+class Auth:
+    def __init__(self, origin, config=None, pin=None):
+        self.origin = origin
+        self.secure = origin.startswith("https://")
+        self.config = config
+        self.pin = Path(pin) if pin else None
+        self.cookie = "__Host-gr" if self.secure else "gr-local"
+        self.sessions, self.pending = {}, {}
+        self.invite = None if config else grant()
+        self.until = time()+900
+
+    def set_cookie(self, response, name, value, seconds):
+        response.set_cookie(self.cookie+name,value,max_age=seconds,path="/",httponly=True,
+                            secure=self.secure,samesite="lax" if name else "strict")
+
+    def login(self, response, user):
+        now = time()
+        self.sessions = {k:v for k,v in self.sessions.items() if v["expires"]>now}
+        sid = grant()
+        self.sessions[sid] = dict(user=user,csrf=grant(),expires=now+8*3600,last=now)
+        self.set_cookie(response,"",sid,8*3600)
+
+    def session(self, request):
+        sid = request.cookies.get(self.cookie)
+        item = self.sessions.get(sid)
+        now = time()
+        if not item or item["expires"]<=now or now-item["last"]>3600:
+            self.sessions.pop(sid,None)
+            return None
+        item["last"]=now
+        return item
+
+    def start(self, response):
+        now = time()
+        self.pending = {k:v for k,v in self.pending.items() if v[0]>now}
+        check(len(self.pending)<128,"Too many sign-in requests.",429)
+        state, nonce, browser, verifier = grant(),grant(),grant(),grant()
+        self.pending[state]=(now+600,browser,nonce,verifier)
+        self.set_cookie(response,"-login",browser,600)
+        challenge = urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+        response.headers["location"]=AUTH+"?"+urlencode(dict(
+            client_id=self.config["client_id"],redirect_uri=self.origin+"/callback",response_type="code",
+            scope="openid email",state=state,nonce=nonce,code_challenge=challenge,code_challenge_method="S256",
+            prompt="select_account"))
+
+    async def finish(self, request):
+        saved = self.pending.pop(request.query_params.get("state"),None)
+        check(saved and saved[0]>time() and saved[1]==request.cookies.get(self.cookie+"-login"),
+              "Sign-in expired.",403)
+        async with httpx.AsyncClient(timeout=12,trust_env=False) as client:
+            res = await client.post(TOKEN,data=dict(client_id=self.config["client_id"],
+                client_secret=self.config["client_secret"],code=request.query_params["code"],
+                grant_type="authorization_code",redirect_uri=self.origin+"/callback",code_verifier=saved[3]))
+            res.raise_for_status()
+            certs = await client.get(KEYS)
+            certs.raise_for_status()
+        user = verified(res.json()["id_token"],self.config,saved[2],certs.json()["keys"])
+        # A re-assigned email cannot take over a previous reviewer's identity.
+        try:
+            with self.pin.open("x",encoding="utf8") as f:
+                f.write(user)
+        except FileExistsError:
+            check(self.pin.read_text(encoding="utf8")==user,"Account has changed.",403)
+        return user

@@ -211,12 +211,59 @@ class WebTask:
         return self.detect_for_video(image, 0)
 
 
+PROFILE_CHANNELS = ("mouthSmileLeft","mouthSmileRight","eyeSquintLeft","eyeSquintRight",
+                    "eyeBlinkLeft","eyeBlinkRight","jawOpen")
+
+
+class ProfileGPU:
+    """Full two-face IMAGE task. Never use the single-face video task for profiles."""
+    def __init__(self, connection):
+        self.connection = connection
+        self.calls = 0
+
+    def detect_rgb(self, crop):
+        import cv2
+        import numpy as np
+
+        if crop.shape != (256,256,3) or crop.dtype != np.uint8:
+            raise ValueError("Invalid side-view input.")
+        self.calls += 1
+        rgba = cv2.cvtColor(crop, cv2.COLOR_RGB2RGBA)
+        self.connection.send([struct.pack("<4sI", b"GSP1", self.calls), memoryview(rgba).cast("B")])
+        data = self.connection.recv(timeout=30)
+        if isinstance(data, str):
+            _json_reply(data)
+            raise RuntimeError("Missing side-view response.")
+        if len(data) < 12:
+            raise RuntimeError("Truncated side-view response.")
+        tag, sequence, faces = struct.unpack_from("<4sII", data)
+        stride = 478*2 + len(PROFILE_CHANNELS)
+        if (tag != b"GSP1" or sequence != self.calls or faces > 2 or
+                len(data) != 12 + 4*faces*stride):
+            raise RuntimeError("Incorrect or out-of-order side-view response.")
+        arrays = np.frombuffer(data, dtype="<f4", offset=12).reshape(faces,stride)
+        if not np.isfinite(arrays).all():
+            raise RuntimeError("Non-finite side-view response.")
+        result = SimpleNamespace(face_landmarks=[], face_blendshapes=[])
+        for row in arrays:
+            result.face_landmarks.append([SimpleNamespace(x=x,y=y)
+                for x,y in row[:956].reshape(478,2).tolist()])
+            result.face_blendshapes.append([SimpleNamespace(category_name=k,score=v)
+                for k,v in zip(PROFILE_CHANNELS, row[956:].tolist())])
+        return result
+
+
 @contextmanager
-def web_models(model_path, *, arms=False):
+def web_models(model_path, *, arms=False, profile=False):
     mode = os.environ.get("GAZE_GPU_MODE", "auto").lower()
     if mode not in ("auto", "headless", "window", "embedded", "tab"):
         raise RuntimeError("GAZE_GPU_MODE must be auto, headless, window, embedded or tab.")
     files = assets(model_path)
+    if profile:
+        if arms:
+            raise ValueError("Profile and pose workers must be separate.")
+        files.pop("pose.task", None)
+        files["worker.mjs"] = b"globalThis.profileWorker = true;\n" + files["worker.mjs"]
     if arms:
         files.pop("face.task", None)
         files["worker.mjs"] = b"globalThis.armWorker = true;\n" + files["worker.mjs"]

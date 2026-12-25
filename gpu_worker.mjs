@@ -62,6 +62,48 @@ socket.onopen = async () => {
     }
     const {FilesetResolver, FaceLandmarker, PoseLandmarker} = await import("./vision_bundle.mjs");
     const files = await FilesetResolver.forVisionTasks(new URL("wasm", location.href).href);
+    if (globalThis.profileWorker) {
+      // The profile detector checks for competing faces and uses eyeSquint.
+      // Retain every fit, including the second face used by the identity veto.
+      const model = retain(await FaceLandmarker.createFromOptions(files, {
+        baseOptions:{modelAssetPath:"face.task",delegate:"GPU"},
+        runningMode:"IMAGE", numFaces:2, minFaceDetectionConfidence:0.25,
+        minFacePresenceConfidence:0.4, outputFaceBlendshapes:true,
+      }));
+      const names=["mouthSmileLeft","mouthSmileRight","eyeSquintLeft","eyeSquintRight",
+        "eyeBlinkLeft","eyeBlinkRight","jawOpen"];
+      let sequence=0;
+      socket.onmessage=({data})=>{
+        try {
+          const input=new DataView(data);
+          if (data.byteLength!==8+256*256*4 || input.getUint32(0,true)!==0x31505347 ||
+              input.getUint32(4,true)!==++sequence) throw Error("Invalid side-view crop");
+          const image=new ImageData(new Uint8ClampedArray(data,8),256,256);
+          const result=model.detect(image);
+          const count=result.faceLandmarks.length;
+          if (count>2) throw Error("Too many profile faces");
+          const buffer=new ArrayBuffer(12+4*count*(478*2+names.length));
+          const view=new DataView(buffer);
+          [0x31505347,sequence,count].forEach((n,i)=>view.setUint32(4*i,n,true));
+          let offset=12;
+          function write(n) {
+            if (!Number.isFinite(n)) throw Error("Missing side-view value");
+            view.setFloat32(offset,n,true);
+            offset+=4;
+          }
+          result.faceLandmarks.forEach((points,i)=>{
+            if (points.length!==478) throw Error("Incomplete face fit");
+            for (const p of points) { write(p.x); write(p.y); }
+            const scores=new Map(result.faceBlendshapes[i].categories.map(c=>[c.categoryName,c.score]));
+            for (const name of names) write(scores.get(name));
+          });
+          socket.send(buffer);
+        } catch (error) { fail(error); }
+      };
+      status("Side-view comparison · "+renderer);
+      send({renderer});
+      return;
+    }
     if (globalThis.armWorker) {
       // A separate WebGL context lets face and pose inference overlap.
       // Never reuse the infant tracker for a rotated view or the other person.

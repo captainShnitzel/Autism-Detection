@@ -1,0 +1,94 @@
+<!doctype html>
+<html dir="rtl" lang="he">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>מבט · בדיקת סרטונים</title>
+  <link rel="stylesheet" href="/review.css">
+  <script defer src="/review.js"></script>
+</head>
+<body>
+  <header>
+    <div class="logo"><svg viewBox="0 0 40 40" aria-hidden="true"><rect x="1" y="1" width="38" height="38" rx="12"/><path d="M8 20q12-17 24 0-12 17-24 0Z"/><circle cx="20" cy="20" r="4"/></svg>מבט<span>בדיקת סרטונים</span></div>
+    <nav id="chooser" hidden>
+      <button id="prev" aria-label="לסרטון הקודם">‹</button><select id="videos" aria-label="בחירת סרטון"></select>
+      <button id="next" aria-label="לסרטון הבא">›</button>
+      <span id="position"></span>
+    </nav>
+    <div class="status"><span id="saved" aria-live="polite"></span>
+      <button id="logout" hidden>יציאה</button>
+    </div>
+  </header>
+  <div id="banner" hidden>סביבת תרגול · סרטון וסימונים לדוגמה בלבד</div>
+  <div id="warning" role="alert" hidden><span id="message"></span>
+    <button id="retry" hidden>ניסיון נוסף</button><button id="reload" hidden>טעינה מחדש</button>
+  </div>
+  <section id="gate">
+    <h1 id="gateTitle">כניסה לבדיקה</h1>
+    <p id="gateText">מתבצעת בדיקה של הרשאת הגישה…</p>
+    <a id="login" class="primary" href="/login" hidden>כניסה עם Google</a>
+    <button id="refresh" hidden>רענון רשימת הסרטונים</button>
+  </section>
+  <main hidden id="desk">
+    <section class="player" aria-label="נגן הסרטון">
+      <div class="stage"><video id="film" playsinline preload="metadata" disablepictureinpicture></video></div>
+      <div id="playError" role="alert" hidden>לא ניתן להפעיל את הסרטון. יש לרענן את העמוד ולבדוק את החיבור.</div>
+      <div class="bar" dir="ltr">
+        <button id="play" title="ניגון או השהיה (רווח)" aria-label="ניגון או השהיה">
+          <svg viewBox="0 0 24 24"><path id="glyph" d="M7 4 20 12 7 20Z"/></svg>
+        </button>
+        <button id="back" title="פריים קודם" aria-label="פריים קודם"><svg viewBox="0 0 24 24"><path d="M5 5h2v14H5zM19 5 8 12l11 7z"/></svg></button>
+        <button id="forward" title="פריים הבא" aria-label="פריים הבא"><svg viewBox="0 0 24 24"><path d="M17 5h2v14h-2zM5 5l11 7-11 7z"/></svg></button>
+        <div class="time"><b id="now">00:00.000</b> / <span id="length"></span></div>
+        <select id="rate" aria-label="מהירות ניגון"><option value=".25">0.25×</option><option value=".5">0.5×</option><option value=".75">0.75×</option><option value="1" selected>1×</option><option value="1.5">1.5×</option><option value="2">2×</option></select>
+        <button id="mute" aria-label="השתקה"><svg viewBox="0 0 24 24"><path d="M3 9h4l6-5v16l-6-5H3z"/><path id="sound" d="M16 8q4 4 0 8m3-11q7 7 0 14"/></svg></button>
+      </div>
+      <div class="readout">
+        <div><strong class="P">תוכנה</strong><span id="readP">—</span></div>
+        <div><strong class="A">בינה מלאכותית</strong><span id="readA">—</span></div>
+      </div>
+      <div class="timeline">
+        <div class="rails" dir="ltr">
+          <input id="seek" type="range" min="0" max="1" step="1" value="0" aria-label="מיקום בסרטון">
+          <div id="lanes"></div>
+          <div id="needle"></div>
+        </div>
+        <div class="legend"><span>זמן</span><span class="P">תוכנה</span><span class="A">בינה מלאכותית</span><span class="H" id="mine">בדיקה ידנית</span></div>
+      </div>
+    </section>
+    <section class="suggestions">
+      <div class="heading"><div><h1>סימונים</h1><span id="progress"></span></div>
+        <button id="add" class="primary"><b>＋</b> הוספת אירוע</button></div>
+      <div id="editor" hidden>
+        <form id="editForm">
+          <div class="row"><h2 id="editTitle"></h2><button id="cancel" type="button">ביטול</button></div>
+          <label>סוג האירוע<select id="measure"></select></label>
+          <div class="timing">
+            <label>התחלה (שניות)<input id="start" required type="number" min="0" step="0.001" dir="ltr">
+              <button type="button" id="markStart">התחלה כאן</button></label>
+            <label>סיום (שניות)<input id="end" required type="number" min="0" step="0.001" dir="ltr">
+              <button type="button" id="markEnd">סיום כאן</button></label>
+          </div>
+          <label class="inline"><input type="checkbox" id="instant"> רגע בודד ללא משך</label>
+          <label id="linkLabel" hidden>אותו אירוע במקור השני<select id="also"></select></label>
+          <p id="formError" role="alert"></p>
+          <button class="primary" id="commit" type="submit">שמירת סימון</button>
+        </form>
+      </div>
+      <div id="browse">
+        <div class="filters">
+          <div id="tabs"><button data-filter="all" aria-pressed="true">הכול</button><button data-filter="pending" aria-pressed="false">לבדיקה</button><button data-filter="reviewed" aria-pressed="false">נבדקו</button></div>
+          <select id="filter" aria-label="סינון סוג אירוע"><option value="">כל הסוגים</option></select>
+        </div>
+        <div class="list" id="list"></div>
+        <div class="bottom"><button id="finish">סיום בדיקת הסרטון</button></div>
+      </div>
+    </section>
+  </main>
+  <dialog id="confirm">
+    <h2>סיום בדיקת הסרטון</h2>
+    <p id="summary"></p><p>אפשר לפתוח את הבדיקה מחדש בכל עת.</p>
+    <div class="row"><button class="primary" id="complete">סיום בדיקה</button><button id="keep">חזרה לבדיקה</button></div>
+  </dialog>
+</body>
+</html>

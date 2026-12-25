@@ -390,7 +390,8 @@ def summarize_arms(samples, duration_ms):
     return output
 
 
-def review_limbs(video_path, model_path=None, body=None, head=None, *, progress=None, gpu=False, discover=False):
+def review_limbs(video_path, model_path=None, body=None, head=None, *, progress=None, gpu=False,
+                 discover=False, defer_profile=False):
     """Run a dedicated pose pass independent of gaze and human labels."""
     import arm_motion
     body, head = arm_regions(body, head)
@@ -412,9 +413,16 @@ def review_limbs(video_path, model_path=None, body=None, head=None, *, progress=
                   renderer=extra.get("renderer"), selection=selection)
     setup = arm_motion.calibration(joints, extra.get("size"), head, body)
     cues = arm_motion.appearance(video_path, setup, head, extra["size"], progress) if setup else {}
+    if setup and progress:
+        progress(duration, 95)
     arm_motion.refine(result, [s[0] for s in samples], [s[1] for s in samples], extra, setup, cues,
                       path=video_path)
     result["profileReview"] = None
+    if setup and defer_profile:
+        # Return every completed arm measurement before launching the optional
+        # CPU expression worker. Standalone replays keep their original behavior.
+        result["profilePending"] = True
+        return result
     if setup:
         from expression_profile import sample_profile, review_samples
         try:
@@ -438,7 +446,9 @@ if __name__ == "__main__":
     parser.add_argument("--body", type=float, nargs=4, help="Infant body area, normalized L T R B")
     parser.add_argument("--head", type=float, nargs=4, help="Infant head area, normalized L T R B")
     parser.add_argument("--discover", action="store_true", help="Look for a stable reclined subject")
-    parser.add_argument("--gpu", action="store_true", help="Use the local WebGL pose worker")
+    parser.add_argument("--defer-profile", action="store_true", help="Return arm evidence before side-view expressions")
+    parser.add_argument("--gpu", action="store_true", help="Use the local WebGL worker")
+    parser.add_argument("--single-profile", action="store_true", help="Use the original serial CPU execution")
     parser.add_argument("--refresh-profile", type=int, metavar="DURATION_MS",
                         help="Refresh a previously calibrated side view without repeating pose inference")
     parser.add_argument("--progress", action="store_true", help="Emit progress as JSON lines")
@@ -447,19 +457,43 @@ if __name__ == "__main__":
     if args.native:
         native_tasks.enable()
 
+    backend = "WebGL GPU" if args.gpu else native_tasks.backend()
+
     def report(t, percent):
-        print(json.dumps({"positionMs": t, "percent": percent,
-                          "backend": "WebGL GPU" if args.gpu else native_tasks.backend()}), flush=True)
+        print(json.dumps({"positionMs":t, "percent":percent, "backend":backend}), flush=True)
 
     if args.refresh_profile is not None:
-        from expression_profile import sample_profile, review_samples
+        import hashlib
+        from expression_profile import sample_profile, review_samples, worker_count
         body, head = arm_regions(args.body, args.head)
         if not body or not head or args.refresh_profile <= 0:
             parser.error("A saved head region, body region and duration are required.")
         direction = -1 if head[0]+head[2] > body[0]+body[2] else 1
-        rows = sample_profile(args.video, head, direction, progress=report if args.progress else None)
-        result = {"profileReview": review_samples(rows, args.refresh_profile)}
+        face_model = (args.model.with_name("face_landmarker.task") if args.model
+                      else Path(__file__).with_name("models")/"face_landmarker.task")
+        workers = 1 if args.single_profile or args.gpu else worker_count()
+        renderer = None
+        progress = report if args.progress else None
+        if args.gpu:
+            from gpu_backend import web_models, ProfileGPU
+            with web_models(face_model, profile=True) as tasks:
+                renderer = tasks[-1]
+                engine = ProfileGPU(tasks[0].connection)
+                rows = sample_profile(args.video, head, direction, face_model, progress, engine=engine)
+        else:
+            backend = "CPU x " + str(workers)
+            if progress:
+                progress(0, 96)
+            rows = sample_profile(args.video, head, direction, face_model, progress, workers=workers)
+        if not rows:
+            raise ValueError("No side-view frames were decoded.")
+        payload = json.dumps(rows, separators=(",",":"), allow_nan=False).encode()
+        result = {"profileReview":review_samples(rows, args.refresh_profile),
+                  "profileMetrics":{"workers":workers, "samples":len(rows), "renderer":renderer,
+                      "digest":hashlib.sha256(payload).hexdigest(),
+                      "model":hashlib.sha256(face_model.read_bytes()).hexdigest()}}
     else:
         result = review_limbs(args.video, args.model, args.body, args.head, gpu=args.gpu,
-                              discover=args.discover, progress=report if args.progress else None)
+                              discover=args.discover, defer_profile=args.defer_profile,
+                              progress=report if args.progress else None)
     print(json.dumps(result, separators=(",", ":"), allow_nan=False))

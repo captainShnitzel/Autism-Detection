@@ -3,7 +3,7 @@ import {expressionReview} from "./smiles.mjs";
 import {SmileAnalysis} from "./parallel.mjs";
 import {clipSummary, reviewLabels, frameAt} from "./overlay.mjs";
 import {exportMP4} from "./export.mjs";
-import {readVisual, compareAnnotations, copy, reviewSheet} from "./annotations.mjs";
+import {parseVisual, annotationReadiness, compareAnnotations, copy, reviewSheet} from "./annotations.mjs";
 import {installClinicalPanel} from "./clinical-panel.mjs";
 import {endReasons, rollingRate, summarize, timecode} from "./metrics.mjs";
 import {drawEyeOverlay, drawTimeline, drawReviewLanes, reviewTimeAtPointer, timeAtPointer} from "./charts.mjs";
@@ -18,7 +18,7 @@ import {defaults, reviewGaze, reviewColumns, version} from "./review.mjs";
 import {references} from "./gaze.mjs";
 
 const field = id => document.getElementById(id);
-field("release").textContent = "v" + version + " · Annotation review";
+field("release").textContent = "v" + version + " · Clinician review v0.3.2";
 document.title = "Annotation review · Gaze Review v" + version;
 const video = field("video");
 const timeline = field("timeline");
@@ -62,7 +62,7 @@ function notice(message = "") {
 }
 
 function syncControls() {
-  const pending = state.trackingArms || state.trackingScene;
+  const pending = state.trackingArms || state.trackingScene || state.profileTrial;
   for (const id of ["play", "back", "forward", "seek", "mute"]) field(id).disabled = !state.durationMs;
   for (const id of ["open", "source-path", "recent"]) field(id).disabled = state.busy || pending || state.phase==="running";
   reference.disabled = rolling.disabled = !state.durationMs || state.busy;
@@ -295,6 +295,8 @@ async function renderResults() {
   field("review-strip").hidden = !result;
   refreshSummary();
   clinic.render();
+  // The remaining plots and diagnostics are independent of the review queue.
+  syncAnnotations();
   const eventRows = field("event-rows");
   const intervalRows = field("interval-rows");
   eventRows.replaceChildren();
@@ -935,7 +937,10 @@ field("export-frames").onclick = () => exportCsv("gaze-frames.csv",
   ...frameCsv(state.track, state.result, reference.value));
 field("export-run").onclick = () => exportCsv("gaze-performance.csv", ...runCsv(state.run));
 
+let publishing=false;
 function resetAnnotations() {
+  field("clinic-status").hidden=true;
+  field("clinic-prepare").hidden=!video.error;
   annotation.epoch++;
   annotation.visual = annotation.sheet = annotation.preview = null;
   annotation.error = field("annotation-file").value = "";
@@ -946,30 +951,33 @@ function resetAnnotations() {
 function syncAnnotations() {
   const status=field("annotation-status"), current=clinic.current();
   const input=annotation.visual;
-  const pending=field("export-mp4").disabled || !current || !state.track;
-  const wrongTarget=reference.value!=="camera";
-  const outdated=input && (input.projectId!==state.project?.id ||
-    input.frameCount!==state.track?.samples.length || input.durationMs!==state.durationMs);
-  const ready=!pending && !wrongTarget && input && !outdated;
-  field("annotation-load").disabled=pending || wrongTarget;
+  const profile=state.run?.limbs?.profileReview;
+  const button=field("profile-trial");
+  button.hidden=!profile?.candidates || !!(profile?.skipped || profile?.error || state.armFailure) || state.phase!=="ready";
+  button.disabled=!!(state.trackingArms || state.trackingScene || state.busy || publishing || state.profileTrial);
+  const ready=annotationReadiness(state,input,reference.value==="camera",current,!!video.error);
+  field("clinic-prepare").hidden=!state.project?.available || !video.error;
+  field("annotation-load").disabled=!ready.load || publishing;
+  field("annotation-camera").hidden=!ready.chooseCamera;
+  field("annotation-camera").disabled=publishing;
   field("annotation-language").disabled=state.busy;
   field("annotation-clear").hidden=!input && !annotation.error;
-  field("annotation-clear").disabled=state.busy;
-  field("annotation-export").disabled=!ready;
+  field("annotation-clear").disabled=state.busy || publishing;
+  field("annotation-export").disabled=!ready.matched || publishing;
+  field("clinic-queue").disabled=!ready.matched || publishing || !!state.profileTrial;
+  field("clinic-withdraw").disabled=!state.project || publishing;
+  field("clinic-prepare").disabled=!state.project || publishing;
   field("annotation-sheet").disabled=state.busy || !annotation.sheet;
-  field("annotation-list").hidden=!ready;
-  status.dataset.error=String(!!annotation.error || !!outdated);
-  if (!ready) {
-    status.textContent=annotation.error || (state.busy && input ? "Preparing the export…" :
-      pending ? "Open a recording and let the analysis finish." :
-      wrongTarget ? "Choose Near camera as the gaze reference to compare the same target." :
-      outdated ? "Recording or analysis changed. Load the AI file again." :
-      "Choose the visual annotations JSON. Only the entry for this recording will be used.");
+  field("annotation-list").hidden=!ready.matched;
+  status.dataset.error=String(!!annotation.error || !!ready.error);
+  if (!ready.matched) {
+    annotation.preview=null;
+    status.textContent=annotation.error || (input ? input.records.length+" AI observations loaded. " : "")+ready.message;
     return;
   }
   const lang=field("annotation-language").value;
   if (annotation.preview?.review!==current || annotation.preview.language!==lang) {
-    const data=compareAnnotations(input,current,state.result.events,lang);
+    const data=compareAnnotations(ready.matched,current,state.result.events,lang);
     annotation.preview={...data,review:current};
     const t=copy[lang];
     const head=field("annotation-head"), body=field("annotation-rows");
@@ -992,22 +1000,65 @@ function syncAnnotations() {
   const {ai,program}=annotation.preview;
   status.textContent=ai.length+" AI observations · "+program.length+" program findings. "+
     (annotation.sheet ? "The response sheet matches the last saved review MP4." :
-      "Export the review MP4 to enable its matching response sheet.");
+      "Ready for the clinician queue. MP4 export is optional.");
 }
 
+async function publishClip(action) {
+  syncAnnotations();
+  if (!state.project || publishing || (action==="queue" && field("clinic-queue").disabled)) return;
+  const project=state.project, line=field("clinic-status");
+  const body={action};
+  if (action==="queue") {
+    const {records,lanes,projectId,durationMs}=annotation.preview;
+    const {alias,aiRevision,sourceDurationMs}=annotation.visual;
+    Object.assign(body,{projectId,durationMs:Math.max(durationMs,sourceDurationMs),alias,aiRevision,detector:version,
+      frames:state.track.samples.map(s=>s[0]),
+      records:records.map(({measured,note,...r})=>({...r,startMs:Math.round(r.startMs),
+        endMs:r.endMs==null?null:Math.round(r.endMs)})),
+      coverage:Object.fromEntries(lanes.map(l=>[l.key,[l.aiScored,l.programScored]]))});
+  }
+  line.hidden=false;
+  line.textContent=action==="withdraw"?"Withdrawing…":"Preparing clean playback on this computer…";
+  publishing=true;
+  syncAnnotations();
+  try {
+    const result=await request("/api/clinician?id="+project.id,body);
+    if (state.project!==project) return;
+    if (action==="prepare") {
+      video.src="/video?id="+project.id+"&playback=1";
+      field("clinic-prepare").hidden=true;
+      line.textContent="Playing a compatible copy. Analysis still uses the original.";
+    } else line.textContent=action==="queue"
+      ? result.alias+" is in the clinician queue. Prior decisions are preserved."
+      : "Removed from the queue. Decisions are preserved.";
+  } catch (error) {
+    if (state.project===project) line.textContent=error.message;
+  } finally {
+    publishing=false;
+    syncAnnotations();
+  }
+}
+for (const action of ["queue","withdraw","prepare"])
+  field("clinic-"+action).onclick=()=>publishClip(action);
 field("annotation-load").onclick=()=>field("annotation-file").click();
+field("annotation-camera").onclick=()=>{
+  if (state.busy || publishing || reference.disabled) return;
+  reference.value="camera";
+  saveSettings();
+};
 field("annotation-language").onchange=syncAnnotations;
 field("annotation-clear").onclick=()=>{ resetAnnotations(); syncAnnotations(); };
 field("annotation-file").onchange=async event=>{
   const file=event.target.files[0];
   if (!file) return;
   resetAnnotations();
+  syncAnnotations();
   const epoch=annotation.epoch;
   try {
     if (file.size>16*1024*1024) throw new Error("Choose a visual annotations file under 16 MB.");
     const data=JSON.parse(await file.text());
     if (epoch!==annotation.epoch) return;
-    annotation.visual=readVisual(data,state.project.id,state.durationMs,state.track.samples.length);
+    annotation.visual=parseVisual(data,state.project.id);
   } catch (error) {
     if (epoch!==annotation.epoch) return;
     annotation.error=error instanceof SyntaxError ? "Choose a valid visual annotations JSON file." : error.message;
@@ -1107,6 +1158,7 @@ video.addEventListener("error", () => {
   state.durationMs = 0;
   field("empty-video").hidden = false;
   field("empty-video").textContent = "This video could not play in the browser.";
+  field("clinic-prepare").hidden=false;
   notice("Check that the source is available. An H.264 MP4 is a good playback format to try.");
   renderResults();
 });

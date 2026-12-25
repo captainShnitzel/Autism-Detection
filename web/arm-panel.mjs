@@ -1,4 +1,5 @@
 import {coordinates,regionFrame,regionPicker} from "./regions.mjs";
+import {timecode} from "./metrics.mjs";
 
 const percent=(n,total)=>(100*n/total).toFixed(1)+"%";
 
@@ -85,6 +86,68 @@ export function installArmPanel({field,state,request,syncControls,drawOverlay,sy
   }
 
   const progress=field("arm-progress"), job=field("arm-job");
+const detail=field("arm-detail"), trial=field("profile-trial"), trialResult=field("profile-result");
+  let lastPosition="", lastChange=0;
+  function clearProgress() {
+    lastPosition="";
+    detail.hidden=true;
+  }
+  function showProgress(answer) {
+    const {percent:p,positionMs:ms,backend}=answer;
+    const phase=p===99 ? (state.phase==="running"?"Waiting for gaze analysis":"Saving arm results")
+      : p>=96 ? "Side-view expressions" : p===95 ? "Verifying reaches"
+      : p>=90 ? "Checking arm extension" : "Tracking arms";
+    const position=[phase,ms,backend].join("/");
+    if (lastPosition!==position) { lastPosition=position; lastChange=performance.now(); }
+    const still=Math.floor((performance.now()-lastChange)/1000);
+    const duration=answer.durationMs||state.durationMs;
+    const clock=Number.isFinite(ms) && duration && p!==95 && p!==99 ?
+      timecode(ms)+" / "+timecode(duration) : "";
+    const phaseProgress=p>=96 && p<99 && duration ? Math.min(99,Math.floor(100*ms/duration))+"% of this pass" : "";
+    const label=[phase,p===99?"":p>=90&&p<96?"CPU":backend,p==null?"":p+"%",clock,phaseProgress,
+      still>=30?"No progress for "+still+" s":""].filter(Boolean).join(" · ");
+    showJob("Arms · "+label);
+    detail.hidden=!(p>=90);
+    detail.textContent=label;
+  }
+  trial.onclick=async()=>{
+    if (state.busy || state.trackingArms || state.trackingScene || state.profileTrial || !state.project) return;
+    const project=state.project;
+    const url="/api/profile-trial?id="+project.id;
+    state.profileTrial=true;
+    syncControls();
+    trialResult.hidden=false;
+    trialResult.textContent="Checking GPU speed and agreement on the saved side view. The CPU review stays in place.";
+    try {
+      let reply=await request(url,{});
+      while (reply.phase==="running" && state.project===project) {
+        syncGpuWorker(reply.gpuWorker,"arm-gpu-panel");
+        const clock=timecode(reply.positionMs)+" / "+timecode(reply.durationMs);
+        trialResult.textContent="Comparing full side view · "+(reply.backend||"Preparing")+" · "+clock;
+        await new Promise(resolve=>setTimeout(resolve,450));
+        reply=await request(url);
+      }
+      if (state.project!==project) return;
+      if (reply.phase!=="ready") throw Error(reply.message||"Comparison interrupted.");
+      const c=reply.comparison;
+      const speed=c.gpuSeconds>0 ? (c.cpuSeconds/c.gpuSeconds).toFixed(2)+"× CPU speed" : "";
+      const verdict=!c.identical ? "Outputs differ" : c.measured ? "Exact match on this clip" :
+        "Same output but no usable expression evidence";
+      trialResult.textContent=[verdict,"CPU × "+c.cpuWorkers+" · "+c.cpuSeconds+" s",
+        "GPU · "+c.gpuSeconds+" s",speed,c.renderer,
+        "Samples CPU/GPU "+c.cpuSamples+"/"+c.gpuSamples,
+        "Smile candidates CPU/GPU "+c.cpuEvents+"/"+c.gpuEvents,
+        "Event times "+(c.eventsMatch?"match":"differ"),"Coverage "+(c.validMsMatch?"matches":"differs"),
+        "Saved CPU results unchanged."].filter(Boolean).join(" · ");
+    } catch(e) {
+      if (state.project===project) trialResult.textContent="GPU comparison stopped. "+e.message+
+        " Saved CPU results unchanged.";
+    } finally {
+      state.profileTrial=false;
+      syncGpuWorker(null,"arm-gpu-panel");
+      syncControls();
+    }
+  };
   function showJob(text,error=false) {
     job.textContent=text;
     job.dataset.error=String(error);
@@ -102,6 +165,9 @@ export function installArmPanel({field,state,request,syncControls,drawOverlay,sy
       }
     }
     const controls=[mode,body,head,pickBody,pickHead];
+    clearProgress();
+    trialResult.hidden=true;
+    state.armFailure=false;
     state.trackingArms=running=true;
     for (const el of controls) el.disabled=true;
     syncControls();
@@ -117,8 +183,7 @@ export function installArmPanel({field,state,request,syncControls,drawOverlay,sy
         syncGpuWorker(answer.gpuWorker,"arm-gpu-panel");
         if (answer.percent==null) progress.removeAttribute("value");
         else progress.value=answer.percent;
-        const stage=answer.percent===99 ? "Finalizing" : answer.percent>=96 ? "Side-view review" : answer.percent>=90 ? "Checking extension" : "Tracking";
-        showJob(["Arms",stage,answer.backend,answer.percent==null ? null : answer.percent+"%"].filter(Boolean).join(" · "));
+        showProgress(answer);
         await new Promise(resolve=>setTimeout(resolve,450));
         answer=await request(url);
       }
@@ -130,7 +195,9 @@ export function installArmPanel({field,state,request,syncControls,drawOverlay,sy
       job.title=limbs.gpuFallback||limbs.renderer||"";
       if (limbs.profileReview?.error) message("Profile expression analysis unavailable. Retry arm tracking to refresh.",true);
       showJob(["Arms",limbs.frames.toLocaleString()+" frames",backend,answer.cached?"Saved":limbs.elapsedSeconds+" s",
-        limbs.body?(limbs.selection==="auto"?"Auto-selected infant":"Selected infant"):"Full frame"].join(" · "));
+        limbs.body?(limbs.selection==="auto"?"Auto-selected infant":"Selected infant"):"Full frame",
+        limbs.profileMetrics?.seconds?"Full side view · "+limbs.profileMetrics.samples+" samples · "+limbs.profileMetrics.seconds+" s":limbs.profileReview?.error?
+          "Side-view expressions unavailable":""].filter(Boolean).join(" · "));
       if (state.run) {
         state.run.limbs=limbs;
         running=false;
@@ -139,11 +206,13 @@ export function installArmPanel({field,state,request,syncControls,drawOverlay,sy
       }
     } catch(e) {
       if (state.project===project) {
+        state.armFailure=true;
         showJob("Arms · "+e.message+" Retry in Clinician review.",true);
         message(e.message,true);
       }
     } finally {
       if (state.project===project) {
+        clearProgress();
         state.trackingArms=running=false;
         syncGpuWorker(null,"arm-gpu-panel");
         progress.hidden=true;
@@ -155,7 +224,10 @@ export function installArmPanel({field,state,request,syncControls,drawOverlay,sy
   }
   run.onclick=()=>analyze(false);
   function reset() {
+    clearProgress();
     last=null;
+    trialResult.hidden=true;
+    state.armFailure=false;
     state.trackingArms=running=false;
     state.pendingArms=null;
     progress.hidden=true;

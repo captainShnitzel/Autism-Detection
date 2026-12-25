@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import {strict as assert} from "node:assert";
-import {readVisual, compareAnnotations, cellAt, reviewSheet} from "../web/annotations.mjs";
+import {readVisual, parseVisual, annotationReadiness, compareAnnotations, cellAt, reviewSheet} from "../web/annotations.mjs";
 
 const sha="a".repeat(64);
 const input=()=>({
@@ -37,6 +37,61 @@ test("AI import uses the content hash and checks recording length and frame coun
   assert.throws(()=>readVisual(d,sha,1800,50),/duration/);
   d.videos.push(d.videos[0]);
   assert.throws(()=>load(d),/unique/);
+});
+
+test("loading the JSON does not need decoded video, finished analysis, MP4 export or a camera target",()=>{
+  const state={project:{id:sha,available:true},faceEnabled:true,phase:"running",durationMs:0};
+  assert.equal(annotationReadiness({},null,true,null).load,false);
+  assert.equal(annotationReadiness(state,null,false,null).load,true);
+  const parsed=parseVisual(input(),sha);
+  const check=()=>annotationReadiness(state,parsed,false,null);
+  assert.equal(parsed.records.length,4);
+  assert.equal(check().load,true);
+  assert.equal(check().matched,undefined);
+  assert.match(check().message,/playback/);
+  state.durationMs=2010;
+  assert.match(check().message,/gaze/);
+  state.phase="error";
+  assert.equal(check().load,true);
+  assert.match(check().message,/retry/);
+  state.phase="waiting";
+  assert.match(check().message,/previous/);
+  assert.throws(()=>parseVisual(input(),"b".repeat(64)),/match/);
+  for (const field of ["source_frame_count","duration_s"]) {
+    const d=input(); delete d.videos[0][field];
+    assert.throws(()=>parseVisual(d,sha),/duration|frame/);
+  }
+});
+
+test("only the matching finished analysis unlocks the queue, even with unscored gaze or no findings",()=>{
+  const state={project:{id:sha,available:true},phase:"ready",durationMs:2010,track:{samples:Array(50)},
+    result:{events:[]},trackingArms:true,trackingScene:true};
+  const parsed=parseVisual(input(),sha);
+  const check=(camera=true)=>annotationReadiness(state,parsed,camera,sample());
+  assert.equal(parsed.coverage.gaze,false);
+  assert.equal(check().load,true);
+  assert.equal(check().matched,undefined);
+  assert.match(check().message,/arm tracking.*scene/);
+  state.trackingArms=false;
+  assert.match(check().message,/scene/);
+  state.trackingScene=false;
+  assert.ok(check(false).chooseCamera);
+  assert.equal(check(false).matched,undefined);
+  assert.deepEqual(check().matched,readVisual(input(),sha,2010,50));
+  assert.equal(annotationReadiness(state,parsed,true,sample(),true).matched,undefined);
+  for (const profileReview of [{skipped:true},{error:"detector"}]) {
+    state.run={limbs:{profileReview}};
+    assert.equal(check().matched,undefined);
+    assert.match(check().message,/incomplete/);
+  }
+  state.run=null;
+  state.track.samples.pop();
+  assert.match(check().message,/50.*49/);
+  state.durationMs=1750;
+  assert.match(check().message,/2000.*1750/);
+  state.project.id="b".repeat(64);
+  assert.match(check().message,/changed/);
+  assert.equal(check().matched,undefined);
 });
 
 test("invalid labels never turn into a silent empty comparison",()=>{

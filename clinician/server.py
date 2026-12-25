@@ -1,0 +1,133 @@
+"""One reviewer per running service. Never mount the analysis application here."""
+import json
+from pathlib import Path
+import sqlite3
+import time
+from urllib.parse import urlsplit
+
+from starlette.applications import Starlette
+from starlette.concurrency import run_in_threadpool
+from starlette.responses import FileResponse, JSONResponse, RedirectResponse, Response
+from starlette.routing import Route
+
+from projects import ProjectError
+from .auth import Auth
+from .records import Store, check
+
+PUBLIC = Path(__file__).with_name("public")
+HEADERS = {
+    "Cache-Control":"private, no-store",
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; "
+        "media-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; "
+        "object-src 'none'; frame-ancestors 'none'; form-action 'self'",
+    "Referrer-Policy":"no-referrer", "X-Content-Type-Options":"nosniff",
+    "X-Frame-Options":"DENY","Cross-Origin-Resource-Policy":"same-origin",
+    "Permissions-Policy":"camera=(), microphone=(), geolocation=()",
+}
+
+
+async def body(request):
+    check(request.headers.get("content-type","").split(";")[0]=="application/json","JSON required.",415)
+    data = bytearray()
+    async for chunk in request.stream():
+        check(len(data)+len(chunk)<=4096,"Request too large.",413)
+        data.extend(chunk)
+    value = json.loads(data)
+    check(isinstance(value,dict))
+    return value
+
+
+def service(root, origin, config=None, synthetic=False):
+    check((config and config.get("email") and config.get("client_id") and config.get("client_secret"))
+          or synthetic or origin.startswith("http://127.0.0.1:"),
+          "Google sign-in is required for remote review of recordings.")
+    store = Store(root)
+    store.export()
+    auth = Auth(origin,config,Path(root)/"reviewer.account")
+    host = urlsplit(origin).netloc.lower()
+
+    async def endpoint(request):
+        route = request.url.path
+        if route in ("/","/review.css","/review.js"):
+            name = "index.html" if route=="/" else route[1:]
+            return FileResponse(PUBLIC/name,media_type={"index.html":"text/html","review.css":"text/css",
+                "review.js":"text/javascript"}[name])
+        if request.method=="POST":
+            check(request.headers.get("origin")==origin,"Wrong origin.",403)
+        if route=="/login" and config:
+            response = RedirectResponse("/",303)
+            auth.start(response)
+            return response
+        if route=="/callback" and config:
+            try:
+                user = await auth.finish(request)
+            except Exception:
+                # Do not log URLs, auth codes, emails, token responses or provider errors.
+                return RedirectResponse("/?denied",303)
+            response = RedirectResponse("/",303)
+            # Land on the public shell. It obtains a strict session via same-origin fetch.
+            auth.login(response,user)
+            response.delete_cookie(auth.cookie+"-login",path="/",secure=auth.secure,httponly=True)
+            return response
+        if route=="/invite" and not config:
+            token = (await body(request)).get("token")
+            check(auth.invite and time.time()<auth.until and token==auth.invite,"Invalid invitation.",403)
+            auth.invite = None
+            response = JSONResponse({"ok":True})
+            auth.login(response,"test" if synthetic else "local")
+            return response
+        session = auth.session(request)
+        if route=="/session":
+            return JSONResponse({"google":bool(config),"test":synthetic,
+                                 "csrf":session["csrf"] if session else None})
+        check(session,"Sign in.",401)
+        if request.method=="POST":
+            check(request.headers.get("x-review-csrf")==session["csrf"],"Invalid session.",403)
+        if route=="/logout":
+            auth.sessions.pop(request.cookies.get(auth.cookie),None)
+            response = JSONResponse({"ok":True})
+            response.delete_cookie(auth.cookie,path="/",secure=auth.secure,httponly=True)
+            return response
+        if route=="/videos":
+            return JSONResponse(await run_in_threadpool(store.listing))
+        clip = request.path_params["clip"]
+        if route.startswith("/media/"):
+            path = await run_in_threadpool(store.media,clip)
+            # A single byte range suffices for browser seek. Reject multipart range abuse.
+            if "," in request.headers.get("range",""):
+                return Response(status_code=416)
+            return FileResponse(path,media_type="video/mp4")
+        if request.method=="POST":
+            state = await run_in_threadpool(store.save,clip,await body(request),session["user"])
+        else:
+            state = await run_in_threadpool(store.get,clip)
+        # Personal identity belongs only in the host audit log.
+        state.pop("reviewer",None)
+        return JSONResponse(state)
+
+    async def handle(request):
+        try:
+            # Funnel normally preserves Host. Some proxies substitute the loopback host.
+            supplied = request.headers.get("host","").lower()
+            check(supplied==host or (auth.secure and supplied=="127.0.0.1:8765"),"Unknown host.",403)
+            if not auth.secure:
+                check(not any(key in request.headers for key in ("forwarded","x-forwarded-for",
+                      "x-forwarded-host","x-forwarded-proto","tailscale-funnel-request")),"Local only.",403)
+            response = await endpoint(request)
+        except ProjectError as exc:
+            response = JSONResponse({"error":str(exc)},status_code=exc.status)
+        except (ValueError,TypeError,KeyError,OverflowError,RecursionError):
+            response = JSONResponse({"error":"Invalid data."},status_code=400)
+        except (OSError,sqlite3.Error):
+            response = JSONResponse({"error":"Storage unavailable. Retry."},status_code=503)
+        response.headers.update(HEADERS)
+        return response
+
+    routes = [Route(p,handle,methods=["GET"]) for p in
+              ("/","/review.css","/review.js","/session","/videos","/media/{clip}")]
+    routes += [Route("/videos/{clip}",handle,methods=["GET","POST"]), Route("/logout",handle,methods=["POST"])]
+    if config:
+        routes += [Route("/login",handle),Route("/callback",handle)]
+    else:
+        routes.append(Route("/invite",handle,methods=["POST"]))
+    return Starlette(routes=routes),auth

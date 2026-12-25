@@ -93,6 +93,8 @@ class Analysis:
         self.scene_active = None
         self.movements = {}
         self.motion_active = None
+        self.profile_trials = {}
+        self.trial_active = None
         self.finished = threading.Condition(self.lock)
 
     def status(self, project_id):
@@ -120,7 +122,7 @@ class Analysis:
                 return self.states.get(project_id, status).copy()
             if not force and self.states.get(project_id, {}).get("phase") == "ready":
                 return self.states[project_id].copy()
-            if self.active is not None or self.motion_active or self.scene_active:
+            if self.active is not None or self.motion_active or self.scene_active or self.trial_active:
                 return {"phase": "waiting"}
             self.active = project_id
             self.scene_states.pop(project_id, None)
@@ -140,7 +142,7 @@ class Analysis:
             current = self.states.get(project_id, current)
             if self.scene_active == project_id:
                 return self.scene_states[project_id].copy()
-            if (self.scene_active or self.active not in (None, project_id)
+            if (self.trial_active or self.scene_active or self.active not in (None, project_id)
                     or self.motion_active not in (None, project_id)
                     or current["phase"] not in (("running", "ready") if automatic else ("ready",))):
                 raise ProjectError("Start this clip first and wait for other clips to finish.", 409)
@@ -245,6 +247,8 @@ class Analysis:
         except (ValueError, OverflowError) as exc:
             raise ProjectError(str(exc)) from exc
         with self.lock:
+            if self.trial_active:
+                raise ProjectError("The side-view GPU comparison is running.", 409)
             if self.motion_active == project_id:
                 return self.movements[project_id].copy()
             if self.scene_active not in (None, project_id) or self.motion_active or (self.active and (self.active != project_id or
@@ -255,8 +259,9 @@ class Analysis:
                     and (not saved.get("profileMs") or "profileReview" in saved)
                     and (saved.get("body"), saved.get("head")) == (body, head)):
                 profile = saved.get("profileReview")
-                if (automatic and body and head and profile and not profile.get("error")
-                        and profile.get("version") != PROFILE_VERSION and saved.get("durationMs")):
+                if (automatic and body and head and profile and saved.get("durationMs") and
+                        (profile.get("skipped") or profile.get("error") or
+                         profile.get("version") != PROFILE_VERSION)):
                     refresh = saved
                 else:
                     self.movements[project_id] = {"phase": "ready", "result": saved, "cached": True}
@@ -265,6 +270,47 @@ class Analysis:
             self.movements[project_id] = {"phase": "running", "positionMs": 0, "percent": 0}
         self.scheduler.submit("arms", project_id, self.run_movement, project_id, path, identity, body, head, current, discover, refresh)
         return self.movement_status(project_id)
+
+    def trial_status(self, project_id):
+        with self.lock:
+            return self.profile_trials.get(project_id, {"phase":"idle"}).copy()
+
+    def start_trial(self, project_id):
+        """Compare the same recording and regions. Never attach trial results."""
+        path, _, identity = self.projects.video(project_id)
+        current = self.status(project_id)
+        saved = current.get("summary", {}).get("limbs") or {}
+        review = saved.get("profileReview")
+        if (current["phase"] != "ready" or not saved.get("head") or not saved.get("body")
+                or not review or "candidates" not in review or review.get("skipped") or review.get("error")):
+            raise ProjectError("Finish a full side-view analysis first.", 409)
+        with self.lock:
+            if self.active or self.motion_active or self.scene_active or self.trial_active:
+                raise ProjectError("Wait until the current analysis is complete.", 409)
+            self.trial_active = project_id
+            self.profile_trials[project_id] = {"phase":"running", "positionMs":0,
+                                               "percent":96, "durationMs":saved["durationMs"]}
+        self.scheduler.submit("arms",project_id,self.run_trial,project_id,path,identity,saved)
+        return self.trial_status(project_id)
+
+    def run_trial(self, project_id, path, identity, saved):
+        def report(packet):
+            with self.lock:
+                self.profile_trials[project_id].update(packet)
+
+        try:
+            model = self.model.with_name("pose_landmarker_lite.task")
+            with self.frames.use(path):
+                trial = arm_worker.compare_profile(path, model, saved, self.origin, report)
+            scheduler.checkpoint()
+            if file_identity(path) != identity:
+                raise ValueError("Recording changed. Reopen the original.")
+            final = {"phase":"ready", "comparison":trial}
+        except Exception as error:
+            final = {"phase":"error", "message":str(error) or "GPU comparison unavailable."}
+        with self.lock:
+            self.profile_trials[project_id] = final
+            self.trial_active = None
 
     def run_movement(self, project_id, path, identity, body, head, current, discover, refresh=None):
         def report(packet):
@@ -275,10 +321,9 @@ class Analysis:
             started = time.monotonic()
             with self.frames.use(path):
                 model = self.model.with_name("pose_landmarker_lite.task")
-                if refresh:
-                    limbs = arm_worker.refresh_profile(path, model, refresh, report)
-                else:
-                    limbs = arm_worker.run(path, model, body, head, self.origin, report, discover)
+                limbs = refresh or arm_worker.run(path, model, body, head, self.origin, report, discover)
+                if refresh or limbs.pop("profilePending", False):
+                    limbs = arm_worker.refresh_profile(path, model, limbs, report)
             limbs["scheduler"] = scheduler.metrics()
             limbs["elapsedSeconds"] = round(time.monotonic()-started, 2)
             report({"percent": 99, "gpuWorker": None})
@@ -437,6 +482,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(self.server.analysis.start_scene(project_id, data))
         elif route == "/api/movement":
             self.send_json(self.server.analysis.start_movement(project_id, data))
+        elif route == "/api/profile-trial":
+            self.send_json(self.server.analysis.start_trial(project_id))
         elif route == "/api/annotations":
             # Only the workbook chosen in the tab is read. Never accept a path.
             try:
@@ -453,6 +500,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(projects.open(path) if path else None)
         elif route == "/api/export":
             self.send_json(self.server.exports.handle(project_id, data))
+        elif route == "/api/clinician":
+            # Only this loopback, host-checked API may assign or withdraw a video.
+            from clinician.media import local_action
+            self.send_json(local_action(projects, project_id, data))
         elif route == "/api/response-sheet":
             from response_sheet import response_sheet
             projects.read(project_id)
@@ -480,6 +531,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(self.server.analysis.scene_status(project_id))
         elif route == "/api/movement":
             self.send_json(self.server.analysis.movement_status(project_id))
+        elif route == "/api/profile-trial":
+            self.send_json(self.server.analysis.trial_status(project_id))
         elif route == "/api/track":
             self.send_data(projects.track(project_id), "application/json", extra={"Content-Encoding": "gzip"})
         elif route == "/video":
@@ -489,6 +542,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def serve_video(self, project_id):
         video_path, size, _ = self.server.projects.video(project_id)
+        if "playback=1" in self.path:
+            from clinician.media import playback
+            video_path = playback(self.server.projects.directory.parent/"clinician",project_id)
+            size = video_path.stat().st_size
         content_type = VIDEO_TYPES[video_path.suffix.lower()]
         first, last = 0, size - 1
         status = 200

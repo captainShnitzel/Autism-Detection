@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
+import arm_worker
 from app import Analysis, ProjectError
 from limb_review import OVERLAY_VERSION, _frames, arm_frame, arm_regions, review_limbs
 
@@ -24,6 +25,61 @@ def pose():
 
 
 class OverlayTests(unittest.TestCase):
+    @patch("arm_motion.refine")
+    @patch("arm_motion.appearance", return_value={})
+    @patch("arm_motion.calibration", return_value=(0, (15,23), 40, -1))
+    @patch("limb_review._track", return_value=([(0,{}),(33,{})],66))
+    def test_calibrated_arm_worker_can_finish_before_profile(self, track, calibration, appearance, refine):
+        def samples(video, model, body, head, joints, extra, *_):
+            extra["size"] = [640,480]
+            return [(0,{}),(33,{})],66
+        track.side_effect = samples
+        log = Mock()
+        result = review_limbs("fixture", body=[0,0,1,1], head=[.6,.2,.95,.7],
+                              progress=log, defer_profile=True)
+        self.assertTrue(result["profilePending"])
+        self.assertIn("joints",result)
+        log.assert_called_once_with(66,95)
+        refine.assert_called_once()
+
+    @patch("app.file_identity", return_value=(8,1))
+    @patch("arm_worker._attempt")
+    @patch("app.arm_worker.run")
+    def test_retry_after_worker_failure_keeps_full_arm_and_profile_evidence(self, run, attempt, identity):
+        projects = Mock()
+        projects.read.return_value = {"analysis": None}
+        projects.video.return_value = (Path("fixture.mp4"),8,(8,1))
+        projects.track.return_value = b"saved face"
+        analysis = Analysis(projects,Path("model.task"))
+        self.addCleanup(analysis.scheduler.close)
+        analysis.states["p"] = {"phase":"ready","summary":{"processed":2,"sceneRun":{"saved":True}}}
+        run.return_value = dict(frames=2,live=False,durationMs=66,profilePending=True,
+            joints={},reach=[{"startMs":0,"endMs":33}],head=[.6,.2,.95,.7],body=[0,0,1,1],
+            overlayVersion=OVERLAY_VERSION, selection="auto")
+        from expression_profile import PROFILE_VERSION
+        profile={"version":PROFILE_VERSION,"validMs":66,"candidates":[]}
+        attempt.side_effect=[RuntimeError("parallel failure"), {"profileReview":profile}]
+        analysis.motion_active="p"
+        analysis.movements["p"]={"phase":"running"}
+        analysis.run_movement("p",Path("fixture.mp4"),(8,1),None,None,analysis.states["p"],True)
+        self.assertEqual([item.kwargs['single'] for item in attempt.call_args_list],[False, True])
+        summary=analysis.status("p")["summary"]
+        self.assertTrue(summary["sceneRun"]["saved"])
+        self.assertEqual(summary["limbs"]["profileReview"],profile)
+        self.assertNotIn("profilePending",summary["limbs"])
+        self.assertEqual(summary["limbs"]["reach"],[{"startMs":0,"endMs":33}])
+        self.assertTrue(analysis.start_movement("p",{"automatic":True})["cached"])
+
+    @patch("arm_worker._attempt")
+    def test_double_profile_failure_marked_and_can_retry(self, attempt):
+        saved={"head":[0,0,.3,.5],"body":[0,0,1,1],"durationMs":100,"frames":3}
+        attempt.side_effect=[RuntimeError("parallel"), RuntimeError("serial"), {"profileReview":{"validMs":40}}]
+        def refresh():
+            return arm_worker.refresh_profile("input","model",saved,lambda data:None)
+        self.assertEqual(refresh()["profileReview"]["error"],"RuntimeError")
+        self.assertEqual(refresh()["profileReview"],{"validMs":40})
+        self.assertNotIn("profileReview",saved)
+
     def test_normalized_crop_points_and_target_gate(self):
         data = pose()
         crop = (200, 100, 600, 300)

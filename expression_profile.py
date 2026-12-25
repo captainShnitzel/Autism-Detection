@@ -1,6 +1,10 @@
 """Multi-view expression evidence inside the assigned infant head region."""
 
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
+import os
 from pathlib import Path
+import threading
 
 import native_tasks
 from infant_focus import HeadWindow, contrast_filter
@@ -18,15 +22,24 @@ def retry_views(views):
     return len(valid) < 2 or any(view[1] >= 0.15 for view in valid)
 
 
-def choose_view(ms, size, head, tracker, observe):
-    """Retry missing observations only. Never pool votes from different crops."""
+def _base_window(size, head):
     w, h = size
     left, top, right, bottom = head
     x, y = (left + right) * w / 2, (top + bottom) * h / 2
     side = max((right - left) * w, (bottom - top) * h)
-    base = (x, y, side)
+    return x, y, side
+
+
+def choose_view(ms, size, head, tracker, observe):
+    """Retry missing observations only. Never pool votes from different crops."""
+    base = _base_window(size, head)
     first, boxes = observe(base, False)
     tracked = tracker.update(ms, size, boxes)
+    return _finish(first, base, tracked, observe)
+
+
+def _finish(first, base, tracked, observe):
+    x, y, side = base
     if first is None:  # More than one face or an identity conflict.
         return [], "conflict"
     if any(map(usable, first)):
@@ -78,7 +91,10 @@ def _read_views(engine, rgb, head, window, direction, enhance):
         crop = cv2.warpAffine(rgb, warp, (256, 256), borderMode=cv2.BORDER_REPLICATE)
         if enhance:
             crop = enhance(crop)
-        result = engine.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=crop))
+        if hasattr(engine, "detect_rgb"):
+            result = engine.detect_rgb(crop)
+        else:
+            result = engine.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=crop))
         if separated(result.face_landmarks):
             return None, []
         if len(result.face_landmarks) != 1:
@@ -114,14 +130,20 @@ def _read_views(engine, rgb, head, window, direction, enhance):
     return views, boxes
 
 
-def sample_profile(path, head, direction, model=None, progress=None):
-    import av
+def worker_count():
+    """Bound the native worker count even on high core-count workstations."""
+    from frame_pipeline import thread_budget
+    limit = min(4, thread_budget(4), max(1, (os.cpu_count() or 2) // 2))
+    try:
+        return max(1, min(limit, int(os.getenv("GAZE_PROFILE_WORKERS", limit))))
+    except ValueError:
+        return limit
+
+
+def _cpu_engine(model):
     import mediapipe as mp
 
-    from frame_pipeline import cadence, converted
-
     v = mp.tasks.vision
-    model = model or Path(__file__).with_name("models") / "face_landmarker.task"
     opts = v.FaceLandmarkerOptions(
         base_options=native_tasks.options(model_asset_path=str(model)),
         running_mode=v.RunningMode.IMAGE,
@@ -130,33 +152,83 @@ def sample_profile(path, head, direction, model=None, progress=None):
         min_face_presence_confidence=0.4,
         output_face_blendshapes=True,
     )
+    return v.FaceLandmarker.create_from_options(opts)
+
+
+def _ordered_batch(batch, head, tracker, observe, pool):
+    """Only the original crop updates HeadWindow. Feed it in exact PTS order."""
+    def first_view(frame):
+        return observe(frame, _base_window(frame.shape[1::-1], head), False)
+
+    def remaining(frame, first, base, tracked):
+        return _finish(first, base, tracked, lambda area, enhanced:observe(frame, area, enhanced))
+
+    firsts = [pool.submit(first_view, frame) for _, frame in batch]
+    remaining_views = []
+    for (ms, frame), initial in zip(batch, firsts):
+        first, boxes = initial.result()
+        size = frame.shape[1::-1]
+        tracked = tracker.update(ms, size, boxes)
+        # A snapshot of this frame's window, never the mutable tracker.
+        remaining_views.append(pool.submit(remaining, frame, first, _base_window(size, head), tracked))
+    for (ms, _), future in zip(batch, remaining_views):
+        views, method = future.result()
+        yield [ms, views, method]
+
+
+def sample_profile(path, head, direction, model=None, progress=None, *, workers=None, engine=None):
+    """Use independent IMAGE tasks. A supplied comparison engine runs serially."""
+    import av
+    from frame_pipeline import cadence, converted
+
+    model = model or Path(__file__).with_name("models") / "face_landmarker.task"
+    count = 1 if engine is not None else worker_count() if workers is None else workers
+    if not 1 <= count <= 4:
+        raise ValueError("Use one to four side-view workers.")
     observations = []
-    tracker, contrast = HeadWindow(head), contrast_filter()
-    with (
-        av.open(str(path)) as source,
-        v.FaceLandmarker.create_from_options(opts) as engine,
-    ):
-        for ms, rgb in converted(
-            source, (source.start_time or 0) / av.time_base, False, cadence(100)
-        ):
-            if rgb is None:
-                continue
-            if progress and len(observations) % 25 == 0:
-                duration = max(1, (source.duration or 0) / 1000)
-                progress(ms, min(98, 96 + int(3 * ms / duration)))
+    tracker = HeadWindow(head)
+    local = threading.local()
+    lock = threading.Lock()
+    with ExitStack() as stack:
+        source = stack.enter_context(av.open(str(path)))
+        duration = max(1, (source.duration or 0) / 1000)
+        frames = converted(source, (source.start_time or 0) / av.time_base, False, cadence(100))
 
-            def observe(window, enhance, frame=rgb):
-                return _read_views(
-                    engine,
-                    frame,
-                    head,
-                    window,
-                    direction,
-                    contrast if enhance else None,
-                )
+        def record(row):
+            if progress and len(observations) % 5 == 0:
+                progress(row[0], min(98, 96 + int(3 * row[0] / duration)))
+            observations.append(row)
 
-            views, method = choose_view(ms, rgb.shape[1::-1], head, tracker, observe)
-            observations.append([ms, views, method])
+        def observe(frame, window, enhanced):
+            if not hasattr(local, "detector"):
+                # CLAHE and the task are private to the current thread.
+                with lock:
+                    local.detector = engine if engine is not None else stack.enter_context(_cpu_engine(model))
+                    local.contrast = contrast_filter()
+            return _read_views(local.detector, frame, head, window, direction,
+                               local.contrast if enhanced else None)
+
+        if count == 1:
+            for ms, rgb in frames:
+                if rgb is not None:
+                    views, method = choose_view(ms, rgb.shape[1::-1], head, tracker,
+                        lambda window, enhanced: observe(rgb, window, enhanced))
+                    record([ms, views, method])
+        else:
+            # Join every task before closing any model or frame mapping. Keep
+            # the input window small even with high-resolution videos.
+            with ThreadPoolExecutor(count, thread_name_prefix="side-view") as pool:
+                batch = []
+                for ms, rgb in frames:
+                    if rgb is None:
+                        continue
+                    batch.append((ms, rgb))
+                    if len(batch) >= min(2 * count, max(1, (96 << 20) // rgb.nbytes)):
+                        for row in _ordered_batch(batch, head, tracker, observe, pool):
+                            record(row)
+                        batch.clear()
+                for row in _ordered_batch(batch, head, tracker, observe, pool):
+                    record(row)
     return observations
 
 
