@@ -1,4 +1,6 @@
-# Gaze Review 0.3.3 · Clinician review
+# Gaze Review 0.3.4 · Clinician review
+
+For team review, choose **10** in **Start-Clinician.cmd** to set up Google accounts locally, then **11** for a private owner-only rehearsal. The supervisor and owner can review every assigned video independently and explicitly edit another review. See [team permissions and testing](CLINICIAN.md#team-review).
 
 For a meeting, double-click **Start-Local-Demo.cmd**. It opens the Hebrew editor with a generated 20-second clip. For a Google login rehearsal, double-click **Start-Google-Test.cmd**. It uses a temporary account assignment and temporary data. Both shortcuts leave the real review queue untouched. See the [Google setup and demo checklist](CLINICIAN.md#rehearse-google-sign-in).
 
@@ -14,8 +16,8 @@ Close the analysis app. In PowerShell, run these commands from the previous Gaze
 
 ```powershell
 git fetch origin
-git worktree add --track -b gaze-v0.3.3-clinician ..\Gaze-Review-0.3.3 origin/gaze-v0.3.3-clinician
-..\Gaze-Review-0.3.3\Use-Existing-Setup.cmd
+git worktree add --track -b gaze-v0.3.4-clinician ..\Gaze-Review-0.3.4 origin/gaze-v0.3.4-clinician
+..\Gaze-Review-0.3.4\Use-Existing-Setup.cmd
 ```
 
 The helper links existing model and environment directories with Windows junctions and starts the new copy. Keep the original directory. Both installations use the same default local data directory. For subsequent launches use **Run-Gaze-Review.cmd** in the new directory. Use **Start-Clinician.cmd** there to open the separate review service. For a fresh setup, run the launchers directly.

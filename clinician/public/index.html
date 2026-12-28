@@ -57,6 +57,10 @@
       </div>
     </section>
     <section class="suggestions">
+      <div id="team" hidden>
+        <select id="review" aria-label="בחירת בדיקה"></select>
+        <button id="enableEdit" type="button" hidden>הפעלת עריכה</button>
+      </div>
       <div class="heading"><div><h1>סימונים</h1><span id="progress"></span></div>
         <button id="add" class="primary"><b>＋</b> הוספת אירוע</button></div>
       <div id="editor" hidden>
@@ -81,7 +85,9 @@
           <select id="filter" aria-label="סינון סוג אירוע"><option value="">כל הסוגים</option></select>
         </div>
         <div class="list" id="list"></div>
-        <div class="bottom"><button id="finish">סיום בדיקת הסרטון</button></div>
+        <div class="bottom"><button id="finish">סיום בדיקת הסרטון</button>
+          <span id="readOnly" hidden>צפייה בלבד · לעריכה לחצו על ״הפעלת עריכה״</span>
+        </div>
       </div>
     </section>
   </main>

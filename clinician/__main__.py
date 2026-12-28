@@ -14,8 +14,9 @@ import webbrowser
 import uvicorn
 
 from projects import ProjectError
+from .auth import account_pin, roster
 from .media import test_clip
-from .records import RELEASE, Store, atomic, check
+from .records import FULL_ROLES, PRIMARY, RELEASE, Store, atomic, check
 from .rehearsal import Progress, preflight
 from .server import service
 
@@ -64,11 +65,19 @@ def read_client(path, origin):
     return dict(client_id=identifier,client_secret=secret,origin=origin)
 
 
-def google_settings(origin, *, temporary):
+def show_access(config):
+    for role,address in roster(config).items():
+        access = "all reviews, including editing" if role in FULL_ROLES else "own review"
+        print(f"  {role.title()} ({access}): {address}")
+
+
+def google_settings(origin, *, temporary, team=False):
     if temporary:
         print("\nGoogle rehearsal | Generated video only. Your reviewer settings stay untouched.")
+    elif team:
+        print("\nSet up the review team locally. No invitations are sent.")
     else:
-        print("\nSet the approved clinician for real review. Remote access stays off.")
+        print("\nSet up one clinician for real review.")
     print("Google Auth Platform > Clients > Create client > Web application")
     print("Under Authorized redirect URIs, add this exact address before creating the client:\n")
     print("    "+origin+"/callback\n")
@@ -89,8 +98,26 @@ def google_settings(origin, *, temporary):
             print(str(exc) if isinstance(exc,ProjectError) else "Could not read the selected file.")
             if input("Choose another file? [Y/n] ").strip().lower()=="n":
                 return None
-    prompt="Your test Google email (this run only)" if temporary else "Approved clinician's Google email"
     print("Use the primary Gmail or Google Workspace address.")
+    if team:
+        print("Paste three addresses in order, separated by spaces. Use - to disable the supervisor.")
+        while True:
+            line = input("Clinician  Supervisor  Owner (blank cancels): ").strip().lower()
+            if not line:
+                return None
+            addresses = line.split()
+            if len(addresses)!=3:
+                print("Enter three values, separated by spaces.")
+                continue
+            candidate = dict(config,email=addresses[0],owner=addresses[2])
+            if addresses[1]!="-":
+                candidate["supervisor"] = addresses[1]
+            try:
+                roster(candidate)
+                return candidate
+            except ProjectError as exc:
+                print(exc)
+    prompt="Your test Google email (this run only)" if temporary else "Approved clinician's Google email"
     while True:
         email=input(prompt+" (blank cancels): ").strip().lower()
         if not email:
@@ -100,32 +127,45 @@ def google_settings(origin, *, temporary):
         print("Enter one full email address.")
 
 
-def configure(base, origin):
-    config=google_settings(origin,temporary=False)
+def configure(base, origin, *, team=False):
+    config=google_settings(origin,temporary=False,team=team)
     if not config:
         return
     base.mkdir(parents=True,exist_ok=True)
     previous = base/"google.json"
-    if previous.exists() and (base/"reviewer.account").exists():
-        check(json.loads(previous.read_text(encoding="utf8"))["email"]==config["email"],
-              "Reviewer already assigned. Use a separate data directory for another reviewer.")
+    old = roster(json.loads(previous.read_text(encoding="utf8"))) if previous.exists() else {}
+    current = roster(config)
+    for role,address in current.items():
+        if role in old and account_pin(base/"reviewer.account",role).exists():
+            check(old[role]==address,
+                  f"{role.title()} already assigned. Use a separate data directory for another reviewer.")
+    if team or len(old)>1:
+        print("Only these accounts will have access on the next remote start:")
+        show_access(config)
+        if input("Save these permissions locally? [y/N] ").strip().lower()!="y":
+            return
     atomic(previous,config)
-    print("Configuration saved locally. Remote review is still off. Use option 8 to test.")
+    print("Configuration saved locally. Restart any running service to apply changes.")
+    print("Use option 11 for owner-only practice." if team else "Use option 8 to test.")
 
 
-def google_practice(origin, config):
-    # Both rehearsals have their own database and identity pin. Never accept a queue path.
+def google_practice(origin, config, *, owner_only=False):
+    # Rehearsals have their own database and identity pins. Never accept a queue path.
     with tempfile.TemporaryDirectory(prefix="gaze-google-practice-") as temp:
         print("Generating the 20-second practice clip ...")
         test_clip(temp)
-        host(Path(temp),origin,True,config)
+        if owner_only:
+            print("Owner-only practice. Other accounts cannot sign in. All reviews here are disposable.")
+            host(Path(temp),origin,True,config,owner_only=True)
+        else:
+            host(Path(temp),origin,True,config)
 
 
-def host(root,remote,synthetic,config=None):
+def host(root,remote,synthetic,config=None,*,owner_only=False):
     port=8765 if remote else 8766
     origin=remote or "http://127.0.0.1:8766"
     progress=Progress() if synthetic and config else None
-    app, auth=service(root,origin,config,synthetic,progress=progress)
+    app, auth=service(root,origin,config,synthetic,progress=progress,owner_only=owner_only)
     if progress:
         asyncio.run(preflight(app,origin,Store(root).listing()))
     url=origin+"/"
@@ -164,7 +204,8 @@ def host(root,remote,synthetic,config=None):
 def main():
     data = Path(os.environ.get("LOCALAPPDATA") or Path.home()/".local"/"share")/"Gaze Review"
     parser=argparse.ArgumentParser(description="Gaze Review - private clinician service")
-    modes=("practice","test","local","configure","remote","manage","setup","google-test","rehearse")
+    modes=("practice","test","local","configure","remote","manage","setup","google-test","rehearse",
+           "team","owner-test")
     parser.add_argument("mode",nargs="?",choices=modes)
     parser.add_argument("--data-dir",type=Path,default=data,help="Same root as app.py --data-dir.")
     args=parser.parse_args()
@@ -176,14 +217,16 @@ def main():
   1  Practice here (generated example, no real data)
   2  Test Funnel (generated example, no real data)
   3  Preview the real queue on this PC
-  4  Configure Google sign-in
+  4  Configure Google sign-in for one clinician only
   5  Start Google-protected remote review
   6  Inspect queue / withdraw videos
   7  Finish setup only
-  8  Test the configured clinician with a generated video
+  8  Test all configured accounts with a generated video
   9  Rehearse Google sign-in with your account (temporary, generated video)
+ 10  Configure the review team (clinician, supervisor, owner)
+ 11  Test team controls as the owner alone (generated video)
 """)
-        mode={str(i):m for i,m in enumerate(modes,1)}.get(input("Select 1-9: ").strip())
+        mode={str(i):m for i,m in enumerate(modes,1)}.get(input("Select 1-11: ").strip())
         if not mode:
             return
     if mode=="setup":
@@ -194,8 +237,8 @@ def main():
         with tempfile.TemporaryDirectory(prefix="gaze-practice-") as temp:
             test_clip(temp)
             host(Path(temp),remote,True)
-    elif mode=="configure":
-        configure(root,hostname())
+    elif mode in ("configure","team"):
+        configure(root,hostname(),team=mode=="team")
     elif mode=="rehearse":
         origin=hostname()
         config=google_settings(origin,temporary=True)
@@ -211,18 +254,24 @@ def main():
         if choice and choice.isdecimal() and 0<int(choice)<=len(videos):
             store.withdraw(videos[int(choice)-1]["id"])
             print("Withdrawn. Previously saved decisions are retained.")
-    elif mode in ("remote","google-test"):
+    elif mode in ("remote","google-test","owner-test"):
         origin=hostname()
-        check((root/"google.json").is_file(),"Use option 4 to configure Google first.")
+        check((root/"google.json").is_file(),"Configure Google first (10 for a team, 4 for one clinician).")
         config=json.loads((root/"google.json").read_text(encoding="utf8"))
-        check(config and config.get("origin")==origin and config.get("email") and config.get("client_id")
-              and config.get("client_secret"),"Use option 4 again for this hostname.")
+        check(isinstance(config,dict) and config.get("origin")==origin and config.get("email") and
+              config.get("client_id") and config.get("client_secret"),"Configure Google again for this hostname.")
+        accounts=roster(config)
+        if mode=="owner-test":
+            check("owner" in accounts,"Configure the team using option 10 first.")
+            google_practice(origin,config,owner_only=True)
+            return
         if mode=="google-test":
             google_practice(origin,config)
             return
         videos=Store(root).listing()
         check(videos,"Assign at least one video from Gaze Review first.")
-        print("Only",config["email"],"will be authorized to review the following videos:")
+        print("All active videos, including later additions, will be available to:")
+        show_access(config)
         print(", ".join(v["alias"] for v in videos))
         if input("Start the private review service for these videos? [y/N] ").strip().lower()=="y":
             host(root,origin,False,config)

@@ -12,6 +12,9 @@ const sec=ms=>(ms/1000).toFixed(3);
 const span=r=>clock(r.startMs)+(r.endMs==null?"":" – "+clock(r.endMs));
 const fmt=v=>v.alias.replace(/^demo[_ -]?(\d+)$/i,"סרטון $1");
 let csrf="", clips=[], clip=null, tab="all", editing=null, busy=false, unsaved=null, loading=false;
+const reviewNames={clinician:"בדיקת הקלינאית",supervisor:"בדיקת המנחה",owner:"בדיקת מנהל הפרויקט"};
+let own=null, target=null, editOther=false;
+const canEdit=()=>target===own||editOther;
 const text=(id,s)=>$(id).textContent=s;
 const show=(id,yes=true)=>$(id).hidden=!yes;
 const now=()=>Math.min(clip?.durationMs??0,Math.round((film.currentTime||0)*1000));
@@ -25,6 +28,7 @@ function locked(){return !!(busy||unsaved||loading);}
 function controls(){
   const hold=locked();
   menu.disabled=hold||!!editing;
+  $("review").disabled=$("enableEdit").disabled=menu.disabled;
   $("prev").disabled=menu.disabled||menu.selectedIndex<=0;
   $("next").disabled=menu.disabled||menu.selectedIndex>=clips.length-1;
   $("add").disabled=hold||!!editing||!!clip?.done;
@@ -33,8 +37,12 @@ function controls(){
   $("editForm").inert=hold;
 }
 async function api(path,data) {
-  const response=await fetch(path,{method:data?"POST":"GET",cache:"no-store",
-    headers:data?{"Content-Type":"application/json","X-Review-CSRF":csrf}:{},
+  const headers=data?{"Content-Type":"application/json","X-Review-CSRF":csrf}:{};
+  if(target&&path.startsWith("/videos")){
+    headers["X-Review-Target"]=target;
+    if(data&&editOther)headers["X-Review-Edit"]=target+"/"+clip.id;
+  }
+  const response=await fetch(path,{method:data?"POST":"GET",cache:"no-store",headers,
     body:data?JSON.stringify(data):undefined,signal:AbortSignal.timeout(18000)});
   if(!response.ok) throw Object.assign(new Error(),{status:response.status});
   return response.json();
@@ -48,6 +56,7 @@ function actions(box,label,cb,cls="") {
 }
 async function start(){
   const token=location.hash.slice(1),denied=location.search==="?denied";
+  const selected=new URLSearchParams(location.search).get("review");
   history.replaceState(null,"","/");
   try{
     let session=await api("/session");
@@ -61,6 +70,16 @@ async function start(){
       return;
     }
     show("logout");
+    if(session.reviews){
+      own=session.role;
+      target=session.reviews.includes(selected)?selected:own;
+      if(target!==own)history.replaceState(null,"","/?review="+target);
+      for(const role of [own,...session.reviews.filter(r=>r!==own)]){
+        $("review").add(new Option(role===own?"הבדיקה שלי":reviewNames[role],role));
+      }
+      $("review").value=target;
+      show("team");
+    }
     await list();
   }catch{gate("לא ניתן להיכנס","בדקו את החיבור או בקשו קישור כניסה חדש ממחשב המארח.");}
 }
@@ -81,7 +100,7 @@ async function openClip(id){
   try{
     const next=await api("/videos/"+id);
     const saved=Number(sessionStorage.getItem(id)||0);
-    clip=next;menu.value=id;sessionStorage.setItem("clip",id);
+    clip=next;editOther=false;menu.value=id;sessionStorage.setItem("clip",id);
     text("position",(menu.selectedIndex+1)+" מתוך "+clips.length);
     show("gate",false);show("desk");show("chooser");show("playError",false);
     $("seek").max=clip.durationMs;text("length",clock(clip.durationMs));
@@ -101,6 +120,18 @@ function changeVideo(d){
   openClip(clips[menu.selectedIndex+d]?.id);
 }
 menu.onchange=()=>openClip(menu.value);
+$("review").onchange=()=>{
+  if(locked()||editing){$("review").value=target;return;}
+  const selected=$("review").value;
+  loading=true;controls();film.pause();
+  location.replace(selected===own?"/":"/?review="+selected);
+};
+$("enableEdit").onclick=()=>{
+  if(locked()||editing||target===own)return;
+  if(!editOther&&!confirm("לערוך את "+reviewNames[target]+" בסרטון הזה? השינויים יישמרו בבדיקה זו ויירשמו על שמך."))return;
+  editOther=!editOther;
+  render();
+};
 $("prev").onclick=()=>changeVideo(-1);$("next").onclick=()=>changeVideo(1);
 $("refresh").onclick=$("reload").onclick=()=>{unsaved=null;editing=null;location.reload();};
 $("logout").onclick=async()=>{
@@ -199,6 +230,10 @@ function timeline(all){
 }
 function render(){
   const all=rows(), count=Object.keys(clip.decisions).length, list=$("list"), old=list.scrollTop;
+  $("team").dataset.mode=editOther?"edit":target===own?"own":"view";
+  show("enableEdit",target!==own);
+  text("enableEdit",editOther?"חזרה לצפייה":"הפעלת עריכה");
+  show("add",canEdit());show("finish",canEdit());show("readOnly",!canEdit());
   text("progress",(clip.done?"הבדיקה הושלמה · ":"")+count+" מתוך "+clip.records.length+" נבדקו");
   text("finish",clip.done?"פתיחת הבדיקה מחדש":"סיום בדיקת הסרטון");
   menu.selectedOptions[0].textContent=fmt(clip)+(clip.done?"  ✓":"");
@@ -225,10 +260,10 @@ function render(){
       const original=node("button","clock","מקור · "+names[r.raw.key]+"  "+span(r.raw));
       original.onclick=()=>seek(r.raw.startMs);card.append(original);
     }
-    if(!clip.done){
+    if(!clip.done&&canEdit()){
       const box=node("div","actions");
       const send=action=>save({action,id:r.id});
-      if(!r.action)actions(box,["Absent","Unclear"].includes(r.status)?"מסכימה":"✓ אישור",()=>send("accept"),"agree");
+      if(!r.action)actions(box,["Absent","Unclear"].includes(r.status)?"אישור הממצא":"✓ אישור",()=>send("accept"),"agree");
       if(r.action!=="reject")actions(box,"עריכה",()=>editor(r));
       if(r.source==="H")actions(box,"מחיקה",()=>{if(confirm("למחוק את האירוע הידני?"))send("remove");},"reject");
       else{
@@ -296,7 +331,7 @@ $("keep").onclick=()=>$("confirm").close();
 $("complete").onclick=()=>{$("confirm").close();save({action:"finish",allowPending:true});};
 
 async function save(change){
-  if(busy||loading||!clip)return;
+  if(busy||loading||!clip||!canEdit())return;
   if(!unsaved)unsaved={requestId:crypto.randomUUID(),revision:clip.revision,change};
   const intent=unsaved.change;
   warn();busy=true;controls();status("שומר…");

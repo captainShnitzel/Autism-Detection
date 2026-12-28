@@ -1,6 +1,25 @@
-# Gaze Review 0.3.3 | Clinician review on Windows
+# Gaze Review 0.3.4 | Clinician review on Windows
 
 This release adds a separate Hebrew player and editing service to the v0.2.31 annotation-review detector. The workstation is responsible for analysis, video preparation and saving. The reviewer uses a browser. No model runs on the reviewer's machine. Nothing is automatically published when the application is installed or started.
+
+## Team review
+
+Use **Start-Clinician.cmd** on the host. Each person signs in with their own Google account. The host assigns recordings to a common queue and controls membership locally. No invitations are sent by the launcher.
+
+| Role | Review permissions |
+| --- | --- |
+| Clinician | Review and edit the clinician's findings for every active video. Existing single-reviewer decisions stay here. |
+| Supervisor | Start with an independent review. Open any other review and enable editing for a specific clip. |
+| Owner | Same full review permissions as the supervisor. Only this account can enter the private team rehearsal. |
+
+1. Stop any previous review server and Funnel first, in the order described [below](#outside-connection-test). Back up the host data before upgrading. Run the analysis and review applications from the same release.
+2. With Tailscale connected on the host, select **10** (or run `.\Start-Clinician.cmd team`). Follow steps 1 and 2 of [Google setup](#rehearse-google-sign-in) using the callback printed by option 10. Select the downloaded Web client JSON. At the account prompt paste the three primary Google addresses separated by spaces in the order **clinician supervisor owner**. Check the displayed roles and confirm. The launcher saves the configuration locally and exits.
+3. Choose **11** (`.\Start-Clinician.cmd owner-test`). Follow the [Funnel steps](#outside-connection-test) and open the printed site in a private browser window. Only the owner account can sign in. The temporary queue contains one generated video. Change a decision in **הבדיקה שלי**, switch to **בדיקת הקלינאית**, and check that the decision is independent. Test the edit control, refresh and check that editing is locked again. Stop Funnel and then the server. No real video, account pin or decision is used or changed.
+4. When ready, use **8** to test all configured accounts on a generated video. Test denial with a separate unlisted account. Use **5** for the real queue only after checking the permitted accounts and all active clips. The queue includes clips added during a session. Starting the server never sends an email.
+
+The review selector is visible only to the supervisor and owner. **הבדיקה שלי** opens the signed-in user's own decisions. Selecting another review initially allows viewing only. Choose **הפעלת עריכה** and confirm to edit that review under your own identity. Choose **חזרה לצפייה** to lock it again. Changing clips, switching reviews or refreshing also restores view mode for other people's reviews. Finishing or reopening one review does not affect the others. Refresh to see changes made in a different browser.
+
+To remove supervisor access, stop Funnel and the server, rerun **10** with a dash in the supervisor position and confirm the list. To return to a single clinician, use **4**. Restarting ends all existing sessions. Each real Google identity is pinned separately at first login. Removing a role preserves its pin and saved work. Use a separate data directory to assign another person to a pinned role. **3** still opens the clinician review on the host and makes real changes.
 
 ## Demo without a Google client
 
@@ -13,13 +32,13 @@ For a short walkthrough, jump to **P03** at 15.2 seconds. Reject **P02** with **
 Double-click **Start-Google-Test.cmd** (option **9**). Leave Tailscale connected on the workstation. Use this when you want to test with your own account before the clinician is available. It never loads the assigned reviewer configuration or live queue. It keeps the client settings in memory for one run. The identity pin, generated clip and test decisions live in a temporary folder.
 
 1. In the [Google Cloud console](https://console.cloud.google.com/), select the project. For a new app set up [Google Auth Platform](https://console.cloud.google.com/auth/overview) with your app name and contact email. Choose External if the reviewer is outside your organization. Keep the project in Testing during rehearsal.
-2. Create one **Web application** on the [Clients page](https://console.cloud.google.com/auth/clients). Copy the exact address printed by the launcher into **Authorized redirect URIs**. Include the port and `/callback` without an extra trailing slash. Leave JavaScript origins empty. Download the JSON when the secret is displayed and keep it private outside this repository. Use the same file later for option **4**.
+2. Create one **Web application** on the [Clients page](https://console.cloud.google.com/auth/clients). Copy the exact address printed by the launcher into **Authorized redirect URIs**. Include the port and `/callback` without an extra trailing slash. Leave JavaScript origins empty. Download the JSON when the secret is displayed and keep it private outside this repository. Use the same file later for option **4** or **10**.
 3. Select that JSON and enter your own primary Gmail or Google Workspace address. The launcher checks the callback and the local signed-out routes. Wait for **Synthetic test only**. Resolve any startup error before publishing anything.
 4. [Start the dedicated Funnel](#outside-connection-test) after checking that port 8443 is free. Open the printed reviewer address in a private browser window. This address ends in `/`. The callback address is for Google only.
 5. Sign in and try the walkthrough above. Check the host terminal for acceptance, a video request, a saved edit and a read of the saved revision. Check actual playback and the visible edit in the browser. Sign out, then try another Google account in a fresh private window. The host prints a separate confirmation only for a verified but unapproved address. An incomplete login does not count as a successful rejection test.
 6. Stop Funnel first and confirm the route is gone. Stop the test server second. Do not leave a public route pointing at an unused port.
 
-For the clinician, run **4** with the same client JSON and the clinician's primary Google address, then **8** for a separate generated test. Verify access with the clinician, denial with your own account and no access while signed out. Option **5** starts the real queue only after you confirm the approved account and list. A personal rehearsal never authorizes a real reviewer.
+For a single reviewer, run **4** with the same client JSON and the clinician's primary Google address, then **8** for a separate generated test. Verify access with the clinician, denial with your own account and no access while signed out. Option **5** starts the real queue only after you confirm the approved account and list. A personal rehearsal never authorizes a real reviewer.
 
 ## First run
 
@@ -76,13 +95,13 @@ The comparison never replaces saved measurements or sends a video to the clinici
 
 ## Set up remote access once
 
-Option **4** prints the same HTTPS redirect URI as **9**. Reuse your downloaded client JSON if the address matches, or follow [the setup steps](#rehearse-google-sign-in). The app requests only OpenID and email. Google [allows basic identity requests](https://support.google.com/cloud/answer/15549945) from accounts outside the test user list. The server checks the approved address and the verified Google identity.
+Options **4** and **10** print the same HTTPS redirect URI as **9**. Reuse your downloaded client JSON if the address matches, or follow [the setup steps](#rehearse-google-sign-in). The app requests only OpenID and email. Google [allows basic identity requests](https://support.google.com/cloud/answer/15549945) from accounts outside the test user list. The server checks the approved address and the verified Google identity.
 
-Return to the terminal, press Enter, select the downloaded JSON and enter the approved Gmail or Google Workspace email. The reviewer needs an existing Google-hosted account. A third-party email registered with Google without Workspace verification will be denied. Configuration stays in the host's private profile. Protect the original client JSON and the host data folder. Do not put them in Git or send them to the reviewer.
+Return to the terminal, press Enter, select the downloaded JSON and enter the approved Gmail or Google Workspace addresses as prompted. The reviewer needs an existing Google-hosted account. A third-party email registered with Google without Workspace verification will be denied. Configuration stays in the host's private profile. Protect the original client JSON and the host data folder. Do not put them in Git or send them to the reviewer.
 
-1. Close practice and local preview sessions. Use **8** for the first Google-protected test with a generated clip. For real sessions choose **5**, check the approved address and the full queue, and confirm the selection. All active clips are assigned to that one reviewer, including clips added while running.
+1. Close practice and local preview sessions. Use **8** for the first Google-protected test with a generated clip. For real sessions choose **5**, check all approved accounts and the full queue, and confirm the selection. All active clips are available to every approved account, including clips added while running.
 2. Start the same foreground Funnel command in a separate Administrator PowerShell window. Send the reviewer only the HTTPS web address printed by option 8 or 5. No fragment or secret is needed. The web address is public. Authentication and server-side authorization protect the data.
-3. Open the URL in a private browser window without signing in. Confirm the login page appears and that `/videos` returns a sign-in error. Verify that a different Google account is refused. Verify access with the assigned reviewer on the generated video in option 8. Stop the test before switching to option 5.
+3. Open the URL in a private browser window without signing in. Confirm the login page appears and that `/videos` returns a sign-in error. Verify that an unlisted Google account is refused. Verify access with the assigned reviewer on the generated video in option 8. Stop the test before switching to option 5.
 4. Keep the host awake. Stop Funnel first and then the server when finished. A restart ends existing sessions. Sign-in expires after one idle hour or eight hours total. Google account identity is pinned after the first successful authorized login. A different reviewer or experiment should have a separate data directory.
 
 This software cannot prevent screen capture or copying by an authorized browser. Review access, retention, backups, protected host storage and participant consent with the project owner before remote review of identifiable recordings. The host stores ordinary local files. Restrict access to the operating system account and protect its disk and backups.
@@ -111,10 +130,12 @@ The default directory is `%LOCALAPPDATA%\Gaze Review\clinician`. Every submitted
 
 Each entry in `videos` contains the clip hash, anonymous alias, source frame count, duration, detector and AI versions, source records, coverage, decisions, manual entries, pending IDs, human events, status and revision. Coverage values use the order AI, program. Timing is in integer milliseconds with inclusive start and exclusive end. A null end indicates an instant. The final positive intervals are in `humanEvents`, with `sourceIds` linking to the original entries. Exclude pending and unassessed observations from scoring. A completed review can still contain pending decisions. This clinician file has its own schema and does not overwrite or substitute for the AI input JSON.
 
-The `history` table in `review.sqlite3` stores the reviewer, operation and timestamp for each revision. Re-adding an identical snapshot preserves decisions. A changed snapshot for the same recording is refused to keep decisions attached to the right detector run. Use a separate data directory for another experiment. Withdrawing a recording preserves the review and the playback copy on disk. Securely back up the data folder with both applications closed. If moving to another machine, prepare and queue the same originals again to reconnect playback paths.
+The original fields on each video still describe the clinician review. The optional `additionalReviews` object contains separate `supervisor` and `owner` entries after their first edits. Each entry has independent decisions, manual events, pending IDs, resolved human events, completion and revision. All reviews reference the same source observations. The `review_history` view in `review.sqlite3` includes the original operation, timestamp and signed-in reviewer, plus `review_role` (which review changed) and `actor_role` (who made the change). Older records remain clinician decisions with no recorded actor role.
+
+Re-adding an identical snapshot preserves decisions. A changed snapshot for the same recording is refused to keep decisions attached to the right detector run. Use a separate data directory for another experiment. Withdrawing a recording preserves the review and the playback copy on disk. Securely back up the data folder with both applications closed. If moving to another machine, prepare and queue the same originals again to reconnect playback paths.
 
 ## Verification
 
-Run `python -m unittest discover -s tests -p test_clinician.py` in the review environment. The older detector tests need the analysis environment. The browser regression suite runs with `node --test tests/*.test.mjs`. No Google credentials or video recordings are used by the unit tests.
+Run `python -m unittest discover -s tests -p test_clinician.py` and `python -m unittest discover -s tests -p test_google_rehearsal.py` in the review environment. The older detector tests need the analysis environment. The browser regression suite runs with `node --test tests/*.test.mjs`. No Google credentials or video recordings are used by the unit tests.
 
 Official references include [Tailscale Funnel](https://tailscale.com/docs/features/tailscale-funnel), the [Funnel command](https://tailscale.com/docs/reference/tailscale-cli/funnel) and [Google OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect).

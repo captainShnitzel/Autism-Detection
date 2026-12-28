@@ -1,4 +1,4 @@
-"""One reviewer per running service. Never mount the analysis application here."""
+"""Private review service. Never mount the analysis application here."""
 import json
 from pathlib import Path
 import sqlite3
@@ -12,7 +12,7 @@ from starlette.routing import Route
 
 from projects import ProjectError
 from .auth import Auth, OtherAccount
-from .records import Store, check
+from .records import FULL_ROLES, Store, check
 
 PUBLIC = Path(__file__).with_name("public")
 HEADERS = {
@@ -37,14 +37,16 @@ async def body(request):
     return value
 
 
-def service(root, origin, config=None, synthetic=False, *, progress=None):
+def service(root, origin, config=None, synthetic=False, *, progress=None, owner_only=False):
     check(progress is None or (synthetic and config),"Progress is for Google practice only.")
+    check(not owner_only or (synthetic and config and config.get("owner")),
+          "Private team practice requires a configured owner and generated clip.")
     check((config and config.get("email") and config.get("client_id") and config.get("client_secret"))
           or synthetic or origin.startswith("http://127.0.0.1:"),
           "Google sign-in is required for remote review of recordings.")
     store = Store(root)
     store.export()
-    auth = Auth(origin,config,Path(root)/"reviewer.account")
+    auth = Auth(origin,config,Path(root)/"reviewer.account",owner_only=owner_only)
     host = urlsplit(origin).netloc.lower()
 
     async def endpoint(request):
@@ -58,10 +60,13 @@ def service(root, origin, config=None, synthetic=False, *, progress=None):
         if route=="/login" and config:
             response = RedirectResponse("/",303)
             auth.start(response)
+            # Changing accounts must not carry the previous user's privileges forward.
+            auth.sessions.pop(request.cookies.get(auth.cookie),None)
+            response.delete_cookie(auth.cookie,path="/",secure=auth.secure,httponly=True)
             return response
         if route=="/callback" and config:
             try:
-                user = await auth.finish(request)
+                user,role = await auth.finish(request)
             except OtherAccount:
                 if progress and not auth.session(request):
                     progress.once("A different verified Google account was denied.")
@@ -73,7 +78,7 @@ def service(root, origin, config=None, synthetic=False, *, progress=None):
                 return RedirectResponse("/?denied",303)
             response = RedirectResponse("/",303)
             # Land on the public shell. It obtains a strict session via same-origin fetch.
-            auth.login(response,user)
+            auth.login(response,user,role)
             response.delete_cookie(auth.cookie+"-login",path="/",secure=auth.secure,httponly=True)
             return response
         if route=="/invite" and not config:
@@ -84,9 +89,13 @@ def service(root, origin, config=None, synthetic=False, *, progress=None):
             auth.login(response,"test" if synthetic else "local")
             return response
         session = auth.session(request)
+        actor = session["role"] if session else None
+        allowed = auth.roles if actor in FULL_ROLES else (actor,)
         if route=="/session":
-            return JSONResponse({"google":bool(config),"test":synthetic,
-                                 "csrf":session["csrf"] if session else None})
+            info = dict(google=bool(config),test=synthetic,csrf=session["csrf"] if session else None)
+            if session and len(allowed)>1:
+                info.update(role=actor,reviews=allowed)
+            return JSONResponse(info)
         check(session,"Sign in.",401)
         if request.method=="POST":
             check(request.headers.get("x-review-csrf")==session["csrf"],"Invalid session.",403)
@@ -97,10 +106,13 @@ def service(root, origin, config=None, synthetic=False, *, progress=None):
             response = JSONResponse({"ok":True})
             response.delete_cookie(auth.cookie,path="/",secure=auth.secure,httponly=True)
             return response
+        # The request can select a review, never the identity or its permissions.
+        review = request.headers.get("x-review-target",actor)
+        check(review in allowed,"Review access denied.",403)
         if route=="/videos":
             if progress:
                 progress.once("Google sign-in accepted. Authenticated queue request received.")
-            return JSONResponse(await run_in_threadpool(store.listing))
+            return JSONResponse(await run_in_threadpool(store.listing,review))
         clip = request.path_params["clip"]
         if route.startswith("/media/"):
             path = await run_in_threadpool(store.media,clip)
@@ -111,13 +123,15 @@ def service(root, origin, config=None, synthetic=False, *, progress=None):
                 progress.once("Browser requested the practice video.")
             return FileResponse(path,media_type="video/mp4")
         if request.method=="POST":
-            state = await run_in_threadpool(store.save,clip,await body(request),session["user"])
+            check(review==actor or request.headers.get("x-review-edit")==review+"/"+clip,
+                  "Enable editing for this review first.",403)
+            state = await run_in_threadpool(store.save,clip,await body(request),session["user"],review,actor)
             if progress:
-                progress.saved(state["revision"])
+                progress.saved((review,state["revision"]))
         else:
-            state = await run_in_threadpool(store.get,clip)
+            state = await run_in_threadpool(store.get,clip,review)
             if progress:
-                progress.loaded(state["revision"])
+                progress.loaded((review,state["revision"]))
         # Personal identity belongs only in the host audit log.
         state.pop("reviewer",None)
         return JSONResponse(state)

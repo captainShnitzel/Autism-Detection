@@ -16,7 +16,10 @@ from projects import ProjectError
 KEYS = ("gaze", "away", "smile", "reach", "au12", "au6", "gesture",
         "caregiverReach", "synchrony", "smileReview")
 STATUSES = {"A": ("Visible", "Likely", "Absent", "Unclear"), "P": ("Marked", "Possible")}
-RELEASE = "0.3.3"
+RELEASE = "0.3.4"
+PRIMARY = "clinician"
+FULL_ROLES = ("supervisor", "owner")
+REVIEW_FIELDS = ("revision", "manual", "decisions", "done", "updated", "reviewer")
 
 
 def check(ok, message="Invalid review data.", status=400):
@@ -192,7 +195,16 @@ class Store:
                     body TEXT NOT NULL, media TEXT NOT NULL, size INTEGER NOT NULL, modified INTEGER NOT NULL);
                 CREATE TABLE IF NOT EXISTS history(
                     clip TEXT NOT NULL, request TEXT NOT NULL, revision INTEGER, reviewer TEXT NOT NULL,
-                    at TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(clip,request));""")
+                    at TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(clip,request));
+                CREATE TABLE IF NOT EXISTS review_sets(
+                    clip TEXT NOT NULL, role TEXT NOT NULL, progress TEXT NOT NULL,
+                    PRIMARY KEY(clip,role));
+                CREATE TABLE IF NOT EXISTS review_roles(
+                    clip TEXT NOT NULL, request TEXT NOT NULL, review_role TEXT NOT NULL,
+                    actor_role TEXT NOT NULL, PRIMARY KEY(clip,request));
+                CREATE VIEW IF NOT EXISTS review_history AS
+                    SELECT h.*,COALESCE(r.review_role,'clinician') AS review_role,r.actor_role
+                    FROM history h LEFT JOIN review_roles r USING(clip,request);""")
 
     @contextmanager
     def db(self, write=False):
@@ -214,8 +226,15 @@ class Store:
             for r in db.execute("SELECT body,enabled FROM clips ORDER BY rowid"):
                 body = json.loads(r["body"])
                 frames = body.pop("frames")
-                videos.append(dict(body,enabled=bool(r["enabled"]),sourceFrameCount=len(frames),
-                                   pendingIds=pending(body),humanEvents=resolved(body)))
+                video = dict(body,enabled=bool(r["enabled"]),sourceFrameCount=len(frames),
+                             pendingIds=pending(body),humanEvents=resolved(body))
+                for review in db.execute("SELECT role,progress FROM review_sets WHERE clip=? ORDER BY role",
+                                         (body["id"],)):
+                    progress = json.loads(review["progress"])
+                    state = {**body, **progress}
+                    video.setdefault("additionalReviews",{})[review["role"]] = dict(
+                        progress,pendingIds=pending(state),humanEvents=resolved(state))
+                videos.append(video)
             atomic(self.live,dict(schema="gaze-clinician/1", release=RELEASE,
                                  units="milliseconds, [startMs,endMs), null endMs means a point",
                                  videos=videos))
@@ -247,20 +266,36 @@ class Store:
         self.export()
         return {"withdrawn":True}
 
-    def listing(self):
+    @staticmethod
+    def state(row, role):
+        body = json.loads(row["body"])
+        if role != PRIMARY:
+            check(role in FULL_ROLES)
+            # Only the frozen evidence is shared. Even a finished primary review
+            # must open as a fresh review for a new participant.
+            for k in REVIEW_FIELDS:
+                body.pop(k,None)
+            body.update(json.loads(row["progress"]) if row["progress"] else
+                        dict(revision=0,manual=[],decisions={},done=False,updated=None))
+        return body
+
+    def listing(self, role=PRIMARY):
         with self.db() as db:
-            data = [json.loads(r[0]) for r in db.execute("SELECT body FROM clips WHERE enabled=1 ORDER BY rowid")]
-        return [{k:item[k] for k in ("id","alias","done","revision")} for item in data]
+            rows = db.execute("""SELECT c.body,s.progress FROM clips c LEFT JOIN review_sets s
+                              ON c.id=s.clip AND s.role=? WHERE c.enabled=1 ORDER BY c.rowid""",(role,))
+            return [{k:item[k] for k in ("id","alias","done","revision")}
+                    for item in (self.state(row,role) for row in rows)]
 
     @staticmethod
-    def read(db, clip):
-        row = db.execute("SELECT * FROM clips WHERE enabled=1 AND id=?", (clip,)).fetchone()
+    def read(db, clip, role=PRIMARY):
+        row = db.execute("""SELECT c.*,s.progress FROM clips c LEFT JOIN review_sets s
+                          ON c.id=s.clip AND s.role=? WHERE c.enabled=1 AND c.id=?""",(role,clip)).fetchone()
         check(row is not None, "Video is unavailable.",404)
         return row
 
-    def get(self, clip):
+    def get(self, clip, role=PRIMARY):
         with self.db() as db:
-            return json.loads(self.read(db,clip)["body"])
+            return self.state(self.read(db,clip,role),role)
 
     def media(self, clip):
         with self.db() as db:
@@ -271,23 +306,30 @@ class Store:
                   "Playback file has changed.",409)
             return path
 
-    def save(self, clip, data, reviewer):
+    def save(self, clip, data, reviewer, role=PRIMARY, actor=PRIMARY):
+        check(actor==role or actor in FULL_ROLES,"Review access denied.",403)
         key = data.get("requestId")
         check(isinstance(key,str) and re.fullmatch("[a-f0-9-]{32,36}",key) and
               type(data.get("revision")) is int)
         payload = compact(data)
         with self.db(True) as db:
-            body = json.loads(self.read(db,clip)["body"])
-            old = db.execute("SELECT reviewer,payload FROM history WHERE clip=? AND request=?", (clip,key)).fetchone()
+            body = self.state(self.read(db,clip,role),role)
+            old = db.execute("SELECT * FROM review_history WHERE clip=? AND request=?", (clip,key)).fetchone()
             if old:
-                check(old["reviewer"]==reviewer and old["payload"]==payload, "Operation ID was reused.",409)
+                check(old["reviewer"]==reviewer and old["payload"]==payload and old["review_role"]==role
+                      and old["actor_role"] in (None,actor), "Operation ID was reused.",409)
             else:
                 check(body["revision"]==data["revision"], "Another tab changed this clip.",409)
                 apply(body,data.get("change"))
                 body["revision"] += 1
                 body.update(updated=stamp(),reviewer=reviewer)
-                db.execute("UPDATE clips SET body=? WHERE id=?", (compact(body),clip))
+                if role==PRIMARY:
+                    db.execute("UPDATE clips SET body=? WHERE id=?", (compact(body),clip))
+                else:
+                    progress = {k:body[k] for k in REVIEW_FIELDS}
+                    db.execute("INSERT OR REPLACE INTO review_sets VALUES(?,?,?)",(clip,role,compact(progress)))
                 db.execute("INSERT INTO history VALUES(?,?,?,?,?,?)",
                            (clip,key,body["revision"],reviewer,body["updated"],payload))
+                db.execute("INSERT INTO review_roles VALUES(?,?,?,?)",(clip,key,role,actor))
         self.export()
         return body
