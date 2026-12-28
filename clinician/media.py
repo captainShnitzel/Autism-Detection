@@ -70,7 +70,7 @@ def local_action(projects, clip, data):
         return {"ready":True}
     check(data.get("action")=="queue")
     frozen = freeze(data,clip)
-    return Store(root).queue(frozen,prepare(projects,clip))
+    return Store(root).queue(frozen, prepare(projects, clip), missing_only=data.get("missingOnly") is True)
 
 
 def test_clip(root):

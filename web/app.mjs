@@ -3,6 +3,7 @@ import {expressionReview} from "./smiles.mjs";
 import {SmileAnalysis} from "./parallel.mjs";
 import {clipSummary, reviewLabels, frameAt} from "./overlay.mjs";
 import {exportMP4} from "./export.mjs";
+import {installBatchQueue,readAnnotations} from "./batch.mjs";
 import {parseVisual, annotationReadiness, compareAnnotations, copy, reviewSheet} from "./annotations.mjs";
 import {installClinicalPanel} from "./clinical-panel.mjs";
 import {endReasons, rollingRate, summarize, timecode} from "./metrics.mjs";
@@ -18,11 +19,12 @@ import {defaults, reviewGaze, reviewColumns, version} from "./review.mjs";
 import {references} from "./gaze.mjs";
 
 const field = id => document.getElementById(id);
-field("release").textContent = "v" + version + " · Clinician review v0.3.4";
+field("release").textContent = "v" + version + " · Clinician review v0.3.5";
 document.title = "Annotation review · Gaze Review v" + version;
 const video = field("video");
 const timeline = field("timeline");
 const reference = field("reference");
+let publishing=false;
 const annotation = {visual:null, sheet:null, preview:null, error:"", epoch:0};
 const rolling = field("rolling");
 const metrics = ["gaze-time", "looks", "breaks", "range-rate", "coverage", "gaze-share"];
@@ -64,7 +66,7 @@ function notice(message = "") {
 function syncControls() {
   const pending = state.trackingArms || state.trackingScene || state.profileTrial;
   for (const id of ["play", "back", "forward", "seek", "mute"]) field(id).disabled = !state.durationMs;
-  for (const id of ["open", "source-path", "recent"]) field(id).disabled = state.busy || pending || state.phase==="running";
+  for (const id of ["open", "source-path", "recent", "batch-open"]) field(id).disabled = processing();
   reference.disabled = rolling.disabled = !state.durationMs || state.busy;
   field("show-overlay").disabled = !state.result;
   field("show-tracking").disabled = !state.result;
@@ -622,7 +624,7 @@ function showProject(project) {
 }
 
 async function openProject(endpoint, data) {
-  if (state.busy) return;
+  if (processing()) return;
   state.busy = true;
   syncControls();
   notice();
@@ -632,6 +634,7 @@ async function openProject(endpoint, data) {
       showProject(project);
       await loadRecent();
       updateAnalysis(true);
+      return project;
     }
   } catch (error) {
     notice(error.message);
@@ -937,7 +940,6 @@ field("export-frames").onclick = () => exportCsv("gaze-frames.csv",
   ...frameCsv(state.track, state.result, reference.value));
 field("export-run").onclick = () => exportCsv("gaze-performance.csv", ...runCsv(state.run));
 
-let publishing=false;
 function resetAnnotations() {
   field("clinic-status").hidden=true;
   field("clinic-prepare").hidden=!video.error;
@@ -1003,12 +1005,16 @@ function syncAnnotations() {
       "Ready for the clinician queue. MP4 export is optional.");
 }
 
-async function publishClip(action) {
+async function publishClip(action, batch=false) {
   syncAnnotations();
-  if (!state.project || publishing || (action==="queue" && field("clinic-queue").disabled)) return;
+  if (!state.project || publishing || (action==="queue" && field("clinic-queue").disabled)) {
+    if (batch) throw Error("The project is not ready to queue.");
+    return;
+  }
   const project=state.project, line=field("clinic-status");
   const body={action};
   if (action==="queue") {
+    if (batch) body.missingOnly=true;
     const {records,lanes,projectId,durationMs}=annotation.preview;
     const {alias,aiRevision,sourceDurationMs}=annotation.visual;
     Object.assign(body,{projectId,durationMs:Math.max(durationMs,sourceDurationMs),alias,aiRevision,detector:version,
@@ -1020,7 +1026,7 @@ async function publishClip(action) {
   line.hidden=false;
   line.textContent=action==="withdraw"?"Withdrawing…":"Preparing clean playback on this computer…";
   publishing=true;
-  syncAnnotations();
+  syncControls();
   try {
     const result=await request("/api/clinician?id="+project.id,body);
     if (state.project!==project) return;
@@ -1033,11 +1039,71 @@ async function publishClip(action) {
       : "Removed from the queue. Decisions are preserved.";
   } catch (error) {
     if (state.project===project) line.textContent=error.message;
+    if (batch) throw error;
   } finally {
     publishing=false;
-    syncAnnotations();
+    syncControls();
   }
 }
+function processing() {
+  return state.busy || publishing || state.trackingArms || state.trackingScene || state.profileTrial ||
+    state.phase==="running" || state.phase==="waiting";
+}
+
+async function queueDemo(visual, fromFolder, progress) {
+  const id=visual.projectId;
+  progress("Opening original…");
+  const route=fromFolder?"/api/batch/link":"/api/project";
+  const project=await openProject(route+"?id="+id,fromFolder?{}:undefined);
+  if (!project?.available || project.id!==id)
+    throw Error(field("notice").textContent||"Check the original recording.");
+  if (!state.faceEnabled) throw Error("Run Setup-Face-Analysis.cmd and restart Gaze Review.");
+  // showProject restores defaults. Don't save a target override into the project's review.
+  reference.value="camera";
+  annotation.visual=visual;
+  let prepared=false, last="", metadataStart=null;
+  for (;;) {
+    if (state.project!==project) throw Error("The open project changed.");
+    if (state.phase==="error"&&!state.trackingArms&&!state.trackingScene)
+      throw Error(field("notice").textContent||"Analysis stopped.");
+    if (video.error) {
+      if (prepared) throw Error("The browser could not play the prepared copy.");
+      progress("Preparing compatible playback…");
+      await publishClip("prepare",true);
+      prepared=true;
+    }
+    if (state.phase==="ready"&&!processing()&&state.track) {
+      if (state.durationMs) break;
+      metadataStart??=performance.now();
+      if (performance.now()-metadataStart>45000) throw Error("Could not load the video duration.");
+    }
+    const step=state.trackingArms?field("arm-job").textContent:
+      state.trackingScene?field("scene-status").textContent:
+      state.phase==="ready"?"Loading playback…":field("face-status").textContent;
+    if (step!==last) {last=step;progress(step||"Processing…");}
+    await new Promise(resolve=>setTimeout(resolve,350));
+  }
+  if (state.armFailure||!state.run?.limbs) throw Error(field("arm-job").textContent||"Check arm tracking.");
+  const scene=await request("/api/scene?id="+id);
+  if (scene.phase==="error"||field("scene-status").dataset.error==="true")
+    throw Error(scene.message||field("scene-status").textContent||"Scene analysis failed.");
+  const noScene=scene.phase==="unavailable"&&!state.run.sceneRun;
+  if (!noScene && scene.phase!=="ready"&&!state.run.sceneRun) throw Error("Scene results are incomplete.");
+  // Wait for the expression worker and revalidate both sources for this exact project.
+  await renderResults();
+  syncAnnotations();
+  if (state.project!==project || annotation.preview?.projectId!==id || field("clinic-queue").disabled)
+    throw Error(field("annotation-status").textContent||"Could not match the two annotation sources.");
+  progress("Preparing playback and adding findings…");
+  await publishClip("queue",true);
+  return {noScene};
+}
+
+const batchQueue=installBatchQueue({field,request,processClip:queueDemo,isBusy:processing});
+window.addEventListener("beforeunload",e=>{
+  if (publishing) {e.preventDefault();e.returnValue="";}
+});
+
 for (const action of ["queue","withdraw","prepare"])
   field("clinic-"+action).onclick=()=>publishClip(action);
 field("annotation-load").onclick=()=>field("annotation-file").click();
@@ -1047,7 +1113,7 @@ field("annotation-camera").onclick=()=>{
   saveSettings();
 };
 field("annotation-language").onchange=syncAnnotations;
-field("annotation-clear").onclick=()=>{ resetAnnotations(); syncAnnotations(); };
+field("annotation-clear").onclick=()=>{ batchQueue.remember(null); resetAnnotations(); syncAnnotations(); };
 field("annotation-file").onchange=async event=>{
   const file=event.target.files[0];
   if (!file) return;
@@ -1055,10 +1121,10 @@ field("annotation-file").onchange=async event=>{
   syncAnnotations();
   const epoch=annotation.epoch;
   try {
-    if (file.size>16*1024*1024) throw new Error("Choose a visual annotations file under 16 MB.");
-    const data=JSON.parse(await file.text());
+    const data=await readAnnotations(file);
     if (epoch!==annotation.epoch) return;
     annotation.visual=parseVisual(data,state.project.id);
+    batchQueue.remember(data);
   } catch (error) {
     if (epoch!==annotation.epoch) return;
     annotation.error=error instanceof SyntaxError ? "Choose a valid visual annotations JSON file." : error.message;
@@ -1264,7 +1330,7 @@ canvasSizes.observe(timeline);
 canvasSizes.observe(field("stage"));
 
 document.addEventListener("keydown", event => {
-  if (!state.durationMs || event.repeat || event.ctrlKey || event.metaKey || event.altKey ||
+  if (field("batch").open || !state.durationMs || event.repeat || event.ctrlKey || event.metaKey || event.altKey ||
       ["INPUT", "SELECT", "BUTTON", "TEXTAREA"].includes(event.target.tagName)) return;
   if (event.code === "Space") {
     event.preventDefault();

@@ -272,3 +272,39 @@ h1 small { font-size: .72rem; color: var(--muted); letter-spacing: 0; }
   .stage .review-labels { font-size:2cqw; }
   .stage #clip-summary { font-size:1.8cqw; }
 }
+
+/* Workstation batch review. Keep the progress summary and actions visible on long lists. */
+#batch-open { color:var(--accent-dark); border-color:#a2c5c0; }
+#batch { width:min(58rem,96vw); max-height:93dvh; padding:1.2rem 1.4rem; border:none; border-radius:.85rem;
+  background:var(--panel); color:inherit; box-shadow:0 14px 60px #0d2b3c45; }
+#batch[open] { display:flex; flex-direction:column; gap:.85rem; }
+#batch::backdrop { background:#0b2438a8; }
+body:has(#batch[open]) { overflow:hidden; }
+.batch-heading,.batch-actions { display:flex; gap:.8rem; align-items:center; justify-content:space-between; }
+.batch-heading h2 { font-size:1.4rem; letter-spacing:-.035em; }
+#batch-total { margin-top:.18rem; color:var(--accent-dark); font-weight:600; }
+#batch button { padding:.52rem .8rem; }
+#batch-refresh { margin-left:auto; }
+#batch-message { font-size:.9rem; font-weight:550; line-height:1.45; overflow-wrap:anywhere; }
+#batch-message[data-error=true],#batch [data-state=bad] td:last-child { color:#963c11; }
+.batch-list { overflow:auto; border:1px solid var(--line); border-radius:.45rem; min-height:4.5rem; }
+.batch-list table { min-width:35rem; font-size:.85rem; }
+.batch-list th { position:sticky; top:0; z-index:1; }
+.batch-list :is(td,th) { padding:.55rem .68rem; }
+.batch-list :is(td,th):first-child { width:2rem; text-align:center; }
+.batch-list td:nth-child(2) { font-weight:650; }
+.batch-list td:nth-child(3) { width:26%; }
+.batch-list td:nth-child(4) { width:15%; }
+.batch-list td:last-child { overflow-wrap:anywhere; }
+.batch-list input { margin:0; width:1rem; height:1rem; vertical-align:middle; }
+.batch-list tr:has(:checked) { background:#f2faf8; }
+.batch-list [data-state=good] td:last-child { color:var(--accent-dark); font-weight:600; }
+.batch-list [data-state=running] { background:#ecf2ff; }
+.batch-list [data-state=running] td:last-child { color:#225792; font-weight:600; }
+.batch-actions { padding-top:.85rem; border-top:1px solid var(--line); flex-wrap:wrap; }
+.batch-actions div { flex:1 1 18rem; line-height:1.4; font-size:.9rem; }
+@media(max-width:640px) {
+  #batch { padding:.85rem; gap:.65rem; }
+  #batch-refresh { margin-left:0; }
+  #batch button { padding:.42rem .55rem; }
+}

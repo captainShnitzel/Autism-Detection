@@ -157,8 +157,10 @@ class Web(Files,unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await client.post("/invite",json=invite)).status_code,200)
             self.assertEqual((await client.post("/invite",json=invite)).status_code,403)
             for path in ["/api/projects","/api/open","/project","/reviews.json","/api/analysis","/api/clinician",
-                         "/media/"+"e"*64]:
+                         "/api/batch/inventory","/api/batch/queue","/batch.mjs","/media/"+"e"*64]:
                 self.assertEqual((await client.get(path)).status_code,404)
+            for path in ["/api/batch/find","/api/batch/link"]:
+                self.assertEqual((await client.post(path,json={})).status_code,404)
             path="/videos/"+self.id
             self.assertEqual((await client.post(path,json=command())).status_code,403)
             client.headers["X-Review-CSRF"]=(await client.get("/session")).json()["csrf"]

@@ -1,4 +1,6 @@
-# Gaze Review 0.3.4 · Clinician review
+# Gaze Review 0.3.5 · Clinician review
+
+**Add all demos in one pass.** Start **Run-Gaze-Review.cmd** and choose **Batch queue** in the top bar. Load the combined AI annotations JSON once. Use **Find originals** or **Choose folder** for missing recordings. Check the selected demos and click **Add all missing**. Existing and withdrawn entries are protected. See [batch queue instructions](CLINICIAN.md#batch-queue).
 
 For team review, choose **10** in **Start-Clinician.cmd** to set up Google accounts locally, then **11** for a private owner-only rehearsal. The supervisor and owner can review every assigned video independently and explicitly edit another review. See [team permissions and testing](CLINICIAN.md#team-review).
 
@@ -6,7 +8,7 @@ For a meeting, double-click **Start-Local-Demo.cmd**. It opens the Hebrew editor
 
 Open **Start-Clinician.cmd** and choose **1** to try the Hebrew browser editor. Use **Run-Gaze-Review.cmd** to analyze original recordings and assign them with **Add to clinician queue**. Follow [setup, remote access and live file details](CLINICIAN.md) before enabling external access.
 
-The detector retains v0.2.31 timing rules and the original MP4 and Excel exports. The additional review service uses a separate loopback port and private storage. The host must explicitly assign every clip. No online service starts automatically.
+The detector retains v0.2.31 timing rules and the original MP4 and Excel exports. The additional review service uses a separate loopback port and private storage. The host confirms the selected recordings before assignment. No online service starts automatically.
 
 Side-view analysis now processes independent face model calls concurrently and retains the ordered tracking decisions. Use **Compare side-view GPU** to time the local hardware on the same recording and compare the results without changing the review.
 
@@ -16,8 +18,8 @@ Close the analysis app. In PowerShell, run these commands from the previous Gaze
 
 ```powershell
 git fetch origin
-git worktree add --track -b gaze-v0.3.4-clinician ..\Gaze-Review-0.3.4 origin/gaze-v0.3.4-clinician
-..\Gaze-Review-0.3.4\Use-Existing-Setup.cmd
+git worktree add --track -b gaze-v0.3.5-clinician ..\Gaze-Review-0.3.5 origin/gaze-v0.3.5-clinician
+..\Gaze-Review-0.3.5\Use-Existing-Setup.cmd
 ```
 
 The helper links existing model and environment directories with Windows junctions and starts the new copy. Keep the original directory. Both installations use the same default local data directory. For subsequent launches use **Run-Gaze-Review.cmd** in the new directory. Use **Start-Clinician.cmd** there to open the separate review service. For a fresh setup, run the launchers directly.

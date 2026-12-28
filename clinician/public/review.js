@@ -83,25 +83,56 @@ async function start(){
     await list();
   }catch{gate("לא ניתן להיכנס","בדקו את החיבור או בקשו קישור כניסה חדש ממחשב המארח.");}
 }
+function fillMenu(items){
+  clips=items;
+  menu.replaceChildren();
+  for(const v of clips)menu.add(new Option(fmt(v)+(v.done?"  ✓":""),v.id));
+}
+function selectCurrent(){
+  menu.value=clip.id;
+  text("position",(menu.selectedIndex+1)+" מתוך "+clips.length);
+}
 async function list(){
-  clips=await api("/videos");
-  if(!clips.length){
+  const items=await api("/videos");
+  if(!items.length){
     gate("אין סרטונים לבדיקה","סרטונים יופיעו כאן לאחר שיוקצו לבדיקה.");
     show("refresh");return;
   }
-  menu.replaceChildren();
-  for(const v of clips)menu.add(new Option(fmt(v)+(v.done?"  ✓":""),v.id));
+  fillMenu(items);
   let preferred=sessionStorage.getItem("clip");
   await openClip(clips.find(v=>v.id===preferred)?.id??clips.find(v=>!v.done)?.id??clips[0].id);
 }
+// Pick up batch additions on return without reopening the film or replacing review data.
+let checkingList=false;
+async function checkList(){
+  const ready=()=>!document.hidden&&!locked()&&!editing&&!$("confirm").open;
+  if(checkingList||!csrf||!ready())return;
+  const current=clip, role=target;
+  checkingList=true;
+  try{
+    if(!current){
+      if(!$("refresh").hidden)await list();
+      return;
+    }
+    const items=await api("/videos");
+    if(!ready()||clip!==current||role!==target||!items.some(v=>v.id===current.id))return;
+    if(items.length===clips.length&&items.every((v,i)=>v.id===clips[i].id))return;
+    fillMenu(items);
+    selectCurrent();
+    controls();
+  }catch{
+    // The loaded review and any save error must remain visible if the connection drops.
+  }finally{checkingList=false;}
+}
+document.addEventListener("visibilitychange",checkList);
+window.addEventListener("focus",checkList);
 async function openClip(id){
   if(!id||editing||locked())return;
   loading=true;controls();warn();film.pause();status("בטעינה…");
   try{
     const next=await api("/videos/"+id);
     const saved=Number(sessionStorage.getItem(id)||0);
-    clip=next;editOther=false;menu.value=id;sessionStorage.setItem("clip",id);
-    text("position",(menu.selectedIndex+1)+" מתוך "+clips.length);
+    clip=next;editOther=false;selectCurrent();sessionStorage.setItem("clip",id);
     show("gate",false);show("desk");show("chooser");show("playError",false);
     $("seek").max=clip.durationMs;text("length",clock(clip.durationMs));
     film.onloadedmetadata=()=>{

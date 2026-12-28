@@ -100,7 +100,7 @@ class Projects:
         connection.row_factory = sqlite3.Row
         return closing(connection)
 
-    def open(self, supplied_path):
+    def open(self, supplied_path, *, expected_id=None):
         if not isinstance(supplied_path, str) or not supplied_path.strip():
             raise ProjectError("Select a local video file.")
         try:
@@ -117,6 +117,8 @@ class Projects:
         except (OSError, ValueError) as error:
             raise ProjectError("The video could not be opened at that path.", 404) from error
 
+        if expected_id is not None and project_id != expected_id:
+            raise ProjectError("The original changed. Locate it again before adding this demo.", 409)
         with self.db(project_id, create=True) as db:
             db.executescript(SCHEMA)
             with db:
@@ -161,8 +163,19 @@ class Projects:
                 "review": json.loads(row["review_json"]) if row["review_json"] else None,
                 "analysis": json.loads(track["summary_json"]) if track else None}
 
+    def saved_projects(self):
+        """One damaged project must not block opening the others."""
+        for path in self.directory.glob("*.sqlite3"):
+            if not re.fullmatch(r"[0-9a-f]{64}", path.stem):
+                continue
+            try:
+                project = self.read(path.stem)
+            except (OSError, sqlite3.Error, ValueError, ProjectError, TypeError):
+                project = None
+            yield path.stem, project
+
     def recent(self):
-        projects = [self.read(path.stem) for path in self.directory.glob("*.sqlite3")]
+        projects = [project for _, project in self.saved_projects() if project is not None]
         return [{key: item[key] for key in ("id", "name", "available")}
                 for item in sorted(projects, key=lambda item: item["updatedNs"], reverse=True)]
 

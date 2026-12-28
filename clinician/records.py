@@ -16,7 +16,7 @@ from projects import ProjectError
 KEYS = ("gaze", "away", "smile", "reach", "au12", "au6", "gesture",
         "caregiverReach", "synchrony", "smileReview")
 STATUSES = {"A": ("Visible", "Likely", "Absent", "Unclear"), "P": ("Marked", "Possible")}
-RELEASE = "0.3.4"
+RELEASE = "0.3.5"
 PRIMARY = "clinician"
 FULL_ROLES = ("supervisor", "owner")
 REVIEW_FIELDS = ("revision", "manual", "decisions", "done", "updated", "reviewer")
@@ -43,6 +43,11 @@ def interval(row, limit):
           "End must follow start and lie inside the clip.")
     return dict(key=row["key"], startMs=start, endMs=end,
                 durationMs=None if end is None else end-start)
+
+
+def demo_number(alias):
+    match = re.fullmatch(r"demo[_ -]?([0-9]{1,5})", str(alias), re.I)
+    return int(match[1]) if match else None
 
 
 def freeze(data, project_id):
@@ -239,7 +244,7 @@ class Store:
                                  units="milliseconds, [startMs,endMs), null endMs means a point",
                                  videos=videos))
 
-    def queue(self, frozen, media):
+    def queue(self, frozen, media, *, missing_only=False):
         clip = frozen["id"]
         digest = hashlib.sha256(compact(frozen).encode()).hexdigest()
         path = Path(media).resolve(strict=True)
@@ -247,6 +252,14 @@ class Store:
         check(path.is_file() and info.st_size>0)
         with self.db(True) as db:
             old = db.execute("SELECT * FROM clips WHERE id=?", (clip,)).fetchone()
+            if missing_only:
+                # Recheck under BEGIN IMMEDIATE, including withdrawals since the batch preview.
+                check(not old, "This recording already has a queue entry. Refresh the list.", 409)
+                number = demo_number(frozen["alias"])
+                check(number, "Expected a numbered demo.")
+                aliases = db.execute("SELECT json_extract(body, '$.alias') FROM clips")
+                check(all(demo_number(row[0]) != number for row in aliases),
+                      "Another recording already has this demo number.", 409)
             check(not old or old["fingerprint"]==digest,
                   "This clip already has a different source snapshot. Withdraw it and use a separate review directory for a new experiment.",409)
             if old:

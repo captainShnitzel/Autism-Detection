@@ -1,4 +1,4 @@
-# Gaze Review 0.3.4 | Clinician review on Windows
+# Gaze Review 0.3.5 | Clinician review on Windows
 
 This release adds a separate Hebrew player and editing service to the v0.2.31 annotation-review detector. The workstation is responsible for analysis, video preparation and saving. The reviewer uses a browser. No model runs on the reviewer's machine. Nothing is automatically published when the application is installed or started.
 
@@ -60,13 +60,24 @@ Follow the Tailscale prompt if it asks you to enable Funnel, MagicDNS or HTTPS. 
 
 Stop the foreground Funnel first with Ctrl+C. Run `tailscale funnel status` and verify the 8443 route has stopped. Then stop the review server with Ctrl+C. Use a fresh test session for another test link. Do not reuse the private invite outside testing. Never target the developer app, a filesystem folder, or local preview port 8766 with Funnel. Only the dedicated review service on 8765 belongs behind Funnel.
 
+## Batch queue
+
+1. On the analysis PC launch **Run-Gaze-Review.cmd** and choose **Batch queue** beside **Open video**. You can do this before opening any video. The counts show the active clinician queue and saved projects separately. Both applications must use the same data directory.
+2. Click **Load AI annotations** and select the combined visual annotations JSON once (schema 1.0, including dataset revision 2.1). Each recording needs a unique numbered label such as `Demo_2` and a unique original SHA-256. If you loaded the combined file for a single recording in this tab, the batch list already has it.
+3. For **Locate original**, click **Find originals** to search `C:\GazeData\Videos` or **Choose folder** to search another folder. Subfolders are included. Matching uses file contents, so names may change. A re-encoded copy requires matching annotations. Searching leaves projects and assignments unchanged.
+4. Check the selected demos. Click **Add all missing** or clear individual checkboxes and use **Add selected**. Confirm the numbers. **Each successful addition becomes available to approved reviewers during a live session.** Only include recordings approved for that audience.
+5. Keep the analysis tab open. The app opens recordings in order using **Near camera** and recommended settings. This clears temporary calibration windows. It reconnects moved files, reuses compatible measurements, runs missing analysis, checks duration and frame count, and prepares playback locally. If optional scene models are absent, the table flags recordings that used standard analysis. A failed required check leaves that recording out of the queue.
+6. Check the result for each demo. **Stop after this demo** keeps completed additions. You can run the batch again to finish the rest. When you return to the 0.3.5 clinician tab, the list updates without interrupting playback. If an edit is in progress or an older tab is open, save the edit and press **Ctrl+R**. Choose option **3** in **Start-Clinician.cmd** to open the real queue locally.
+
+**Already queued** and **Withdrawn** stay untouched, including all reviewer decisions. A conflicting demo number is blocked. For **Queued · check playback**, check the saved copy before trying the single-video workflow. Playback verification checks the saved path, size and modification time. A batch never replaces an existing snapshot or restores a withdrawn recording. Use **Refresh** to check for changes by another tab.
+
 ## Select recordings on the workstation
 
 1. Start **Run-Gaze-Review.cmd** in this release. It opens the existing local analysis interface. Use the normal analysis setup, including optional research models as needed. If your installation uses a custom data directory, pass the same `--data-dir` to both Python entry points.
 2. Open an original recording. If the local browser cannot play HEVC, click **Prepare browser playback** after the error. The analysis still reads the original recording.
-3. Under **Compare annotations**, choose **Load AI annotations** immediately and select the same combined `gaze-visual-annotations` JSON for each recording. Schema 1.0 and dataset revision 2.1 are supported. The file is matched by the original video hash. The tab retains its observations during analysis. Check the status below the buttons. The comparison waits for face, arm and scene processing, matching duration and frame count, and the **Near camera** reference. Click **Use Near camera** if prompted. Changing videos or reloading the page clears the loaded JSON.
+3. Under **Compare annotations**, choose **Load AI annotations** immediately and select the same combined `gaze-visual-annotations` JSON for each recording. Schema 1.0 and dataset revision 2.1 are supported. The file is matched by the original video hash. The tab retains its observations during analysis. Check the status below the buttons. The comparison waits for face, arm and scene processing, matching duration and frame count, and the **Near camera** reference. Click **Use Near camera** if prompted. Changing videos clears the single-video comparison. The batch list retains the combined file until you clear the annotations or reload the page.
 4. Check the two finding counts. Choose **Add to clinician queue**. Wait for the confirmation before changing videos. A clean H.264 MP4 with short keyframe intervals and source audio, when present, is prepared locally. The original and its analysis remain separate. No technical overlays or Excel exports are used.
-5. Repeat for each approved video. Only queued clips are available. **Withdraw video** removes the clip from the active list. You can also use option **6** to list and withdraw a clip. Already received or buffered frames cannot be recalled. After adding new clips, refresh the review tab.
+5. Repeat for each approved video. Only queued clips are available. **Withdraw video** removes the clip from the active list. You can also use option **6** to list and withdraw a clip. Already received or buffered frames cannot be recalled. Return to the review tab to see newly assigned clips.
 6. Option **3** opens the real queue on this computer only. **Edits made here are real decisions** identified as local. Use option 1 to practise. A local sign-in link works once. Restart the service to generate a new link.
 
 ## Arm and side-view checks

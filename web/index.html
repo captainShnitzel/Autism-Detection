@@ -19,8 +19,43 @@
         <select id="recent"><option value="">Recent projects</option></select>
       </label>
       <button class="primary" id="open" type="button">Open video</button>
+      <button class="secondary" id="batch-open" type="button" aria-haspopup="dialog">Batch queue</button>
     </div>
   </header>
+
+  <dialog id="batch" aria-labelledby="batch-title">
+    <div class="batch-heading">
+      <div><h2 id="batch-title">Clinician queue</h2>
+        <p id="batch-total" class="muted">Checking the local queue…</p>
+      </div>
+      <button id="batch-close" type="button" class="secondary">Close</button>
+    </div>
+    <div class="button-row">
+      <input type="file" id="batch-file" hidden accept=".json,application/json">
+      <button id="batch-load" class="primary" type="button">Load AI annotations</button>
+      <button id="batch-find" class="secondary" type="button" disabled>Find originals</button>
+      <button id="batch-browse" class="secondary" type="button" disabled>Choose folder</button>
+      <button id="batch-refresh" class="secondary" type="button">Refresh</button>
+    </div>
+    <p id="batch-message" role="status" aria-live="polite">Load a combined AI annotations JSON to see all demos.</p>
+    <div class="batch-list">
+      <table aria-label="Demo queue and saved measurements">
+        <thead><tr>
+          <th><input id="batch-all" type="checkbox" aria-label="Select all available missing demos" disabled></th>
+          <th>Demo</th><th>Saved analysis</th><th>Playback</th><th>Queue status</th>
+        </tr></thead>
+        <tbody id="batch-rows"></tbody>
+      </table>
+    </div>
+    <p id="batch-hint" class="muted">Find originals checks C:\GazeData\Videos by file content. Choose folder checks another location.</p>
+    <div class="batch-actions">
+      <div><strong>Near camera · Recommended settings</strong>
+        <p class="muted">Reuses compatible measurements and runs missing analysis. Existing and withdrawn entries are skipped.</p>
+      </div>
+      <button type="button" class="secondary" id="batch-stop" hidden>Stop after this demo</button>
+      <button type="button" class="primary" id="batch-run" disabled>Add all missing</button>
+    </div>
+  </dialog>
 
   <main class="page">
     <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>

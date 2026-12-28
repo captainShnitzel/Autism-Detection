@@ -18,6 +18,7 @@ from face_analysis import GAZE_TRACK_VERSION, MODEL_PATH, requested_passes, run_
 from limb_review import OVERLAY_VERSION, arm_regions
 from expression_profile import PROFILE_VERSION
 from projects import ProjectError, Projects, VIDEO_TYPES, file_identity
+from clinician.batch import BatchSources, queue_status
 from video_export import VideoExports
 import research_worker
 import scheduler
@@ -29,6 +30,7 @@ import arm_worker
 WEB = Path(__file__).resolve().parent / "web"
 ASSETS = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/css"),
           "/export.mjs": ("export.mjs", "text/javascript"),
+          "/batch.mjs": ("batch.mjs", "text/javascript"),
           "/annotations.mjs": ("annotations.mjs", "text/javascript"),
           "/comparison.mjs": ("comparison.mjs", "text/javascript"),
           "/stabilize.mjs": ("stabilize.mjs", "text/javascript"),
@@ -65,7 +67,9 @@ from tkinter import filedialog
 root = tk.Tk()
 root.withdraw()
 root.attributes('-topmost', True)
-if len(sys.argv) > 1:
+if len(sys.argv) == 2 and sys.argv[1] == "--folder":
+    print(filedialog.askdirectory(title="Folder with original recordings", mustexist=True))
+elif len(sys.argv) > 1:
     source = Path(sys.argv[1])
     filename = ('review-' + sys.argv[2] + '.mp4' if len(sys.argv) > 2
                 else source.stem + '-overlay.mp4')
@@ -367,15 +371,19 @@ class Analysis:
                 self.finished.notify_all()
 
 
-def select_video(save_for=None, comparison_id=None):
+def select_video(save_for=None, comparison_id=None, *, folder=False):
     command = [sys.executable, "-c", PICKER]
-    if save_for is not None:
+    if folder:
+        command.append("--folder")
+    elif save_for is not None:
         command.append(str(save_for))
         if comparison_id:
             command.append(comparison_id)
     result = subprocess.run(command, capture_output=True,
                             encoding="utf-8", env={**os.environ, "PYTHONUTF8": "1"})
     if result.returncode:
+        if folder:
+            raise ProjectError("The folder picker could not open. Check that Python has Tk installed.")
         if save_for is not None:
             raise ProjectError("Could not open Save As. Check that Python has Tk installed.")
         raise ProjectError("The file picker could not open. Use the video path field instead.")
@@ -394,6 +402,7 @@ class ReviewServer(ThreadingHTTPServer):
         self.projects = projects
         self.origin = f"http://127.0.0.1:{self.server_port}"
         self.analysis = Analysis(projects, model, self.origin)
+        self.batch = BatchSources(projects)
         self.exports = VideoExports(self.analysis, select_video)
 
 
@@ -500,6 +509,14 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(projects.open(path) if path else None)
         elif route == "/api/export":
             self.send_json(self.server.exports.handle(project_id, data))
+        elif route in ("/api/batch/find", "/api/batch/link"):
+            if self.headers.get("Origin") != self.server.origin:
+                raise ProjectError("Use the local analysis window.", 403)
+            if route == "/api/batch/find":
+                choose = (lambda: select_video(folder=True)) if data.get("browse") is True else None
+                self.send_json(self.server.batch.find(data.get("ids"), choose))
+            else:
+                self.send_json(self.server.batch.link(project_id))
         elif route == "/api/clinician":
             # Only this loopback, host-checked API may assign or withdraw a video.
             from clinician.media import local_action
@@ -521,6 +538,10 @@ class Handler(BaseHTTPRequestHandler):
         if route in ASSETS:
             filename, content_type = ASSETS[route]
             self.send_data((WEB / filename).read_bytes(), f"{content_type}; charset=utf-8")
+        elif route == "/api/batch/inventory":
+            self.send_json(self.server.batch.inventory())
+        elif route == "/api/batch/queue":
+            self.send_json(queue_status(self.server.batch.root))
         elif route == "/api/projects":
             self.send_json({"projects": projects.recent(), "faceReady": setup_available(self.server.analysis.model)})
         elif route == "/api/project":
