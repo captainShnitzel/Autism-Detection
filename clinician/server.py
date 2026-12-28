@@ -11,7 +11,7 @@ from starlette.responses import FileResponse, JSONResponse, RedirectResponse, Re
 from starlette.routing import Route
 
 from projects import ProjectError
-from .auth import Auth
+from .auth import Auth, OtherAccount
 from .records import Store, check
 
 PUBLIC = Path(__file__).with_name("public")
@@ -37,7 +37,8 @@ async def body(request):
     return value
 
 
-def service(root, origin, config=None, synthetic=False):
+def service(root, origin, config=None, synthetic=False, *, progress=None):
+    check(progress is None or (synthetic and config),"Progress is for Google practice only.")
     check((config and config.get("email") and config.get("client_id") and config.get("client_secret"))
           or synthetic or origin.startswith("http://127.0.0.1:"),
           "Google sign-in is required for remote review of recordings.")
@@ -61,8 +62,14 @@ def service(root, origin, config=None, synthetic=False):
         if route=="/callback" and config:
             try:
                 user = await auth.finish(request)
+            except OtherAccount:
+                if progress and not auth.session(request):
+                    progress.once("A different verified Google account was denied.")
+                return RedirectResponse("/?denied",303)
             except Exception:
                 # Do not log URLs, auth codes, emails, token responses or provider errors.
+                if progress:
+                    progress.failed()
                 return RedirectResponse("/?denied",303)
             response = RedirectResponse("/",303)
             # Land on the public shell. It obtains a strict session via same-origin fetch.
@@ -85,10 +92,14 @@ def service(root, origin, config=None, synthetic=False):
             check(request.headers.get("x-review-csrf")==session["csrf"],"Invalid session.",403)
         if route=="/logout":
             auth.sessions.pop(request.cookies.get(auth.cookie),None)
+            if progress:
+                progress.once("Review session signed out.")
             response = JSONResponse({"ok":True})
             response.delete_cookie(auth.cookie,path="/",secure=auth.secure,httponly=True)
             return response
         if route=="/videos":
+            if progress:
+                progress.once("Google sign-in accepted. Authenticated queue request received.")
             return JSONResponse(await run_in_threadpool(store.listing))
         clip = request.path_params["clip"]
         if route.startswith("/media/"):
@@ -96,11 +107,17 @@ def service(root, origin, config=None, synthetic=False):
             # A single byte range suffices for browser seek. Reject multipart range abuse.
             if "," in request.headers.get("range",""):
                 return Response(status_code=416)
+            if progress:
+                progress.once("Browser requested the practice video.")
             return FileResponse(path,media_type="video/mp4")
         if request.method=="POST":
             state = await run_in_threadpool(store.save,clip,await body(request),session["user"])
+            if progress:
+                progress.saved(state["revision"])
         else:
             state = await run_in_threadpool(store.get,clip)
+            if progress:
+                progress.loaded(state["revision"])
         # Personal identity belongs only in the host audit log.
         state.pop("reviewer",None)
         return JSONResponse(state)

@@ -1,6 +1,25 @@
-# Gaze Review 0.3.2 | Clinician review on Windows
+# Gaze Review 0.3.3 | Clinician review on Windows
 
 This release adds a separate Hebrew player and editing service to the v0.2.31 annotation-review detector. The workstation is responsible for analysis, video preparation and saving. The reviewer uses a browser. No model runs on the reviewer's machine. Nothing is automatically published when the application is installed or started.
+
+## Demo without a Google client
+
+Double-click **Start-Local-Demo.cmd** on the workstation. This is option **1**. A browser opens on this computer with a generated clip and six sample findings. The first launch needs Python 3.12 and internet access for package installation. No Google account or public tunnel is required. Keep the terminal open.
+
+For a short walkthrough, jump to **P03** at 15.2 seconds. Reject **P02** with **דחייה**. Choose **הוספת אירוע**, enter a start and end time, and press **שמירת סימון**. Wait for **✓ נשמר**, refresh the same tab and check both changes. Ctrl+C stops the demo and discards the temporary data. The clip demonstrates the review workflow. It cannot establish detector accuracy.
+
+## Rehearse Google sign-in
+
+Double-click **Start-Google-Test.cmd** (option **9**). Leave Tailscale connected on the workstation. Use this when you want to test with your own account before the clinician is available. It never loads the assigned reviewer configuration or live queue. It keeps the client settings in memory for one run. The identity pin, generated clip and test decisions live in a temporary folder.
+
+1. In the [Google Cloud console](https://console.cloud.google.com/), select the project. For a new app set up [Google Auth Platform](https://console.cloud.google.com/auth/overview) with your app name and contact email. Choose External if the reviewer is outside your organization. Keep the project in Testing during rehearsal.
+2. Create one **Web application** on the [Clients page](https://console.cloud.google.com/auth/clients). Copy the exact address printed by the launcher into **Authorized redirect URIs**. Include the port and `/callback` without an extra trailing slash. Leave JavaScript origins empty. Download the JSON when the secret is displayed and keep it private outside this repository. Use the same file later for option **4**.
+3. Select that JSON and enter your own primary Gmail or Google Workspace address. The launcher checks the callback and the local signed-out routes. Wait for **Synthetic test only**. Resolve any startup error before publishing anything.
+4. [Start the dedicated Funnel](#outside-connection-test) after checking that port 8443 is free. Open the printed reviewer address in a private browser window. This address ends in `/`. The callback address is for Google only.
+5. Sign in and try the walkthrough above. Check the host terminal for acceptance, a video request, a saved edit and a read of the saved revision. Check actual playback and the visible edit in the browser. Sign out, then try another Google account in a fresh private window. The host prints a separate confirmation only for a verified but unapproved address. An incomplete login does not count as a successful rejection test.
+6. Stop Funnel first and confirm the route is gone. Stop the test server second. Do not leave a public route pointing at an unused port.
+
+For the clinician, run **4** with the same client JSON and the clinician's primary Google address, then **8** for a separate generated test. Verify access with the clinician, denial with your own account and no access while signed out. Option **5** starts the real queue only after you confirm the approved account and list. A personal rehearsal never authorizes a real reviewer.
 
 ## First run
 
@@ -57,7 +76,7 @@ The comparison never replaces saved measurements or sends a video to the clinici
 
 ## Set up remote access once
 
-Option **4** prints the exact HTTPS redirect URI for this machine. Keep the terminal open. Use the [Google Cloud console](https://console.cloud.google.com/auth/clients) to create a project or select an approved one, configure Google Auth Platform branding and audience, and choose a **Web application** OAuth client. If using External testing, add the reviewer as a test user. The login requests only OpenID and email. Register the displayed URI under **Authorized redirect URIs** including port 8443 and the path `/callback`. Download the client JSON while the secret is available.
+Option **4** prints the same HTTPS redirect URI as **9**. Reuse your downloaded client JSON if the address matches, or follow [the setup steps](#rehearse-google-sign-in). The app requests only OpenID and email. Google [allows basic identity requests](https://support.google.com/cloud/answer/15549945) from accounts outside the test user list. The server checks the approved address and the verified Google identity.
 
 Return to the terminal, press Enter, select the downloaded JSON and enter the approved Gmail or Google Workspace email. The reviewer needs an existing Google-hosted account. A third-party email registered with Google without Workspace verification will be denied. Configuration stays in the host's private profile. Protect the original client JSON and the host data folder. Do not put them in Git or send them to the reviewer.
 

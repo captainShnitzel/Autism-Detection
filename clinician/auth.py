@@ -8,12 +8,17 @@ from urllib.parse import urlencode
 
 import httpx
 import jwt
+from projects import ProjectError
 
 from .records import check
 
 AUTH = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN = "https://oauth2.googleapis.com/token"
 KEYS = "https://www.googleapis.com/oauth2/v3/certs"
+
+
+class OtherAccount(ProjectError):
+    """A valid Google identity that does not match the approved address."""
 
 
 def grant():
@@ -28,9 +33,11 @@ def verified(token, config, nonce, keys):
                         audience=config["client_id"],issuer=["accounts.google.com","https://accounts.google.com"],
                         options={"require":["exp","iat","aud","iss","sub","nonce","email","email_verified"]})
     check(claims["nonce"]==nonce and claims.get("azp",config["client_id"])==config["client_id"]
-          and claims["email_verified"] is True and claims["email"].lower()==config["email"]
+          and claims["email_verified"] is True
           and (claims["email"].lower().endswith("@gmail.com") or bool(claims.get("hd")))
           and bool(claims["sub"]),"Sign-in denied.",403)
+    if claims["email"].lower()!=config["email"]:
+        raise OtherAccount("Sign-in denied.",403)
     return "google:"+claims["sub"]
 
 

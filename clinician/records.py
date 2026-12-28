@@ -16,7 +16,7 @@ from projects import ProjectError
 KEYS = ("gaze", "away", "smile", "reach", "au12", "au6", "gesture",
         "caregiverReach", "synchrony", "smileReview")
 STATUSES = {"A": ("Visible", "Likely", "Absent", "Unclear"), "P": ("Marked", "Possible")}
-RELEASE = "0.3.2"
+RELEASE = "0.3.3"
 
 
 def check(ok, message="Invalid review data.", status=400):
