@@ -74,11 +74,11 @@ class Decisions(Files,unittest.TestCase):
         self.assertEqual(first["pendingIds"],["A02","A03"])
         self.write(1,"reset","A01")
         self.assertEqual(self.live()["decisions"],{})
-        self.write(2,"reject","P01")
+        self.write(2,"reject","P01",reason="duplicate")
         self.write(3,"accept","A01")
         self.assertEqual(resolved(self.live())[0]["sourceIds"],["A01"])
-        self.write(4,"reject","A02")
-        self.write(5,"reject","A03")
+        self.write(4,"reject","A02",reason="incorrect_status")
+        self.write(5,"reject","A03",reason="insufficient_evidence")
         self.write(6,"finish")
         self.assertEqual(self.live()["humanEvents"][0]["sourceIds"],["A01"])
         self.assertEqual(self.live()["decisions"]["P01"]["action"],"reject")
@@ -95,7 +95,7 @@ class Decisions(Files,unittest.TestCase):
         with self.assertRaises(ProjectError): self.write(3,"finish")
         with self.assertRaises(ProjectError): self.write(3,"finish",allowPending=True)
         for rev,name in enumerate(self.live()["pendingIds"],3):
-            self.write(rev,"reject",name)
+            self.write(rev,"reject",name,reason="insufficient_evidence")
         self.write(7,"finish")
         with self.assertRaises(ProjectError): self.write(8)
         self.write(8,"reopen")
@@ -113,7 +113,7 @@ class Decisions(Files,unittest.TestCase):
         op=command()
         a=self.store.save(self.id,op,"test")
         self.assertEqual(a,self.store.save(self.id,op,"test"))
-        with self.assertRaises(ProjectError) as ctx: self.write(0,"reject")
+        with self.assertRaises(ProjectError) as ctx: self.write(0,"reject",reason="duplicate")
         self.assertEqual(ctx.exception.status,409)
         with self.assertRaises(ProjectError):self.store.save(self.id,op,"other")
         self.assertEqual(Store(self.path).get(self.id)["revision"],1)
@@ -129,7 +129,7 @@ class Decisions(Files,unittest.TestCase):
     def test_reject_malformed_changes(self):
         for a,b in [(-1,30),(0,0),(11,10),(12,5001),(1.1,20),(True,40),("a",500)]:
             with self.assertRaises(ProjectError): self.write(0,"add",event=dict(key="away",startMs=a,endMs=b))
-        with self.assertRaises(ProjectError): self.write(0,"reject","A77")
+        with self.assertRaises(ProjectError): self.write(0,"reject","A77",reason="duplicate")
         with self.assertRaises(ProjectError): self.write(0,"edit","A01",also="A03",event=dict(key="away",startMs=1,endMs=4))
         self.assertEqual(self.live()["revision"],0)
 
@@ -167,7 +167,8 @@ class Web(Files,unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await client.post("/invite",json=invite)).status_code,200)
             self.assertEqual((await client.post("/invite",json=invite)).status_code,403)
             for path in ["/api/projects","/api/open","/project","/reviews.json","/api/analysis","/api/clinician",
-                         "/api/batch/inventory","/api/batch/queue","/batch.mjs","/validated-markers.json","/media/"+"e"*64]:
+                         "/api/batch/inventory","/api/batch/queue","/batch.mjs",
+                         "/validated-markers.json","/validated-negatives.json","/validated-corrections.json","/media/"+"e"*64]:
                 self.assertEqual((await client.get(path)).status_code,404)
             for path in ["/api/batch/find","/api/batch/link"]:
                 self.assertEqual((await client.post(path,json={})).status_code,404)
@@ -178,6 +179,9 @@ class Web(Files,unittest.IsolatedAsyncioTestCase):
             blocked=await client.post(path,json=command(action="finish",allowPending=True))
             self.assertEqual(blocked.status_code,400)
             self.assertFalse(self.live()["done"])
+            for reason in (None,"invalid"):
+                rejected=await client.post(path,json=command(action="reject",reason=reason))
+                self.assertEqual(rejected.status_code,400)
             response=await client.post(path,json=command())
             self.assertEqual(response.status_code,200)
             self.assertNotIn("reviewer",response.json())

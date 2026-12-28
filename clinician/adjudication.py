@@ -1,4 +1,5 @@
 """Work with the effective markings of one review, independent of the detector."""
+from bisect import bisect_left
 from collections import defaultdict
 from heapq import heappop, heappush
 
@@ -8,6 +9,33 @@ from projects import ProjectError
 # The reviewer handles one pair at a time. Avoid returning millions of pairs for
 # unusually dense clips. The finish check always counts the entire recording.
 PAIR_WINDOW = 48
+REJECTION_REASONS = ("no_event", "wrong_timing", "wrong_type", "duplicate",
+                     "insufficient_evidence", "incorrect_status")
+
+
+def assertion(row):
+    """Only an actual positive prediction can be a confirmed false positive."""
+    return row["status"] in ("Visible", "Likely", "Marked")
+
+
+def confirmed_negative(row, decision):
+    return (decision.get("action") == "reject" and decision.get("reason") == "no_event"
+            and assertion(row))
+
+
+def rejection(body, ids, reason, kept=None):
+    if reason not in REJECTION_REASONS:
+        raise ProjectError("Select a reason for rejecting the finding.")
+    if reason in ("no_event", "incorrect_status"):
+        claims = [assertion(r) for r in body["records"] if r["id"] in ids]
+        if (reason == "no_event") != all(claims):
+            raise ProjectError("The reason does not match the original prediction.")
+    result = {"action": "reject", "reason": reason}
+    if len(ids) > 1:
+        result["pair"] = ids
+    if kept:
+        result["keptId"] = kept
+    return result
 
 
 def effective(body):
@@ -26,6 +54,30 @@ def stop(row):
     return row["endMs"] if row["endMs"] is not None else row["startMs"] + 1
 
 
+def negative_conflicts(body, rows):
+    """Compare explicit absences at original times with effective human positives."""
+    decisions = body["decisions"]
+    negatives = [r for r in body["records"] if confirmed_negative(r, decisions.get(r["id"], {}))]
+    if not negatives:
+        return []
+    # A prefix maximum also handles nested intervals while the review is a draft.
+    index = defaultdict(lambda: ([], []))
+    for row in rows:
+        action = decisions.get(row["id"], {}).get("action")
+        if (row["id"].startswith("H") or action == "edit" or
+                (action == "accept" and row["status"] not in ("Absent", "Unclear"))):
+            starts, latest = index[row["key"]]
+            starts.append(row["startMs"])
+            latest.append(max(stop(row), latest[-1] if latest else 0))
+    conflicts = []
+    for row in negatives:
+        starts, latest = index[row["key"]]
+        i = bisect_left(starts, stop(row))
+        if i and latest[i-1] > row["startMs"]:
+            conflicts.append(row["id"])
+    return conflicts
+
+
 def issues(body):
     """Count all unresolved intersections in [start,end), including pending rows."""
     pending = [r["id"] for r in body["records"] if r["id"] not in body["decisions"]]
@@ -35,7 +87,8 @@ def issues(body):
         confirmed[b].add(a)
     active, ends, pairs = {}, [], []
     count = 0
-    for row in sorted(effective(body), key=lambda r: r["startMs"]):
+    rows = sorted(effective(body), key=lambda r: r["startMs"])
+    for row in rows:
         current = row["id"]
         while ends and ends[0][0] <= row["startMs"]:
             _, expired = heappop(ends)
@@ -51,11 +104,12 @@ def issues(body):
                         break
         active[current] = row["key"]
         heappush(ends, (stop(row), current))
-    return dict(pendingIds=pending, overlapCount=count, overlaps=pairs)
+    return dict(pendingIds=pending, overlapCount=count, overlaps=pairs,
+                negativeConflicts=negative_conflicts(body, rows))
 
 
 def blocked(report):
-    return bool(report["pendingIds"] or report["overlapCount"])
+    return bool(report["pendingIds"] or report["overlapCount"] or report["negativeConflicts"])
 
 
 def forget_pairs(body, ids):
@@ -78,26 +132,25 @@ def decide_overlap(body, change):
     confirmed = body.setdefault("confirmedPairs", [])
     if pair in confirmed:
         raise ProjectError("These markings were already confirmed together.")
+    decisions = body["decisions"]
+    dropped = second if keep == first else first
+    if "reason" in change and (keep == "both" or dropped.startswith("H")):
+        raise ProjectError("This decision does not reject an automated suggestion.")
     if keep == "both":
         if a["key"] == b["key"]:
             raise ProjectError("Overlapping markings for the same indicator require one choice or a correction.")
         confirmed.append(pair)
-    decisions = body["decisions"]
+    elif dropped.startswith("H"):
+        body["manual"].remove(rows[dropped])
+        body.setdefault("dismissedManual", []).append(rows[dropped])
+        forget_pairs(body, {dropped})
+    else:
+        linked = decisions.get(dropped, {}).get("pair", [dropped])
+        rejected = rejection(body, linked, change.get("reason"), kept=keep)
+        for target in linked:
+            decisions[target] = rejected
+        forget_pairs(body, set(linked))
     for name in pair:
-        manual = name.startswith("H")
-        if keep in (name, "both"):
-            if not manual:
-                # Preserve corrected times, categories and all linked source IDs.
-                decisions.setdefault(name, {"action": "accept"})
-        elif manual:
-            body["manual"].remove(rows[name])
-            body.setdefault("dismissedManual", []).append(rows[name])
-            forget_pairs(body, {name})
-        else:
-            linked = decisions.get(name, {}).get("pair", [name])
-            rejection = {"action": "reject"}
-            if len(linked) > 1:
-                rejection["pair"] = linked
-            for target in linked:
-                decisions[target] = rejection
-            forget_pairs(body, set(linked))
+        if keep in (name, "both") and not name.startswith("H"):
+            # Preserve corrected times, categories and all linked source IDs.
+            decisions.setdefault(name, {"action": "accept"})

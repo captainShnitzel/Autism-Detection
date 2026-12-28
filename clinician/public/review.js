@@ -32,7 +32,7 @@ function controls(){
   $("prev").disabled=menu.disabled||menu.selectedIndex<=0;
   $("next").disabled=menu.disabled||menu.selectedIndex>=clips.length-1;
   $("add").disabled=hold||!!editing||!!clip?.done;
-  for(const key of ["commit","cancel","logout","showPending","showPairs","backToList","both","previousPair","nextPair"])
+  for(const key of ["commit","cancel","logout","showPending","showPairs","showContradiction","backToList","both","previousPair","nextPair"])
     $(key).disabled=hold;
   $("finish").disabled=$("complete").disabled=hold||!canEdit()||!!editing||unfinished();
   for(const b of document.querySelectorAll(".actions button")) b.disabled=hold;
@@ -107,7 +107,7 @@ async function list(){
 // Pick up batch additions on return without reopening the film or replacing review data.
 let checkingList=false;
 async function checkList(){
-  const ready=()=>!document.hidden&&!locked()&&!editing&&!$("confirm").open;
+  const ready=()=>!document.hidden&&!locked()&&!editing&&!$("confirm").open&&!reasonDialog.open;
   if(checkingList||!csrf||!ready())return;
   const current=clip, role=target;
   checkingList=true;
@@ -181,7 +181,7 @@ function rows(){
   const decisions=clip.decisions;
   return [...clip.records.map(r=>{
     const d=decisions[r.id];
-    return {...r,...d?.event,raw:r,action:d?.action,pair:d?.pair};
+    return {...r,...d?.event,raw:r,action:d?.action,pair:d?.pair,reason:d?.reason};
   }),...clip.manual.map(r=>({...r,source:"H",action:"add"})),
     ...clip.dismissedManual.map(r=>({...r,source:"H",action:"reject"}))].sort((a,b)=>a.startMs-b.startMs);
 }
@@ -189,7 +189,7 @@ function rows(){
 // Only the editor preview uses uncommitted browser input.
 let pairIndex=-1;
 function unfinished(){
-  return !clip || !!(clip.pendingIds.length || clip.overlapCount);
+  return !clip || !!(clip.pendingIds.length || clip.overlapCount || clip.negativeConflicts.length);
 }
 function savedStatus(){
   status(clip.done?"✓ הבדיקה הושלמה":"✓ טיוטה נשמרה");
@@ -205,6 +205,10 @@ function previewWarnings(){
   const hits=valid?rows().filter(r=>r.action!=="reject"&&!exclude.has(r.id)&&
     (!r.pair||r.pair[0]===r.id)&&r.startMs<end&&startMs<(r.endMs??r.startMs+1)):[];
   const warnings=[];
+  const key=$("measure").value;
+  if(valid&&clip.records.some(r=>clip.decisions[r.id]?.reason==="no_event"&&r.key===key&&
+        r.startMs<end&&startMs<(r.endMs??r.startMs+1)))
+    warnings.push("סימון זה סותר דחייה קודמת של אותו מדד. לאחר השמירה יש לבדוק את סיבת הדחייה.");
   if(hits.length){
     const labels=hits.slice(0,3).map(r=>names[r.key]+" ("+(r.source==="H"?"ידני":r.id)+")");
     warnings.push("חפיפות עם הסימון הזה ("+hits.length+") — "+labels.join(" · ")+(hits.length>3?"…":""));
@@ -212,7 +216,7 @@ function previewWarnings(){
   if(clip.overlapCount>clip.overlaps.length || clip.overlaps.some(ids=>ids.every(id=>!exclude.has(id))))
     warnings.push("יש חפיפות נוספות לבדיקה בסרטון.");
   if(pending)warnings.push("סימונים שעדיין ממתינים להחלטה — "+pending);
-  if(warnings.length)warnings.push("אפשר לשמור טיוטה ולהמשיך בבדיקה. הסיום יתאפשר רק לאחר הכרעה בכל הסימונים והחפיפות.");
+  if(warnings.length)warnings.push("אפשר לשמור טיוטה ולהמשיך בבדיקה. לפני הסיום יש להכריע בכל הסימונים ולפתור את החפיפות והסתירות.");
   text("draftHint",warnings.join("\n"));
   show("draftHint",!!warnings.length);
 }
@@ -222,21 +226,107 @@ function sourceLabel(r){
 }
 function describeChoice(r){
   const note=r.action!=="edit"&&states[r.status]?" ("+states[r.status]+")":"";
-  return sourceLabel(r)+" — "+names[r.key]+note+" · "+span(r);
+  // Isolate both timestamps as a single left-to-right range in Hebrew text.
+  return sourceLabel(r)+" — "+names[r.key]+note+" · \u2066"+span(r)+"\u2069";
 }
+// A rejection labels the original predictions, never an inferred interval.
+const reasonLabels={
+  no_event:"האירוע לא התרחש",
+  incorrect_status:"הקביעה המקורית שגויה",
+  wrong_timing:"תזמון שגוי",
+  wrong_type:"סוג אירוע שגוי",
+  duplicate:"סימון כפול של אותו אירוע",
+  insufficient_evidence:"אין מספיק מידע חזותי להכרעה"
+};
+const reasonDialog=$("reasonDialog");
+let rejecting=null;
+function intersects(a,b){
+  return a.startMs<(b.endMs??b.startMs+1)&&b.startMs<(a.endMs??a.startMs+1);
+}
+function reasonPrompt(row,change={action:"reject",id:row.id},kept=null){
+  if(locked()||!canEdit()||clip.done||reasonDialog.open)return;
+  film.pause();
+  const ids=row.pair||[row.id];
+  const originals=clip.records.filter(r=>ids.includes(r.id));
+  const assertion=originals.every(r=>["Visible","Likely","Marked"].includes(r.status));
+  const conflict=assertion&&rows().some(r=>!ids.includes(r.id)&&
+    (r.action==="add"||r.action==="edit"||
+      ((r.action==="accept"||r.id===kept?.id)&&!["Unclear","Absent"].includes(r.status)))&&
+    originals.some(raw=>raw.key===r.key&&intersects(raw,r)));
+  rejecting=change;
+  text("reasonTitle",row.action==="reject"?"עדכון סיבת הדחייה":"סיבת הדחייה");
+  const cards=$("rejectRows");
+  cards.replaceChildren();
+  for(const raw of originals){
+    const card=node("div");
+    const when=node("bdi","clock",span(raw));when.dir="ltr";
+    card.append(node("span","chip "+raw.source,sourceLabel(raw)),
+      node("strong","",names[raw.key]+(states[raw.status]?" · "+states[raw.status]:"")),when);
+    cards.append(card);
+  }
+  show("keepSummary",!!kept);
+  text("keepSummary",kept?"הסימון שיישמר — "+describeChoice(kept):"");
+  const group=$("reasonOptions");
+  for(const old of group.querySelectorAll("label"))old.remove();
+  const previous=clip.decisions[row.id]?.reason;
+  for(const [value,label] of Object.entries(reasonLabels)){
+    if(value===(assertion?"incorrect_status":"no_event"))continue;
+    const option=node("label"),input=node("input");
+    input.type="radio";input.name="reason";input.value=value;input.required=true;
+    input.disabled=value==="no_event"&&conflict;
+    input.checked=!input.disabled&&value===previous;
+    option.append(input,label);
+    group.append(option);
+  }
+  $("reasonNote").dataset.warning=String(conflict);
+  text("reasonNote",conflict?"באותו זמן כבר קיים סימון חיובי לאותו מדד. אם מדובר באותו אירוע, בחרו בסימון כפול או בתזמון שגוי.":
+    !assertion?"המקור לא קבע שהאירוע התרחש. דחייה זו לא תיחשב לזיהוי חיובי שגוי.":
+    "רק בחירה ב״האירוע לא התרחש״ יוצרת דוגמה שלילית. אם ידוע התיקון, אפשר לחזור ולבחור בעריכה.");
+  text("saveReason",kept?"שמירת ההכרעה":row.action==="reject"?"עדכון הסיבה":"שמירת הדחייה");
+  $("saveReason").disabled=!group.querySelector("input:checked");
+  reasonDialog.showModal();
+  reasonDialog.scrollTop=0;
+}
+$("reasonOptions").onchange=()=>{$("saveReason").disabled=false;};
+$("cancelReason").onclick=()=>reasonDialog.close();
+reasonDialog.onclose=()=>{if(!reasonDialog.open)rejecting=null;};
+$("reasonForm").onsubmit=e=>{
+  e.preventDefault();
+  const selected=$("reasonOptions").querySelector("input:checked:enabled");
+  if(!selected||!rejecting||locked()||!canEdit()||clip.done)return;
+  const change={...rejecting,reason:selected.value};
+  reasonDialog.close();
+  save(change);
+};
+$("showContradiction").onclick=()=>{
+  if(locked())return;
+  browse("all");
+  const first=activeRows.find(([,r])=>clip.negativeConflicts.includes(r.id));
+  if(!first)return;
+  const [card,row]=first;
+  seek(row.startMs);
+  $("list").scrollTop=card.offsetTop-$("list").firstChild.offsetTop;
+  card.scrollIntoView({block:"nearest"});
+};
+
 function resolvePair(a,b,keep){
   if(locked()||!canEdit()||clip.done)return;
   const kept=keep===a.id?a:b, dropped=kept===a?b:a;
+  const change={action:"resolve",id:a.id,other:b.id,keep};
+  if(keep!=="both"&&dropped.source!=="H")return reasonPrompt(dropped,change,kept);
   const question=keep==="both"
     ?"לאשר במפורש ששני הסימונים נכונים באותו זמן?\n"+describeChoice(a)+"\n"+describeChoice(b)
     :"לשמור רק את הסימון הזה?\n"+describeChoice(kept)+"\n\nהסימון הבא יידחה\n"+describeChoice(dropped);
-  if(confirm(question))save({action:"resolve",id:a.id,other:b.id,keep});
+  if(confirm(question))save(change);
 }
 function renderChecks(all){
   const count=clip.overlapCount, pending=clip.pendingIds.length;
   const messages=[];
   if(pending)messages.push("לבדיקה ("+pending+")");
   if(count)messages.push("חפיפות ("+count+")");
+  const conflicts=clip.negativeConflicts.length;
+  if(conflicts)messages.push("סתירות ("+conflicts+")");
+  show("showContradiction",!!conflicts);
   text("blockers",messages.length?"הבדיקה טרם הושלמה · "+messages.join(" · "):"");
   show("attention",messages.length>0);
   show("showPairs",count>0);
@@ -271,7 +361,7 @@ function renderChecks(all){
       const buttons=node("div","actions");
       actions(buttons,"לשמור רק את זה",()=>resolvePair(a,b,r.id),"agree");
       actions(buttons,"עריכה",()=>editor(r));
-      if(r.source!=="H")actions(buttons,"דחייה",()=>save({action:"reject",id:r.id}),"reject");
+      if(r.source!=="H")actions(buttons,"דחייה",()=>reasonPrompt(r),"reject");
       else actions(buttons,"מחיקה",()=>{if(confirm("למחוק את האירוע הידני?"))save({action:"remove",id:r.id});},"reject");
       card.append(buttons);
     }
@@ -386,6 +476,7 @@ function timeline(all){
 function render(){
   const all=rows(), count=Object.keys(clip.decisions).length, list=$("list"), old=list.scrollTop;
   const confirmed=new Set(clip.confirmedPairs.flat());
+  const conflicts=new Set(clip.negativeConflicts);
   $("team").dataset.mode=editOther?"edit":target===own?"own":"view";
   show("enableEdit",target!==own);
   text("enableEdit",editOther?"חזרה לצפייה":"הפעלת עריכה");
@@ -413,6 +504,13 @@ function render(){
     if(r.action)info.append(node("b","verdict",verdicts[r.action]+(r.pair?" · אוחד עם "+r.pair.find(x=>x!==r.id):"")));
     if(confirmed.has(r.pair?.[0]??r.id))info.append(node("span","verdict","חפיפה אושרה"));
     card.append(jump,info);
+    if(r.action==="reject"&&r.source!=="H"){
+      card.append(node("p","reasonLabel",reasonLabels[r.reason]||"דחייה קודמת ללא סיבה מתועדת"));
+      if(conflicts.has(r.id)){
+        card.classList.add("hasConflict");
+        card.append(node("p","reasonConflict","הדחייה סותרת אירוע שאושר באותו זמן. יש לשנות את הסיבה או לתקן את הסימון."));
+      }
+    }
     if(r.action==="edit"){
       const original=node("button","clock","מקור · "+names[r.raw.key]+"  "+span(r.raw));
       original.onclick=()=>seek(r.raw.startMs);card.append(original);
@@ -425,7 +523,8 @@ function render(){
       if(r.source==="H"&&r.action==="reject")actions(box,"החזרת סימון",()=>send("restore"));
       else if(r.source==="H")actions(box,"מחיקה",()=>{if(confirm("למחוק את האירוע הידני?"))send("remove");},"reject");
       else{
-        if(r.action!=="reject")actions(box,"דחייה",()=>send("reject"),"reject");
+        if(r.action!=="reject")actions(box,"דחייה",()=>reasonPrompt(r),"reject");
+        else actions(box,r.reason?"שינוי סיבה":"הוספת סיבה",()=>reasonPrompt(r));
         if(r.action)actions(box,r.pair?"ביטול האיחוד":"ביטול החלטה",()=>send("reset"));
       }
       card.append(box);
@@ -486,7 +585,7 @@ $("finish").onclick=()=>{
   film.pause();
   if(clip.done)return save({action:"reopen"});
   if(unfinished()||locked()||editing||!canEdit())return;
-  text("summary","כל הסימונים נבדקו ואין חפיפות שטרם הוכרעו. לסיים את הבדיקה?");
+  text("summary","כל הסימונים נבדקו ואין חפיפות או סתירות שטרם הוכרעו. לסיים את הבדיקה?");
   $("confirm").showModal();
 };
 $("keep").onclick=()=>$("confirm").close();
@@ -521,7 +620,7 @@ async function save(change){
 $("retry").onclick=()=>save();
 window.addEventListener("online",()=>{if(unsaved&&!$("retry").hidden)save();});
 window.addEventListener("keydown",e=>{
-  if(!clip||$("confirm").open||e.target.matches("input,select,textarea")||e.ctrlKey||e.altKey||e.metaKey)return;
+  if(!clip||$("confirm").open||reasonDialog.open||e.target.matches("input,select,textarea")||e.ctrlKey||e.altKey||e.metaKey)return;
   if(e.code==="Space"&&!e.target.matches("button")){e.preventDefault();play();}
   if(["ArrowRight","ArrowLeft"].includes(e.key)){e.preventDefault();step(e.key==="ArrowRight"?1:-1);}
   if(editing&&!locked()&&e.code==="KeyI")mark("start");

@@ -106,6 +106,7 @@
               <button id="showPending">סימונים לבדיקה</button>
               <button id="showPairs">בדיקת חפיפות</button>
             </div>
+            <button type="button" id="showContradiction" hidden>בדיקת סתירה בין דחייה לאירוע שאושר</button>
           </div>
           <button id="finish" aria-describedby="blockers">סיום בדיקת הסרטון</button>
           <span id="readOnly" hidden>צפייה בלבד · לעריכה לחצו על ״הפעלת עריכה״</span>
@@ -113,6 +114,21 @@
       </div>
     </section>
   </main>
+  <dialog id="reasonDialog" aria-labelledby="reasonTitle">
+    <form id="reasonForm">
+      <h2 id="reasonTitle">סיבת הדחייה</h2>
+      <div id="rejectRows"></div>
+      <div id="keepSummary" hidden></div>
+      <fieldset id="reasonOptions">
+        <legend>מדוע הסימון נדחה?</legend>
+      </fieldset>
+      <p id="reasonNote"></p>
+      <div class="row">
+        <button class="primary" type="submit" id="saveReason" disabled>שמירת הדחייה</button>
+        <button type="button" id="cancelReason">ביטול</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="confirm">
     <h2>סיום בדיקת הסרטון</h2>
     <p id="summary"></p><p>אפשר לפתוח את הבדיקה מחדש בכל עת.</p>

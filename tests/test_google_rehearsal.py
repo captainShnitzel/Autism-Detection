@@ -229,7 +229,7 @@ class RehearsalFlow(unittest.IsolatedAsyncioTestCase):
             path = "/videos/"+self.cid
             csrf = (await client.get("/session")).json()["csrf"]
             headers = {"origin":ORIGIN,"x-review-csrf":csrf}
-            payload = dict(revision=0,requestId=str(uuid.uuid4()),change=dict(action="reject",id="P01"))
+            payload = dict(revision=0,requestId=str(uuid.uuid4()),change=dict(action="reject",id="P01",reason="no_event"))
             self.assertEqual((await client.post(path,json=payload,headers=headers)).status_code,200)
             self.assertNotIn("read back",output.getvalue())
             state = (await client.get(path)).json()
@@ -309,7 +309,7 @@ class RehearsalFlow(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("additionalReviews",state)
             self.assertFalse((await client.get("/videos")).json()[0]["done"])
             self.assertTrue((await client.get(path,headers=target("clinician"))).json()["done"])
-        reject = command(0,"reject")
+        reject = command(0,"reject",reason="no_event")
         for _ in range(2):
             saved = await supervisor.post(path,json=reject)
             self.assertEqual(saved.json()["revision"],1)
@@ -331,7 +331,7 @@ class RehearsalFlow(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await supervisor.post(path,json=change,headers=headers)).status_code,200)
         self.assertEqual((await clinician.post(path,json=command(2,"reopen"))).status_code,409)
         self.assertEqual((await supervisor.post(path,json=reject,headers=headers)).status_code,409)
-        self.assertEqual((await supervisor.post(path,json=command(3,"reject"),headers=headers)).status_code,200)
+        self.assertEqual((await supervisor.post(path,json=command(3,"reject",reason="wrong_timing"),headers=headers)).status_code,200)
         self.assertEqual((await clinician.get(path)).json()["decisions"]["P01"]["action"],"reject")
         self.assertEqual((await supervisor.get(path)).json()["revision"],1)
         with self.db.db() as db:

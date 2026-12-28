@@ -84,7 +84,7 @@ class Adjudication(unittest.TestCase):
         self.assertEqual(self.live()["humanEvents"], [])
         self.assertFalse(self.live()["done"])
         self.assertEqual(self.db.get(self.key)["revision"], 2)
-        self.change("resolve", "A01", other="P01", keep="P01")
+        self.change("resolve", "A01", other="P01", keep="P01", reason="duplicate")
         self.assertEqual(self.markers(), [])
         self.change("finish")
         self.assertEqual(self.markers()[0]["events"][0]["sourceIds"], ["P01"])
@@ -101,7 +101,7 @@ class Adjudication(unittest.TestCase):
         self.assertEqual(self.live()["manual"], [])
         self.assertEqual(self.live()["dismissedManual"][0]["id"], manual)
         self.assertEqual(self.change("restore", manual)["overlapCount"], 1)
-        self.change("resolve", manual, other="A01", keep=manual)
+        self.change("resolve", manual, other="A01", keep=manual, reason="duplicate")
         self.change("finish")
         self.assertEqual(self.markers()[0]["events"][0]["sourceIds"], [manual])
         self.assertNotIn("reviewer", self.db.markers.read_text())
@@ -163,7 +163,7 @@ class Adjudication(unittest.TestCase):
 
     def test_no_pairing_outside_intersection_or_after_rejection(self):
         self.queue(mark("P01"), mark("P02", start=200, end=300), mark("A01", "gaze"))
-        self.change("reject", "A01")
+        self.change("reject", "A01", reason="duplicate")
         for name, keep in [("P01", "both"), ("P02", "P01"), ("A01", "both"), ("X", "P01")]:
             with self.assertRaises(ProjectError):
                 self.change("resolve", "P01", other=name, keep=keep)
@@ -185,7 +185,7 @@ class Adjudication(unittest.TestCase):
             self.assertFalse(self.db.get(self.key)["done"])
             self.assertFalse(self.live()["done"])
             self.assertFalse(self.markers())
-        self.change("reject", "A01")
+        self.change("reject", "A01", reason="duplicate")
         self.change("finish")
         self.assertTrue(self.live()["readyForUse"])
 
@@ -196,7 +196,7 @@ class Adjudication(unittest.TestCase):
         self.assertFalse(self.markers())
         self.assertFalse(self.db.get(self.key)["confirmedPairs"])
         self.assertFalse(self.live()["additionalReviews"]["owner"]["readyForUse"])
-        self.change("resolve", "A01", other="P01", keep="A01")
+        self.change("resolve", "A01", other="P01", keep="A01", reason="no_event")
         self.change("finish")
         self.assertEqual(len(self.markers()[0]["events"]), 1)
         self.assertEqual(len(self.live()["additionalReviews"]["owner"]["humanEvents"]), 2)

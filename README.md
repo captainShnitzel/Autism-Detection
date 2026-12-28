@@ -1,6 +1,8 @@
-# Gaze Review 0.3.6 · Clinician review
+# Gaze Review 0.3.7 · Clinician review
 
-**Review before using markers.** The Hebrew editor saves drafts and shows pending suggestions and overlapping annotations. Finish becomes available once the reviewer has decided every suggestion and resolved every overlap. Only completed, active clinician reviews contribute to `%LOCALAPPDATA%\Gaze Review\clinician\validated-markers.json`. See [how to resolve overlaps](CLINICIAN.md#resolving-overlaps).
+**Review before using examples.** The Hebrew editor asks for a reason when the reviewer rejects a prediction. Only an explicit finding that the event never happened can create a negative example. The reviewer must address every suggestion, [resolve overlaps](CLINICIAN.md#resolving-overlaps) and clear contradictory decisions before finishing.
+
+Only active, finished primary clinician reviews supply the three private exports in `%LOCALAPPDATA%\Gaze Review\clinician`. Use `validated-markers.json` for positive events, `validated-negatives.json` for confirmed false positives and `validated-corrections.json` for linked edits. See [rejection reasons](CLINICIAN.md#rejection-reasons) and [export details](CLINICIAN.md#saved-results-and-recovery). The detector stays unchanged until a separate training or development step uses these examples.
 
 **Add all demos in one pass.** Start **Run-Gaze-Review.cmd** and choose **Batch queue** in the top bar. Load the combined AI annotations JSON once. Use **Find originals** or **Choose folder** for missing recordings. Check the selected demos and click **Add all missing**. Existing and withdrawn entries are protected. See [batch queue instructions](CLINICIAN.md#batch-queue).
 
@@ -20,8 +22,8 @@ Save your edits and stop any public route, review service and analysis app befor
 
 ```powershell
 git fetch origin
-git worktree add --track -b gaze-v0.3.6-clinician ..\Gaze-Review-0.3.6 origin/gaze-v0.3.6-clinician
-..\Gaze-Review-0.3.6\Use-Existing-Setup.cmd
+git worktree add --track -b gaze-v0.3.7-clinician ..\Gaze-Review-0.3.7 origin/gaze-v0.3.7-clinician
+..\Gaze-Review-0.3.7\Use-Existing-Setup.cmd
 ```
 
 The helper links existing model and environment directories with Windows junctions and starts the new copy. Keep the original directory. Both installations use the same default local data directory. For subsequent launches use **Run-Gaze-Review.cmd** in the new directory. Use **Start-Clinician.cmd** there to open the separate review service. For a fresh setup, run the launchers directly.

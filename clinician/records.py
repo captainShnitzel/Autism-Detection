@@ -12,12 +12,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from projects import ProjectError
-from .adjudication import blocked, decide_overlap, forget_pairs, issues
+from .adjudication import blocked, decide_overlap, forget_pairs, issues, rejection
+from .examples import TIMING_FIELDS, correction_examples, negative_examples
 
 KEYS = ("gaze", "away", "smile", "reach", "au12", "au6", "gesture",
         "caregiverReach", "synchrony", "smileReview")
 STATUSES = {"A": ("Visible", "Likely", "Absent", "Unclear"), "P": ("Marked", "Possible")}
-RELEASE = "0.3.6"
+RELEASE = "0.3.7"
 PRIMARY = "clinician"
 FULL_ROLES = ("supervisor", "owner")
 REVIEW_FIELDS = ("revision", "manual", "decisions", "done", "updated", "reviewer",
@@ -74,8 +75,7 @@ def freeze(data, project_id):
         if source == "A":
             check(isinstance(r.get("original"), str) and 0 < len(r["original"]) <= 200)
             item["original"] = r["original"]
-        for k in ("peakMs", "gapStartMs", "gapEndMs", "observedStartMs", "observedEndMs",
-                  "unobservedMs", "inferredMs"):
+        for k in TIMING_FIELDS:
             if r.get(k) is not None:
                 check(type(r[k]) in (int, float) and 0 <= r[k] <= duration+150)
                 item[k] = r[k]
@@ -119,6 +119,8 @@ def resolved(body):
 def apply(body, change):
     check(isinstance(change,dict))
     action, target = change.get("action"), change.get("id")
+    check("reason" not in change or action in ("reject", "resolve"),
+          "Reasons apply only to rejected suggestions.")
     if action == "reopen":
         check(body["done"])
         body["done"] = False
@@ -128,6 +130,7 @@ def apply(body, change):
         report = issues(body)
         check(not report["pendingIds"], "Unreviewed suggestions remain.")
         check(not report["overlapCount"], "Resolve every overlap before finishing.")
+        check(not report["negativeConflicts"], "A no-event decision conflicts with a confirmed event.")
         body["done"] = True
         return
     if action == "resolve":
@@ -165,6 +168,8 @@ def apply(body, change):
             decisions.pop(name,None)
         return
     decision = {"action":action}
+    if action == "reject":
+        decision = rejection(body, ids, change.get("reason"), kept=decisions.get(target, {}).get("keptId"))
     if action == "edit":
         decision["event"] = interval(change.get("event"),body["durationMs"])
         other = change.get("also")
@@ -215,6 +220,8 @@ class Store:
         self.root.mkdir(exist_ok=True,parents=True)
         self.live = self.root/"reviews.json"
         self.markers = self.root/"validated-markers.json"
+        self.negatives = self.root/"validated-negatives.json"
+        self.corrections = self.root/"validated-corrections.json"
         with self.db() as db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS clips(
@@ -249,7 +256,7 @@ class Store:
         # Commit the audit record first. A fresh DB lock serializes concurrent writers
         # across both processes, even if a Windows file viewer temporarily blocks replace.
         with self.db(True) as db:
-            videos, validated = [], []
+            videos, validated, negatives, corrections = [], [], [], []
             for r in db.execute("SELECT body,enabled FROM clips ORDER BY rowid"):
                 body = json.loads(r["body"])
                 frames = body.pop("frames")
@@ -261,6 +268,12 @@ class Store:
                     item = {k: video[k] for k in ("id", "alias", "durationMs", "sourceFrameCount",
                                                   "detector", "aiRevision", "revision")}
                     validated.append(dict(item, events=video["humanEvents"]))
+                    rejected = negative_examples(body)
+                    edits = correction_examples(body, video["humanEvents"])
+                    if rejected:
+                        negatives.append(dict(item, examples=rejected))
+                    if edits:
+                        corrections.append(dict(item, examples=edits))
                 for review in db.execute("SELECT role,progress FROM review_sets WHERE clip=? ORDER BY role",
                                          (body["id"],)):
                     progress = json.loads(review["progress"])
@@ -271,9 +284,13 @@ class Store:
                         progress, **review_export(state, enabled, False))
                 videos.append(video)
             units = "milliseconds, [startMs,endMs), null endMs means a point"
-            atomic(self.markers, dict(schema="gaze-validated-markers/1", release=RELEASE,
-                                      units=units, review=PRIMARY, videos=validated))
-            atomic(self.live, dict(schema="gaze-clinician/1", release=RELEASE, units=units, videos=videos))
+            # Consumers can detect an interrupted multi-file refresh by comparing snapshot IDs.
+            meta = dict(release=RELEASE, units=units, snapshotId=uuid.uuid4().hex)
+            for path, schema, clips in ((self.negatives, "gaze-validated-negatives/1", negatives),
+                                        (self.corrections, "gaze-validated-corrections/1", corrections),
+                                        (self.markers, "gaze-validated-markers/1", validated)):
+                atomic(path, dict(meta, schema=schema, review=PRIMARY, videos=clips))
+            atomic(self.live, dict(meta, schema="gaze-clinician/1", videos=videos))
 
     def queue(self, frozen, media, *, missing_only=False):
         clip = frozen["id"]
