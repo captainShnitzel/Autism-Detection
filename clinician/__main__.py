@@ -178,6 +178,8 @@ def host(root,remote,synthetic,config=None,*,owner_only=False):
             if not self.started:
                 return
             print("\nSynthetic test only." if synthetic else "\nLive decisions: "+str(root/"reviews.json"))
+            if not synthetic:
+                print("Approved markers:", root/"validated-markers.json")
             if remote:
                 if progress:
                     print("First check tailscale serve status and tailscale funnel status.")

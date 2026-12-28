@@ -12,14 +12,16 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from projects import ProjectError
+from .adjudication import blocked, decide_overlap, forget_pairs, issues
 
 KEYS = ("gaze", "away", "smile", "reach", "au12", "au6", "gesture",
         "caregiverReach", "synchrony", "smileReview")
 STATUSES = {"A": ("Visible", "Likely", "Absent", "Unclear"), "P": ("Marked", "Possible")}
-RELEASE = "0.3.5"
+RELEASE = "0.3.6"
 PRIMARY = "clinician"
 FULL_ROLES = ("supervisor", "owner")
-REVIEW_FIELDS = ("revision", "manual", "decisions", "done", "updated", "reviewer")
+REVIEW_FIELDS = ("revision", "manual", "decisions", "done", "updated", "reviewer",
+                 "confirmedPairs", "dismissedManual")
 
 
 def check(ok, message="Invalid review data.", status=400):
@@ -94,10 +96,6 @@ def freeze(data, project_id):
     return result
 
 
-def pending(body):
-    return [e["id"] for e in body["records"] if e["id"] not in body["decisions"]]
-
-
 def resolved(body):
     """Only explicit positive human decisions count. Keep a link to every source."""
     events = {}
@@ -127,8 +125,13 @@ def apply(body, change):
         return
     check(not body["done"], "Reopen the review before editing.", 409)
     if action == "finish":
-        check(not pending(body) or change.get("allowPending") is True, "Unreviewed suggestions remain.")
+        report = issues(body)
+        check(not report["pendingIds"], "Unreviewed suggestions remain.")
+        check(not report["overlapCount"], "Resolve every overlap before finishing.")
         body["done"] = True
+        return
+    if action == "resolve":
+        decide_overlap(body, change)
         return
     if action == "add":
         body["manual"].append(dict(interval(change.get("event"),body["durationMs"]),
@@ -136,8 +139,16 @@ def apply(body, change):
         return
     check(isinstance(target,str))
     if target.startswith("H"):
+        if action == "restore":
+            removed = body.get("dismissedManual", [])
+            row = next((r for r in removed if r["id"] == target), None)
+            check(row is not None)
+            removed.remove(row)
+            body["manual"].append(row)
+            return
         row = next((r for r in body["manual"] if r["id"] == target), None)
         check(row is not None and action in ("edit","remove"))
+        forget_pairs(body, {target})
         if action == "remove":
             body["manual"].remove(row)
         else:
@@ -149,6 +160,7 @@ def apply(body, change):
     # Changing a paired annotation changes the single clinician event. Reset splits it.
     ids = decisions.get(target,{}).get("pair",[target])
     if action == "reset":
+        forget_pairs(body, set(ids))
         for name in ids:
             decisions.pop(name,None)
         return
@@ -164,6 +176,7 @@ def apply(body, change):
     if len(ids)>1:
         check(action != "accept", "Reset a paired correction before accepting original times.")
         decision["pair"] = ids
+    forget_pairs(body, set(ids))
     for name in ids:
         decisions[name] = decision
 
@@ -188,11 +201,20 @@ def atomic(path, data):
         Path(temp.name).unlink(missing_ok=True)
 
 
+def review_export(body, enabled, primary):
+    """Never expose draft intervals as finished human evidence."""
+    report = issues(body)
+    done = body["done"] and not blocked(report)
+    return dict(report, done=done, readyForUse=bool(enabled and primary and done),
+                humanEvents=resolved(body) if done and enabled else [])
+
+
 class Store:
     def __init__(self, root):
         self.root = Path(root)
         self.root.mkdir(exist_ok=True,parents=True)
         self.live = self.root/"reviews.json"
+        self.markers = self.root/"validated-markers.json"
         with self.db() as db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS clips(
@@ -227,22 +249,31 @@ class Store:
         # Commit the audit record first. A fresh DB lock serializes concurrent writers
         # across both processes, even if a Windows file viewer temporarily blocks replace.
         with self.db(True) as db:
-            videos = []
+            videos, validated = [], []
             for r in db.execute("SELECT body,enabled FROM clips ORDER BY rowid"):
                 body = json.loads(r["body"])
                 frames = body.pop("frames")
-                video = dict(body,enabled=bool(r["enabled"]),sourceFrameCount=len(frames),
-                             pendingIds=pending(body),humanEvents=resolved(body))
+                enabled = bool(r["enabled"])
+                video = dict(body, enabled=enabled, sourceFrameCount=len(frames),
+                             **review_export(body, enabled, True))
+                if video["readyForUse"]:
+                    # One reviewed set per active clip. No drafts, other roles, paths or account IDs.
+                    item = {k: video[k] for k in ("id", "alias", "durationMs", "sourceFrameCount",
+                                                  "detector", "aiRevision", "revision")}
+                    validated.append(dict(item, events=video["humanEvents"]))
                 for review in db.execute("SELECT role,progress FROM review_sets WHERE clip=? ORDER BY role",
                                          (body["id"],)):
                     progress = json.loads(review["progress"])
                     state = {**body, **progress}
-                    video.setdefault("additionalReviews",{})[review["role"]] = dict(
-                        progress,pendingIds=pending(state),humanEvents=resolved(state))
+                    # Legacy secondary reviews have no pair confirmations of their own.
+                    state["confirmedPairs"] = progress.get("confirmedPairs", [])
+                    video.setdefault("additionalReviews", {})[review["role"]] = dict(
+                        progress, **review_export(state, enabled, False))
                 videos.append(video)
-            atomic(self.live,dict(schema="gaze-clinician/1", release=RELEASE,
-                                 units="milliseconds, [startMs,endMs), null endMs means a point",
-                                 videos=videos))
+            units = "milliseconds, [startMs,endMs), null endMs means a point"
+            atomic(self.markers, dict(schema="gaze-validated-markers/1", release=RELEASE,
+                                      units=units, review=PRIMARY, videos=validated))
+            atomic(self.live, dict(schema="gaze-clinician/1", release=RELEASE, units=units, videos=videos))
 
     def queue(self, frozen, media, *, missing_only=False):
         clip = frozen["id"]
@@ -290,6 +321,12 @@ class Store:
                 body.pop(k,None)
             body.update(json.loads(row["progress"]) if row["progress"] else
                         dict(revision=0,manual=[],decisions={},done=False,updated=None))
+        body.setdefault("confirmedPairs", [])
+        body.setdefault("dismissedManual", [])
+        # Older releases allowed completion with pending rows or unresolved overlaps.
+        # Present those as editable drafts without discarding any decisions.
+        if body["done"] and blocked(issues(body)):
+            body["done"] = False
         return body
 
     def listing(self, role=PRIMARY):
@@ -308,7 +345,8 @@ class Store:
 
     def get(self, clip, role=PRIMARY):
         with self.db() as db:
-            return self.state(self.read(db,clip,role),role)
+            body = self.state(self.read(db,clip,role),role)
+            return dict(body, **issues(body))
 
     def media(self, clip):
         with self.db() as db:
@@ -345,4 +383,4 @@ class Store:
                            (clip,key,body["revision"],reviewer,body["updated"],payload))
                 db.execute("INSERT INTO review_roles VALUES(?,?,?,?)",(clip,key,role,actor))
         self.export()
-        return body
+        return dict(body, **issues(body))

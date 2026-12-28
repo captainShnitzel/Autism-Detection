@@ -1,4 +1,6 @@
-# Gaze Review 0.3.5 · Clinician review
+# Gaze Review 0.3.6 · Clinician review
+
+**Review before using markers.** The Hebrew editor saves drafts and shows pending suggestions and overlapping annotations. Finish becomes available once the reviewer has decided every suggestion and resolved every overlap. Only completed, active clinician reviews contribute to `%LOCALAPPDATA%\Gaze Review\clinician\validated-markers.json`. See [how to resolve overlaps](CLINICIAN.md#resolving-overlaps).
 
 **Add all demos in one pass.** Start **Run-Gaze-Review.cmd** and choose **Batch queue** in the top bar. Load the combined AI annotations JSON once. Use **Find originals** or **Choose folder** for missing recordings. Check the selected demos and click **Add all missing**. Existing and withdrawn entries are protected. See [batch queue instructions](CLINICIAN.md#batch-queue).
 
@@ -14,12 +16,12 @@ Side-view analysis now processes independent face model calls concurrently and r
 
 ## Upgrade from a previous local clinician installation
 
-Close the analysis app. In PowerShell, run these commands from the previous Gaze Review worktree. They create a sibling worktree and preserve your staged and unstaged files.
+Save your edits and stop any public route, review service and analysis app before upgrading. In PowerShell, run these commands from the previous Gaze Review worktree. They create a sibling worktree and preserve your staged and unstaged files.
 
 ```powershell
 git fetch origin
-git worktree add --track -b gaze-v0.3.5-clinician ..\Gaze-Review-0.3.5 origin/gaze-v0.3.5-clinician
-..\Gaze-Review-0.3.5\Use-Existing-Setup.cmd
+git worktree add --track -b gaze-v0.3.6-clinician ..\Gaze-Review-0.3.6 origin/gaze-v0.3.6-clinician
+..\Gaze-Review-0.3.6\Use-Existing-Setup.cmd
 ```
 
 The helper links existing model and environment directories with Windows junctions and starts the new copy. Keep the original directory. Both installations use the same default local data directory. For subsequent launches use **Run-Gaze-Review.cmd** in the new directory. Use **Start-Clinician.cmd** there to open the separate review service. For a fresh setup, run the launchers directly.

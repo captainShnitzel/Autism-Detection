@@ -23,7 +23,7 @@ for(const [key,name] of Object.entries(names)) $("measure").add(new Option(name,
 function warn(message="",retry=false,reload=false) {
   show("warning",!!message);text("message",message);show("retry",retry);show("reload",reload);
 }
-function status(value,error=false){text("saved",value);$("saved").dataset.error=String(error);}
+function status(value,error=false){text("saved",value);$("saved").dataset.draft="false";$("saved").dataset.error=String(error);}
 function locked(){return !!(busy||unsaved||loading);}
 function controls(){
   const hold=locked();
@@ -32,7 +32,9 @@ function controls(){
   $("prev").disabled=menu.disabled||menu.selectedIndex<=0;
   $("next").disabled=menu.disabled||menu.selectedIndex>=clips.length-1;
   $("add").disabled=hold||!!editing||!!clip?.done;
-  for(const key of ["commit","cancel","finish","logout","complete"]) $(key).disabled=hold;
+  for(const key of ["commit","cancel","logout","showPending","showPairs","backToList","both","previousPair","nextPair"])
+    $(key).disabled=hold;
+  $("finish").disabled=$("complete").disabled=hold||!canEdit()||!!editing||unfinished();
   for(const b of document.querySelectorAll(".actions button")) b.disabled=hold;
   $("editForm").inert=hold;
 }
@@ -140,7 +142,7 @@ async function openClip(id){
       if(saved>0 && saved<clip.durationMs-100)film.currentTime=saved/1000;
     };
     film.src="/media/"+id;
-    tab="all";$("filter").value="";$("list").scrollTop=0;render();status("✓ נשמר");
+    pairIndex=-1;tab="all";$("filter").value="";$("list").scrollTop=0;render();savedStatus();
   }catch{
     if(clip)menu.value=clip.id;
     status("לא נטען",true);warn("הסרטון אינו זמין כרגע. יש לטעון מחדש.",false,true);
@@ -180,8 +182,130 @@ function rows(){
   return [...clip.records.map(r=>{
     const d=decisions[r.id];
     return {...r,...d?.event,raw:r,action:d?.action,pair:d?.pair};
-  }),...clip.manual.map(r=>({...r,source:"H",action:"add"}))].sort((a,b)=>a.startMs-b.startMs);
+  }),...clip.manual.map(r=>({...r,source:"H",action:"add"})),
+    ...clip.dismissedManual.map(r=>({...r,source:"H",action:"reject"}))].sort((a,b)=>a.startMs-b.startMs);
 }
+// The server returns all counts and the next window of unresolved pairs.
+// Only the editor preview uses uncommitted browser input.
+let pairIndex=-1;
+function unfinished(){
+  return !clip || !!(clip.pendingIds.length || clip.overlapCount);
+}
+function savedStatus(){
+  status(clip.done?"✓ הבדיקה הושלמה":"✓ טיוטה נשמרה");
+  $("saved").dataset.draft=String(!clip.done);
+}
+function previewWarnings(){
+  if(!editing)return;
+  const startMs=Math.round($("start").valueAsNumber*1000);
+  const point=$("instant").checked, end=point?startMs+1:Math.round($("end").valueAsNumber*1000);
+  const valid=Number.isFinite(startMs)&&Number.isFinite(end)&&startMs>=0&&end>startMs&&end<=clip.durationMs;
+  const exclude=new Set([editing.id,...(editing.pair||[]),$("also").value]);
+  const pending=clip.pendingIds.filter(id=>!exclude.has(id)).length;
+  const hits=valid?rows().filter(r=>r.action!=="reject"&&!exclude.has(r.id)&&
+    (!r.pair||r.pair[0]===r.id)&&r.startMs<end&&startMs<(r.endMs??r.startMs+1)):[];
+  const warnings=[];
+  if(hits.length){
+    const labels=hits.slice(0,3).map(r=>names[r.key]+" ("+(r.source==="H"?"ידני":r.id)+")");
+    warnings.push("חפיפות עם הסימון הזה ("+hits.length+") — "+labels.join(" · ")+(hits.length>3?"…":""));
+  }
+  if(clip.overlapCount>clip.overlaps.length || clip.overlaps.some(ids=>ids.every(id=>!exclude.has(id))))
+    warnings.push("יש חפיפות נוספות לבדיקה בסרטון.");
+  if(pending)warnings.push("סימונים שעדיין ממתינים להחלטה — "+pending);
+  if(warnings.length)warnings.push("אפשר לשמור טיוטה ולהמשיך בבדיקה. הסיום יתאפשר רק לאחר הכרעה בכל הסימונים והחפיפות.");
+  text("draftHint",warnings.join("\n"));
+  show("draftHint",!!warnings.length);
+}
+function sourceLabel(r){
+  const code=r.source==="H"?"":(r.pair?.join(" + ")||r.id);
+  return r.action==="edit"?"תיקון ידני · "+code:sources[r.source]+(code?" · "+code:"");
+}
+function describeChoice(r){
+  const note=r.action!=="edit"&&states[r.status]?" ("+states[r.status]+")":"";
+  return sourceLabel(r)+" — "+names[r.key]+note+" · "+span(r);
+}
+function resolvePair(a,b,keep){
+  if(locked()||!canEdit()||clip.done)return;
+  const kept=keep===a.id?a:b, dropped=kept===a?b:a;
+  const question=keep==="both"
+    ?"לאשר במפורש ששני הסימונים נכונים באותו זמן?\n"+describeChoice(a)+"\n"+describeChoice(b)
+    :"לשמור רק את הסימון הזה?\n"+describeChoice(kept)+"\n\nהסימון הבא יידחה\n"+describeChoice(dropped);
+  if(confirm(question))save({action:"resolve",id:a.id,other:b.id,keep});
+}
+function renderChecks(all){
+  const count=clip.overlapCount, pending=clip.pendingIds.length;
+  const messages=[];
+  if(pending)messages.push("לבדיקה ("+pending+")");
+  if(count)messages.push("חפיפות ("+count+")");
+  text("blockers",messages.length?"הבדיקה טרם הושלמה · "+messages.join(" · "):"");
+  show("attention",messages.length>0);
+  show("showPairs",count>0);
+  show("showPending",pending>0);
+  if(!count)pairIndex=-1;
+  const open=pairIndex>=0;
+  show("pairs",open);show("list",!open);show("filters",!open);
+  $("pairRows").replaceChildren();
+  if(!open)return;
+  pairIndex=Math.min(pairIndex,clip.overlaps.length-1);
+  // Show clinical additions/corrections first, then AI, then program. No default choice.
+  const order=r=>r.source==="H"||r.action==="edit"?0:r.source==="A"?1:2;
+  const [a,b]=clip.overlaps[pairIndex].map(id=>all.find(r=>r.id===id)).sort((x,y)=>order(x)-order(y));
+  const different=a.key!==b.key;
+  text("pairTitle","חפיפה "+(pairIndex+1)+" מתוך "+count);
+  text("pairHint",different?"הסימונים מתארים מדדים שונים. אפשר לאשר את שניהם אם שניהם נכונים באותו זמן.":
+    "שני הסימונים מתארים את אותו מדד. בחרו אחד מהם, דחו את שניהם או תקנו את הזמנים.");
+  if(count>clip.overlaps.length)$("pairHint").append(" חפיפות נוספות יוצגו לאחר הכרעה בחפיפות המוצגות.");
+  for(const r of [a,b]){
+    const card=node("div"), info=node("div","source");
+    info.append(node("span","chip "+(r.action==="edit"?"H":r.source),sourceLabel(r)));
+    if(states[r.status]&&r.action!=="edit")info.append(node("span","",states[r.status]));
+    if(!r.action)info.append(node("span","","טרם נבדק"));
+    else if(r.action==="accept")info.append(node("b","verdict","אושר"));
+    const jump=node("button","jump title");
+    jump.append(node("span","",names[r.key]),node("span","clock",span(r)));
+    jump.onclick=()=>seek(r.startMs);
+    card.append(info,jump);
+    if(["Absent","Unclear"].includes(r.status)&&r.action!=="edit")
+      card.append(node("p","source","אישור הקביעה לא יוסיף אירוע חיובי."));
+    if(canEdit()){
+      const buttons=node("div","actions");
+      actions(buttons,"לשמור רק את זה",()=>resolvePair(a,b,r.id),"agree");
+      actions(buttons,"עריכה",()=>editor(r));
+      if(r.source!=="H")actions(buttons,"דחייה",()=>save({action:"reject",id:r.id}),"reject");
+      else actions(buttons,"מחיקה",()=>{if(confirm("למחוק את האירוע הידני?"))save({action:"remove",id:r.id});},"reject");
+      card.append(buttons);
+    }
+    $("pairRows").append(card);
+  }
+  show("both",different&&canEdit());
+  $("both").onclick=()=>resolvePair(a,b,"both");
+  show("pairNav",clip.overlaps.length>1);
+  show("previousPair",pairIndex>0);
+  show("nextPair",pairIndex+1<clip.overlaps.length);
+  $("pairs").scrollTop=0;
+}
+function seekPair(number){
+  const ids=clip.overlaps[number];
+  seek(Math.max(...rows().filter(r=>ids.includes(r.id)).map(r=>r.startMs)));
+}
+function reviewPair(number){
+  if(locked()||!clip.overlaps[number])return;
+  pairIndex=number;$("filter").value="";tab="all";render();
+  seekPair(number);
+  $("pairTitle").focus({preventScroll:true});
+  $("pairTitle").scrollIntoView({block:"nearest"});
+}
+function browse(filter){
+  if(locked())return;
+  pairIndex=-1;tab=filter;$("filter").value="";$("list").scrollTop=0;render();
+  $("list").querySelector("article")?.scrollIntoView({block:"nearest"});
+}
+$("showPairs").onclick=()=>reviewPair(0);
+$("showPending").onclick=()=>browse("pending");
+$("previousPair").onclick=()=>reviewPair(pairIndex-1);
+$("nextPair").onclick=()=>reviewPair(pairIndex+1);
+$("backToList").onclick=()=>browse("all");
+
 function seek(ms,pause=true){
   if(!clip)return;
   if(pause)film.pause();
@@ -261,10 +385,11 @@ function timeline(all){
 }
 function render(){
   const all=rows(), count=Object.keys(clip.decisions).length, list=$("list"), old=list.scrollTop;
+  const confirmed=new Set(clip.confirmedPairs.flat());
   $("team").dataset.mode=editOther?"edit":target===own?"own":"view";
   show("enableEdit",target!==own);
   text("enableEdit",editOther?"חזרה לצפייה":"הפעלת עריכה");
-  show("add",canEdit());show("finish",canEdit());show("readOnly",!canEdit());
+  show("add",canEdit()&&!clip.done);show("finish",canEdit());show("readOnly",!canEdit());
   text("progress",(clip.done?"הבדיקה הושלמה · ":"")+count+" מתוך "+clip.records.length+" נבדקו");
   text("finish",clip.done?"פתיחת הבדיקה מחדש":"סיום בדיקת הסרטון");
   menu.selectedOptions[0].textContent=fmt(clip)+(clip.done?"  ✓":"");
@@ -284,8 +409,9 @@ function render(){
     jump.onclick=()=>seek(r.startMs);
     const info=node("div","source");
     info.append(node("span","chip "+r.source,sources[r.source]+(r.source==="H"?"":" · "+r.id)));
-    if(states[r.status])info.append(node("span","",states[r.status]));
+    if(states[r.status]&&r.action!=="edit")info.append(node("span","",states[r.status]));
     if(r.action)info.append(node("b","verdict",verdicts[r.action]+(r.pair?" · אוחד עם "+r.pair.find(x=>x!==r.id):"")));
+    if(confirmed.has(r.pair?.[0]??r.id))info.append(node("span","verdict","חפיפה אושרה"));
     card.append(jump,info);
     if(r.action==="edit"){
       const original=node("button","clock","מקור · "+names[r.raw.key]+"  "+span(r.raw));
@@ -296,7 +422,8 @@ function render(){
       const send=action=>save({action,id:r.id});
       if(!r.action)actions(box,["Absent","Unclear"].includes(r.status)?"אישור הממצא":"✓ אישור",()=>send("accept"),"agree");
       if(r.action!=="reject")actions(box,"עריכה",()=>editor(r));
-      if(r.source==="H")actions(box,"מחיקה",()=>{if(confirm("למחוק את האירוע הידני?"))send("remove");},"reject");
+      if(r.source==="H"&&r.action==="reject")actions(box,"החזרת סימון",()=>send("restore"));
+      else if(r.source==="H")actions(box,"מחיקה",()=>{if(confirm("למחוק את האירוע הידני?"))send("remove");},"reject");
       else{
         if(r.action!=="reject")actions(box,"דחייה",()=>send("reject"),"reject");
         if(r.action)actions(box,r.pair?"ביטול האיחוד":"ביטול החלטה",()=>send("reset"));
@@ -306,7 +433,7 @@ function render(){
     list.append(card);activeRows.push([card,r]);
   }
   if(!list.childElementCount)list.append(node("div","empty",tab==="pending"?"אין סימונים נוספים לבדיקה":"אין סימונים בתצוגה זו"));
-  list.scrollTop=old;timeline(all);controls();syncTime();
+  list.scrollTop=old;renderChecks(all);timeline(all);controls();syncTime();
 }
 $("tabs").onclick=ev=>{if(ev.target.dataset.filter){tab=ev.target.dataset.filter;$("list").scrollTop=0;render();}};
 $("filter").onchange=()=>{$("list").scrollTop=0;render();};
@@ -327,20 +454,24 @@ function editor(r=null){
     for(const x of related)$("also").add(new Option(sources[x.source]+" "+x.id+" · "+span(x),x.id));
   }
   show("linkLabel",$("also").options.length>1);
-  text("formError","");show("browse",false);show("editor");togglePoint();controls();
+  text("formError","");show("browse",false);show("editor");togglePoint();controls();previewWarnings();
+  $("editor").scrollTop=0;
+  $("editor").scrollIntoView({block:"nearest"});
 }
 function togglePoint(){
   $("end").disabled=$("instant").checked;
   $("markEnd").disabled=$("instant").checked;
 }
-$("instant").onchange=togglePoint;
+$("editForm").oninput=previewWarnings;
+$("instant").onchange=()=>{togglePoint();previewWarnings();};
+$("also").onchange=previewWarnings;
 $("add").onclick=()=>editor();
 function closeEdit(){
   editing=null;show("editor",false);show("browse");controls();
 }
 $("cancel").onclick=closeEdit;
 function mark(field) {
-  film.pause();$(field).value=sec(now());text("formError","");
+  film.pause();$(field).value=sec(now());text("formError","");previewWarnings();
 }
 $("markStart").onclick=()=>mark("start");$("markEnd").onclick=()=>mark("end");
 $("editForm").onsubmit=ev=>{
@@ -354,12 +485,12 @@ $("editForm").onsubmit=ev=>{
 $("finish").onclick=()=>{
   film.pause();
   if(clip.done)return save({action:"reopen"});
-  const n=clip.records.length-Object.keys(clip.decisions).length;
-  text("summary",n?n+" סימונים טרם נבדקו. הם יישארו ללא הכרעה ולא ייכללו באירועים המאושרים.":"כל הסימונים נבדקו. השינויים נשמרו.");
+  if(unfinished()||locked()||editing||!canEdit())return;
+  text("summary","כל הסימונים נבדקו ואין חפיפות שטרם הוכרעו. לסיים את הבדיקה?");
   $("confirm").showModal();
 };
 $("keep").onclick=()=>$("confirm").close();
-$("complete").onclick=()=>{$("confirm").close();save({action:"finish",allowPending:true});};
+$("complete").onclick=()=>{$("confirm").close();if(!unfinished())save({action:"finish"});};
 
 async function save(change){
   if(busy||loading||!clip||!canEdit())return;
@@ -370,11 +501,12 @@ async function save(change){
     const updated=await api("/videos/"+clip.id,unsaved);
     clip=updated;unsaved=null;
     if(editing)closeEdit();
-    if(intent.action==="add"||intent.action==="edit"){
+    if(["add","edit","finish","reopen"].includes(intent.action)){
       tab="all";$("filter").value="";
     }
-    status("✓ נשמר");render();
-    if(intent.event){
+    savedStatus();render();
+    if(pairIndex>=0)seekPair(pairIndex);
+    if(intent.event&&pairIndex<0){
       const item=activeRows.find(([,r])=>r.id===(intent.id||clip.manual.at(-1)?.id));
       if(item)$("list").scrollTop=Math.max(0,item[0].offsetTop-$("list").firstChild.offsetTop-30);
     }

@@ -8,7 +8,7 @@ from time import time
 from unittest.mock import patch
 
 from projects import ProjectError
-from clinician.records import Store,freeze
+from clinician.records import Store,freeze,resolved
 
 try:
     import httpx
@@ -68,13 +68,18 @@ class Decisions(Files,unittest.TestCase):
         event=dict(key="smile",startMs=140,endMs=520)
         self.write(0,"edit","P01",also="A01",event=event)
         first=self.live()
-        self.assertEqual(first["humanEvents"],[dict(event,durationMs=380,sourceIds=["A01","P01"])])
+        self.assertEqual(first["humanEvents"],[])
+        self.assertEqual(resolved(first),[dict(event,durationMs=380,sourceIds=["A01","P01"])])
         self.assertEqual(first["records"][0]["startMs"],120)
         self.assertEqual(first["pendingIds"],["A02","A03"])
         self.write(1,"reset","A01")
         self.assertEqual(self.live()["decisions"],{})
         self.write(2,"reject","P01")
         self.write(3,"accept","A01")
+        self.assertEqual(resolved(self.live())[0]["sourceIds"],["A01"])
+        self.write(4,"reject","A02")
+        self.write(5,"reject","A03")
+        self.write(6,"finish")
         self.assertEqual(self.live()["humanEvents"][0]["sourceIds"],["A01"])
         self.assertEqual(self.live()["decisions"]["P01"]["action"],"reject")
 
@@ -83,21 +88,26 @@ class Decisions(Files,unittest.TestCase):
         row=self.live()["manual"][0]
         self.assertIsNone(row["durationMs"])
         self.write(1,"edit",row["id"],event=dict(key="reach",startMs=3210,endMs=5000))
-        self.assertEqual(self.live()["humanEvents"][0]["durationMs"],1790)
+        self.assertEqual(resolved(self.live())[0]["durationMs"],1790)
+        self.assertEqual(self.live()["humanEvents"],[])
         self.write(2,"remove",row["id"])
         self.assertFalse(self.live()["humanEvents"])
         with self.assertRaises(ProjectError): self.write(3,"finish")
-        self.write(3,"finish",allowPending=True)
-        with self.assertRaises(ProjectError): self.write(4)
-        self.write(4,"reopen")
+        with self.assertRaises(ProjectError): self.write(3,"finish",allowPending=True)
+        for rev,name in enumerate(self.live()["pendingIds"],3):
+            self.write(rev,"reject",name)
+        self.write(7,"finish")
+        with self.assertRaises(ProjectError): self.write(8)
+        self.write(8,"reopen")
         self.assertFalse(self.live()["done"])
 
     def test_absence_and_unknown_are_not_positive(self):
         self.write(0,"accept","A02")
         self.write(1,"accept","A03")
-        self.assertEqual(self.live()["humanEvents"],[])
+        self.assertEqual(resolved(self.live()),[])
         self.write(2,"edit","A03",event=dict(startMs=40,endMs=90,key="away"))
-        self.assertEqual(self.live()["humanEvents"][0]["key"],"away")
+        self.assertEqual(resolved(self.live())[0]["key"],"away")
+        self.assertFalse(self.live()["readyForUse"])
 
     def test_stale_tab_or_duplicate_request(self):
         op=command()
@@ -157,7 +167,7 @@ class Web(Files,unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await client.post("/invite",json=invite)).status_code,200)
             self.assertEqual((await client.post("/invite",json=invite)).status_code,403)
             for path in ["/api/projects","/api/open","/project","/reviews.json","/api/analysis","/api/clinician",
-                         "/api/batch/inventory","/api/batch/queue","/batch.mjs","/media/"+"e"*64]:
+                         "/api/batch/inventory","/api/batch/queue","/batch.mjs","/validated-markers.json","/media/"+"e"*64]:
                 self.assertEqual((await client.get(path)).status_code,404)
             for path in ["/api/batch/find","/api/batch/link"]:
                 self.assertEqual((await client.post(path,json={})).status_code,404)
@@ -165,6 +175,9 @@ class Web(Files,unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await client.post(path,json=command())).status_code,403)
             client.headers["X-Review-CSRF"]=(await client.get("/session")).json()["csrf"]
             self.assertEqual((await client.post(path,json=command(),headers={"origin":"https://other.example"})).status_code,403)
+            blocked=await client.post(path,json=command(action="finish",allowPending=True))
+            self.assertEqual(blocked.status_code,400)
+            self.assertFalse(self.live()["done"])
             response=await client.post(path,json=command())
             self.assertEqual(response.status_code,200)
             self.assertNotIn("reviewer",response.json())

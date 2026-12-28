@@ -1,4 +1,4 @@
-# Gaze Review 0.3.5 | Clinician review on Windows
+# Gaze Review 0.3.6 | Clinician review on Windows
 
 This release adds a separate Hebrew player and editing service to the v0.2.31 annotation-review detector. The workstation is responsible for analysis, video preparation and saving. The reviewer uses a browser. No model runs on the reviewer's machine. Nothing is automatically published when the application is installed or started.
 
@@ -25,7 +25,7 @@ To remove supervisor access, stop Funnel and the server, rerun **10** with a das
 
 Double-click **Start-Local-Demo.cmd** on the workstation. This is option **1**. A browser opens on this computer with a generated clip and six sample findings. The first launch needs Python 3.12 and internet access for package installation. No Google account or public tunnel is required. Keep the terminal open.
 
-For a short walkthrough, jump to **P03** at 15.2 seconds. Reject **P02** with **דחייה**. Choose **הוספת אירוע**, enter a start and end time, and press **שמירת סימון**. Wait for **✓ נשמר**, refresh the same tab and check both changes. Ctrl+C stops the demo and discards the temporary data. The clip demonstrates the review workflow. It cannot establish detector accuracy.
+For a short walkthrough, jump to **P03** at 15.2 seconds. Reject **P02** with **דחייה**. Choose **הוספת אירוע**, enter a start and end time, and press **שמירת סימון**. Wait for **✓ טיוטה נשמרה**, refresh the same tab and check both changes. Ctrl+C stops the demo and discards the temporary data. The clip demonstrates the review workflow. It cannot establish detector accuracy.
 
 ## Rehearse Google sign-in
 
@@ -67,7 +67,7 @@ Stop the foreground Funnel first with Ctrl+C. Run `tailscale funnel status` and 
 3. For **Locate original**, click **Find originals** to search `C:\GazeData\Videos` or **Choose folder** to search another folder. Subfolders are included. Matching uses file contents, so names may change. A re-encoded copy requires matching annotations. Searching leaves projects and assignments unchanged.
 4. Check the selected demos. Click **Add all missing** or clear individual checkboxes and use **Add selected**. Confirm the numbers. **Each successful addition becomes available to approved reviewers during a live session.** Only include recordings approved for that audience.
 5. Keep the analysis tab open. The app opens recordings in order using **Near camera** and recommended settings. This clears temporary calibration windows. It reconnects moved files, reuses compatible measurements, runs missing analysis, checks duration and frame count, and prepares playback locally. If optional scene models are absent, the table flags recordings that used standard analysis. A failed required check leaves that recording out of the queue.
-6. Check the result for each demo. **Stop after this demo** keeps completed additions. You can run the batch again to finish the rest. When you return to the 0.3.5 clinician tab, the list updates without interrupting playback. If an edit is in progress or an older tab is open, save the edit and press **Ctrl+R**. Choose option **3** in **Start-Clinician.cmd** to open the real queue locally.
+6. Check the result for each demo. **Stop after this demo** keeps completed additions. You can run the batch again to finish the rest. When you return to the 0.3.6 clinician tab, the list updates without interrupting playback. If an edit is in progress or an older tab is open, save the edit and press **Ctrl+R**. Choose option **3** in **Start-Clinician.cmd** to open the real queue locally.
 
 **Already queued** and **Withdrawn** stay untouched, including all reviewer decisions. A conflicting demo number is blocked. For **Queued · check playback**, check the saved copy before trying the single-video workflow. Playback verification checks the saved path, size and modification time. A batch never replaces an existing snapshot or restores a withdrawn recording. Use **Refresh** to check for changes by another tab.
 
@@ -129,17 +129,34 @@ Use the video selector or arrows at the top to change clips. Blue marks come fro
 | הוספת אירוע | Add a missed event. Pause at the start, select the type, advance to the end and click סיום כאן. |
 | התחלה כאן / סיום כאן | Set either boundary from the player. Seconds with three decimal places can also be typed. Use I and O outside text fields. |
 | רגע בודד ללא משך | Mark an instant without inventing a duration. |
-| שמירת סימון | Commit the interval or point. Wait for נשמר. Unconfirmed form fields are drafts. |
+| שמירת סימון | Commit the interval or point. Wait for טיוטה נשמרה. Only submitted edits survive a reload. |
 | ביטול החלטה / ביטול האיחוד | Reset a decision, or split a paired correction back into its original findings. |
-| סיום בדיקת הסרטון | Confirm completion. Unreviewed findings remain pending and are excluded. Reopen for further edits. |
+| סיום בדיקת הסרטון | Finish only after every source row has a decision and every overlap is resolved. Reopening removes this clip from the approved export. |
 
-For an uncertain or absent source row use Edit to specify a positive finding. A single click on Agree only confirms the displayed status. Use one linked correction for a movement detected at slightly different times by the two sources. Two distinct accepted intervals remain distinct. No tolerance window merges them automatically.
+For an uncertain or absent source row use Edit to specify a positive finding. A single click on Agree only confirms the displayed status. Use one linked correction for a movement detected at slightly different times by the two sources. A linked correction counts as one marking with both source IDs. Two overlapping source rows accepted separately still require a decision.
+
+## Resolving overlaps
+
+1. **שמירת סימון** saves a draft. The editor previews intersections with the proposed timing. The warning beside **סיום בדיקת הסרטון** counts unanswered suggestions and unresolved pairs across the entire clip, even when a filter hides them.
+2. Use **סימונים לבדיקה** to find unanswered AI and program suggestions. Accept, reject or correct each one. Resetting a decision makes the row pending again. A manual addition alone never settles a nearby detection.
+3. Select **בדיקת חפיפות** to compare the two markings at the moment they overlap. Manual additions and corrections appear first, followed by AI and then program findings. Check the source, behavior, status and timing. The reviewer chooses the outcome. **לשמור רק את זה** keeps the chosen marking and rejects the other in one save. This also accepts the chosen automated finding if it was pending. A dismissed manual marking can be restored from the full list with **החזרת סימון**.
+4. For two markings of one indicator, choose one, correct the timing, or reject the incorrect markings. For two separate indicators that really occur together, choose **אישור שני הסימונים יחד** and confirm. This confirms only this pair, including any pending suggestions in the pair. An edit, removal or reset invalidates the affected permissions.
+5. Confirm **סיום בדיקת הסרטון** when the warnings are clear. Saving a draft, even one with no remaining issues, does not finish a review.
+
+Every non-rejected marking is checked, including AI and program pairs, manual additions, accepted observations and corrections. Intervals include the start and exclude the end. Even one shared millisecond counts. Adjacent intervals do not intersect. A point intersects an interval that contains its exact timestamp, or another point at the same timestamp. No scoring tolerance or source preference resolves a warning automatically. Accepted absent and unclear observations are still decisions, but they produce no positive marker.
+
+When upgrading from 0.3.5, run both applications from this release, then refresh old browser tabs. Older reviews marked complete with pending suggestions or conflicts appear as editable drafts with their decisions preserved. The server rechecks every finish request, including requests from older tabs.
 
 ## Saved results and recovery
 
-The default directory is `%LOCALAPPDATA%\Gaze Review\clinician`. Every submitted change updates the SQLite record and an atomically replaced combined `reviews.json` file. Read the file again after changes. Do not save edits into the generated JSON. The SQLite database is authoritative. If a viewer locks the file, close it and click Retry. A repeated request carries the same operation ID. A conflicting tab receives an error and must reload. Unconfirmed changes are held in the open tab until retry. A refresh during an unresolved failure can lose the unsent change.
+The default directory is `%LOCALAPPDATA%\Gaze Review\clinician`. Every submitted change updates SQLite and regenerates two private JSON files. Each file is replaced atomically. Wait for a successful save before reading the latest exports.
 
-Each entry in `videos` contains the clip hash, anonymous alias, source frame count, duration, detector and AI versions, source records, coverage, decisions, manual entries, pending IDs, human events, status and revision. Coverage values use the order AI, program. Timing is in integer milliseconds with inclusive start and exclusive end. A null end indicates an instant. The final positive intervals are in `humanEvents`, with `sourceIds` linking to the original entries. Exclude pending and unassessed observations from scoring. A completed review can still contain pending decisions. This clinician file has its own schema and does not overwrite or substitute for the AI input JSON.
+- **`validated-markers.json`** is the input for future marker searches. Its `videos` list includes only active, explicitly finished clinician reviews with no pending suggestions or unresolved overlaps. Each video includes its hash, alias, revision, detector and AI versions, frame count, duration and a list of positive `events`. An empty event list indicates no approved positive markers. It does not establish absence during unassessed periods. Reopening or withdrawing removes the clip on the next successful save. Other reviewers’ independent sets never supply fallback events.
+- **`reviews.json`** contains the audit and draft data. Inspect `pendingIds`, `overlapCount`, the first unresolved `overlaps`, `confirmedPairs`, `dismissedManual` and `readyForUse`. Only the primary review can be eligible. Draft decisions and manual entries remain available for editing.
+
+Do not save edits into the generated JSON. The SQLite database is authoritative. If a viewer locks the file, close it and click Retry. A repeated request carries the same operation ID. A conflicting tab receives an error and must reload. Unconfirmed changes are held in the open tab until retry. A refresh during an unresolved failure can lose the unsent change.
+
+Each entry in `videos` contains the clip hash, anonymous alias, source frame count, duration, detector and AI versions, source records, coverage, decisions, manual entries, pending IDs, human events, status and revision. Coverage values use the order AI, program. Timing is in integer milliseconds with inclusive start and exclusive end. A null end indicates an instant. The final positive intervals are in `humanEvents`, with `sourceIds` linking to the original entries. Exclude pending and unassessed observations from scoring. Draft and withdrawn reviews have an empty `humanEvents` array. This clinician file has its own schema and does not overwrite or substitute for the AI input JSON.
 
 The original fields on each video still describe the clinician review. The optional `additionalReviews` object contains separate `supervisor` and `owner` entries after their first edits. Each entry has independent decisions, manual events, pending IDs, resolved human events, completion and revision. All reviews reference the same source observations. The `review_history` view in `review.sqlite3` includes the original operation, timestamp and signed-in reviewer, plus `review_role` (which review changed) and `actor_role` (who made the change). Older records remain clinician decisions with no recorded actor role.
 
@@ -147,6 +164,6 @@ Re-adding an identical snapshot preserves decisions. A changed snapshot for the 
 
 ## Verification
 
-Run `python -m unittest discover -s tests -p test_clinician.py` and `python -m unittest discover -s tests -p test_google_rehearsal.py` in the review environment. The older detector tests need the analysis environment. The browser regression suite runs with `node --test tests/*.test.mjs`. No Google credentials or video recordings are used by the unit tests.
+Run `python -m unittest discover -s tests -p test_adjudication.py`, `python -m unittest discover -s tests -p test_clinician.py` and `python -m unittest discover -s tests -p test_google_rehearsal.py` in the review environment. The older detector tests need the analysis environment. The browser regression suite runs with `node --test tests/*.test.mjs`. No Google credentials or video recordings are used by the unit tests.
 
 Official references include [Tailscale Funnel](https://tailscale.com/docs/features/tailscale-funnel), the [Funnel command](https://tailscale.com/docs/reference/tailscale-cli/funnel) and [Google OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect).

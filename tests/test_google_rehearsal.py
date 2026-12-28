@@ -320,7 +320,11 @@ class RehearsalFlow(unittest.IsolatedAsyncioTestCase):
         video = json.loads(self.db.live.read_text())["videos"][0]
         self.assertEqual(video["humanEvents"][0]["sourceIds"],["P01"])
         self.assertEqual(video["additionalReviews"]["supervisor"]["humanEvents"],[])
-        self.assertEqual(video["additionalReviews"]["owner"]["humanEvents"][0]["durationMs"],40)
+        self.assertEqual(video["additionalReviews"]["owner"]["humanEvents"],[])
+        self.assertEqual(video["additionalReviews"]["owner"]["manual"][0]["durationMs"],40)
+        self.assertFalse(video["additionalReviews"]["owner"]["readyForUse"])
+        markers = json.loads(self.db.markers.read_text())["videos"]
+        self.assertEqual([v["events"] for v in markers], [video["humanEvents"]])
         change = command(2,"reopen")
         self.assertEqual((await supervisor.post(path,json=change,headers=target("clinician"))).status_code,403)
         headers = target("clinician",True)

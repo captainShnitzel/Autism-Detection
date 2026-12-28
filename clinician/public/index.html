@@ -76,16 +76,38 @@
           <label class="inline"><input type="checkbox" id="instant"> רגע בודד ללא משך</label>
           <label id="linkLabel" hidden>אותו אירוע במקור השני<select id="also"></select></label>
           <p id="formError" role="alert"></p>
+          <p id="draftHint" class="attention" role="status" hidden></p>
           <button class="primary" id="commit" type="submit">שמירת סימון</button>
         </form>
       </div>
       <div id="browse">
-        <div class="filters">
+        <div class="filters" id="filters">
           <div id="tabs"><button data-filter="all" aria-pressed="true">הכול</button><button data-filter="pending" aria-pressed="false">לבדיקה</button><button data-filter="reviewed" aria-pressed="false">נבדקו</button></div>
           <select id="filter" aria-label="סינון סוג אירוע"><option value="">כל הסוגים</option></select>
         </div>
         <div class="list" id="list"></div>
-        <div class="bottom"><button id="finish">סיום בדיקת הסרטון</button>
+        <div class="list" id="pairs" hidden>
+          <div class="row">
+            <h2 id="pairTitle" tabindex="-1">בדיקת חפיפה</h2>
+            <button id="backToList">לכל הסימונים</button>
+          </div>
+          <p id="pairHint"></p>
+          <div id="pairRows"></div>
+          <button id="both" class="primary">אישור שני הסימונים יחד</button>
+          <div class="row" id="pairNav">
+            <button id="previousPair">לחפיפה הקודמת</button>
+            <button id="nextPair">לחפיפה הבאה</button>
+          </div>
+        </div>
+        <div class="bottom">
+          <div class="attention" id="attention" hidden>
+            <p id="blockers" role="status"></p>
+            <div class="row">
+              <button id="showPending">סימונים לבדיקה</button>
+              <button id="showPairs">בדיקת חפיפות</button>
+            </div>
+          </div>
+          <button id="finish" aria-describedby="blockers">סיום בדיקת הסרטון</button>
           <span id="readOnly" hidden>צפייה בלבד · לעריכה לחצו על ״הפעלת עריכה״</span>
         </div>
       </div>
