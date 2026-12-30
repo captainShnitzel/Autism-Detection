@@ -80,7 +80,7 @@ class Examples(unittest.TestCase):
                 self.assertNotIn(private, contents)
 
     def test_bad_or_missing_reason_never_commits_half_a_resolution(self):
-        self.queue(finding("A01"), finding("P01", 105, 200, "gaze"))
+        self.queue(finding("A01"), finding("P01", 105, 200, "smile"))
         for extra in ({}, {"reason": None}, {"reason": "other"}, {"reason": []},
                       {"reason": {}}, {"reason": "incorrect_status"}):
             with self.assertRaises(ProjectError):
@@ -162,7 +162,7 @@ class Examples(unittest.TestCase):
         self.assertEqual(len(self.videos(self.db.markers)[0]["events"]), 1)
 
     def test_conflicts_follow_corrected_indicator_and_exact_boundary(self):
-        self.queue(finding("P01"), finding("A01"))
+        self.queue(finding("P01"), finding("A01", 101, 300))
         result = self.change("resolve", "P01", other="A01", keep="A01", reason="no_event")
         self.assertEqual(result["negativeConflicts"], ["P01"])
         with self.assertRaises(ProjectError):

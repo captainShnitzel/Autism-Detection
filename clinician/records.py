@@ -19,7 +19,7 @@ from .examples import TIMING_FIELDS, correction_examples, negative_examples
 KEYS = ("gaze", "away", "smile", "reach", "au12", "au6", "gesture",
         "caregiverReach", "synchrony", "smileReview")
 STATUSES = {"A": ("Visible", "Likely", "Absent", "Unclear"), "P": ("Marked", "Possible")}
-RELEASE = "0.3.8"
+RELEASE = "0.3.9"
 PRIMARY = "clinician"
 FULL_ROLES = ("supervisor", "owner")
 REVIEW_FIELDS = ("revision", "manual", "decisions", "done", "updated", "reviewer",

@@ -1,4 +1,6 @@
-# Gaze Review 0.3.8 · Clinician review
+# Gaze Review 0.3.9 · Clinician review
+
+**Annotation conflicts.** Compatible indicators can coincide. Exact timing across sources keeps every source ID in one reviewed event. Even a 1 ms timing disagreement between overlapping annotations of the same indicator requires review. [How to resolve conflicts](CLINICIAN.md#resolving-overlaps).
 
 **Save protection.** See [Backup and recovery](RECOVERY.md) for verified SQLite generations, encrypted browser retries, second-drive setup and offline recovery.
 
@@ -23,11 +25,11 @@ Side-view analysis now processes independent face model calls concurrently and r
 Wait for confirmed saves, stop the dedicated Funnel, and close the clinician server and analysis app. Preserve a private offline copy of the clinician data directory. From your existing working project folder, use PowerShell to create a separate checkout.
 
 ```powershell
-git fetch origin gaze-v0.3.8-clinician:refs/remotes/origin/gaze-v0.3.8-clinician
+git fetch origin gaze-v0.3.9-clinician:refs/remotes/origin/gaze-v0.3.9-clinician
 if ($LASTEXITCODE -ne 0) { throw "Fetch failed" }
-git worktree add --track -b gaze-v0.3.8-clinician ..\Gaze-Review-0.3.8 origin/gaze-v0.3.8-clinician
+git worktree add --track -b gaze-v0.3.9-clinician ..\Gaze-Review-0.3.9 origin/gaze-v0.3.9-clinician
 if ($LASTEXITCODE -ne 0) { throw "Worktree creation failed" }
-..\Gaze-Review-0.3.8\Use-Existing-Setup.cmd
+..\Gaze-Review-0.3.9\Use-Existing-Setup.cmd
 ```
 
 The helper links existing environments and models, then launches the analysis app. Keep the old project folder. Both versions share the default data directory, so use only one release at a time. Run **Start-Clinician.cmd** from the new worktree. Rehearse with option **1**, then check the real queue locally with option **3** before enabling remote access with option **5**. Stop each service before starting the next. See [Backup and recovery](RECOVERY.md) for details.

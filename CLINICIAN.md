@@ -1,4 +1,4 @@
-# Gaze Review 0.3.8 | Clinician review on Windows
+# Gaze Review 0.3.9 | Clinician review on Windows
 
 **Save protection.** See [Backup and recovery](RECOVERY.md) for verified SQLite generations, encrypted browser retries, second-drive setup and offline recovery.
 
@@ -69,7 +69,7 @@ Stop the foreground Funnel first with Ctrl+C. Run `tailscale funnel status` and 
 3. For **Locate original**, click **Find originals** to search `C:\GazeData\Videos` or **Choose folder** to search another folder. Subfolders are included. Matching uses file contents, so names may change. A re-encoded copy requires matching annotations. Searching leaves projects and assignments unchanged.
 4. Check the selected demos. Click **Add all missing** or clear individual checkboxes and use **Add selected**. Confirm the numbers. **Each successful addition becomes available to approved reviewers during a live session.** Only include recordings approved for that audience.
 5. Keep the analysis tab open. The app opens recordings in order using **Near camera** and recommended settings. This clears temporary calibration windows. It reconnects moved files, reuses compatible measurements, runs missing analysis, checks duration and frame count, and prepares playback locally. If optional scene models are absent, the table flags recordings that used standard analysis. A failed required check leaves that recording out of the queue.
-6. Check the result for each demo. **Stop after this demo** keeps completed additions. You can run the batch again to finish the rest. When you return to the 0.3.8 clinician tab, the list updates without interrupting playback. If an edit is in progress or an older tab is open, save the edit and press **Ctrl+R**. Choose option **3** in **Start-Clinician.cmd** to open the real queue locally.
+6. Check the result for each demo. **Stop after this demo** keeps completed additions. You can run the batch again to finish the rest. When you return to the 0.3.9 clinician tab, the list updates without interrupting playback. If an edit is in progress or an older tab is open, save the edit and press **Ctrl+R**. Choose option **3** in **Start-Clinician.cmd** to open the real queue locally.
 
 **Already queued** and **Withdrawn** stay untouched, including all reviewer decisions. A conflicting demo number is blocked. For **Queued · check playback**, check the saved copy before trying the single-video workflow. Playback verification checks the saved path, size and modification time. A batch never replaces an existing snapshot or restores a withdrawn recording. Use **Refresh** to check for changes by another tab.
 
@@ -135,7 +135,7 @@ Use the video selector or arrows at the top to change clips. Blue marks come fro
 | ביטול החלטה / ביטול האיחוד | Reset a decision, or split a paired correction back into its original findings. |
 | סיום בדיקת הסרטון | Finish when all suggestions have decisions and all overlaps and contradictions are resolved. Reopening removes the clip from all three validated exports. |
 
-For an uncertain or absent source row use Edit to specify a positive finding. A single click on Agree only confirms the displayed status. Use one linked correction for a movement detected at slightly different times by the two sources. A linked correction counts as one marking with both source IDs. Two overlapping source rows accepted separately still require a decision.
+For an uncertain or absent source row use Edit to specify a positive finding. A single click on Agree only confirms the displayed status. Use one linked correction for a movement detected at slightly different times by the two sources. A linked correction counts as one marking with both source IDs. When both accepted sources agree exactly, one event retains both source IDs.
 
 ## Rejection reasons
 
@@ -156,13 +156,21 @@ An accepted, corrected or manually added positive event cannot share even one mi
 
 ## Resolving overlaps
 
-1. **שמירת סימון** saves a draft. The editor previews intersections with the proposed timing. The warning beside **סיום בדיקת הסרטון** counts unanswered suggestions, unresolved pairs and contradictions across the entire clip, even when a filter hides them.
-2. Use **סימונים לבדיקה** to find unanswered AI and program suggestions. Accept, reject or correct each one. Resetting a decision makes the row pending again. A manual addition alone never settles a nearby detection.
-3. Select **בדיקת חפיפות** to compare the two markings at the moment they overlap. Manual additions and corrections appear first, followed by AI and then program findings. Check the source, behavior, status and timing. The reviewer chooses the outcome. **לשמור רק את זה** keeps the chosen marking and rejects the other in one save. This also accepts the chosen automated finding if it was pending. A dismissed manual marking can be restored from the full list with **החזרת סימון**.
-4. For two markings of one indicator, choose one, correct the timing, or reject the incorrect markings. For two separate indicators that really occur together, choose **אישור שני הסימונים יחד** and confirm. This confirms only this pair, including any pending suggestions in the pair. An edit, removal or reset invalidates the affected permissions.
-5. Confirm **סיום בדיקת הסרטון** when the warnings are clear. Saving a draft, even one with no remaining issues, does not finish a review.
+1. **שמירת סימון** saves a draft. **סימונים לבדיקה** lists automated suggestions awaiting a decision. Every AI and program suggestion still needs a decision, even when the sources agree.
+2. **התאמה בין מקורות** marks agreement. For example, the AI, program and reviewer may mark the same AU6 interval. Accepting both suggestions leaves one approved event with all three source IDs. A manual addition alone never accepts an automated suggestion.
+3. **בדיקת התנגשויות** opens only conflicts. For overlapping AU6 intervals of 2.000–4.000 s and 2.500–4.500 s, select **לשמור רק את זה** and record the rejection reason, or choose **עריכה** to set precise times. To correct both original suggestions together, link the other pending source under **אותו אירוע במקור השני**. An incorrect manual entry can be removed and restored. No source wins by default.
+4. Finish with **סיום בדיקת הסרטון** after resolving conflicts, contradictions and unanswered suggestions. The server also checks hidden rows.
 
-Every non-rejected marking is checked, including AI and program pairs, manual additions, accepted observations and corrections. Intervals include the start and exclude the end. Even one shared millisecond counts. Adjacent intervals do not intersect. A point intersects an interval that contains its exact timestamp, or another point at the same timestamp. No scoring tolerance or source preference resolves a warning automatically. Accepted absent and unclear observations are still decisions, but they produce no positive marker.
+| Case within a single review | Result |
+| --- | --- |
+| AU6, AU12, synchrony, possible smile, full smile and other compatible indicators | Keep each indicator and its timing independently. No pair confirmation. |
+| Two positive observations of gaze toward the camera and away | Resolve the contradictory direction or adjust their boundaries. |
+| Same indicator, overlapping times, different sources | Exact start and end plus compatible status means agreement. A different start or end requires review. An absent or unclear observation cannot agree with a positive event. |
+| Same indicator and same source | Check for a duplicate, including identical intervals. A linked correction represents both original sources. |
+
+Intervals include the start and exclude the end. Adjacent intervals are separate. A point intersects an interval containing its timestamp and agrees only with an identical point from a different source. Benchmark tolerances do not apply. Corrections replace their original times for these checks. Rejections drop out of the pair list but explicit negative contradictions still block completion. Reviews by different roles remain independent.
+
+Historical **confirmedPairs** remain in saved data for compatibility. A previously approved simultaneous gaze and away pair now needs review and can return a completed clip to draft status. Existing decisions are preserved. Compatible pairs require no further action.
 
 When upgrading, save your work, stop Funnel and both applications, then run both applications from this release and reload the review page. Older reviews marked complete with pending suggestions or conflicts appear as editable drafts with their decisions preserved. The server rechecks every finish request, including requests from older tabs.
 
@@ -175,7 +183,7 @@ The three validated exports include only active, explicitly finished primary cli
 - **`validated-markers.json`** contains positive `events` with their `sourceIds` for future searches. An empty list means there are no approved positive markers. Unassessed time stays unlabeled.
 - **`validated-negatives.json`** contains `examples` of confirmed false positives from AI (`Visible` or `Likely`) and program (`Marked`) predictions. Overlapping negatives for the same indicator share a single window. Each original prediction retains its ID, source, status and exact timing under `predictions`. Adjacent windows remain separate. Apply a negative only to its indicator and time window.
 - **`validated-corrections.json`** pairs original `predictions` with one `corrected` event. Each prediction lists changes to type, timing or status. A linked edit preserves both sources. An unchanged single prediction, an acceptance or a nearby manual addition creates no correction. The corrected event also appears in the positive markers and should be counted once.
-- **`reviews.json`** contains the current decisions and drafts. Inspect `decisions`, `pendingIds`, `overlapCount`, the first unresolved `overlaps`, `confirmedPairs`, `negativeConflicts`, `dismissedManual` and `readyForUse`. A rejection records its `reason` and, where applicable, the `keptId` selected during overlap resolution.
+- **`reviews.json`** contains the current decisions and drafts. Inspect `decisions`, `pendingIds`, `overlapCount`, the first unresolved `overlaps` and corresponding `overlapKinds`, `agreementIds`, legacy `confirmedPairs`, `negativeConflicts`, `dismissedManual` and `readyForUse`. A rejection records its `reason` and, where applicable, the `keptId` selected during overlap resolution.
 
 The negative and correction exports omit videos with no applicable examples. Nothing here triggers model training or changes detection thresholds.
 

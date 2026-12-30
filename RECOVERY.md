@@ -1,4 +1,4 @@
-# Clinician review backup and recovery · 0.3.8
+# Clinician review backup and recovery · 0.3.9
 
 ## What the reviewer sees
 

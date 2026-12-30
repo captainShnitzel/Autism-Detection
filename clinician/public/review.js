@@ -35,7 +35,7 @@ function controls(){
   $("prev").disabled=menu.disabled||menu.selectedIndex<=0;
   $("next").disabled=menu.disabled||menu.selectedIndex>=clips.length-1;
   $("add").disabled=hold||!!editing||!!clip?.done;
-  for(const key of ["commit","cancel","logout","showPending","showPairs","showContradiction","backToList","both","previousPair","nextPair"])
+  for(const key of ["commit","cancel","logout","showPending","showPairs","showContradiction","backToList","previousPair","nextPair"])
     $(key).disabled=hold;
   $("finish").disabled=$("complete").disabled=hold||!canEdit()||!!editing||unfinished();
   for(const b of document.querySelectorAll(".actions button")) b.disabled=hold;
@@ -200,6 +200,16 @@ function savedStatus(){
   status(clip.done?"✓ הבדיקה הושלמה":"✓ טיוטה נשמרה");
   $("saved").dataset.draft=String(!clip.done);
 }
+// Mirror clinician.adjudication.conflict_kind for a proposed unsaved edit.
+// The server supplies the final decisions and checks every save.
+function previewConflict(draft, row){
+  if(!intersects(draft,row))return false;
+  const event=row.action==="edit"||!["Absent","Unclear"].includes(row.status);
+  if(draft.key!==row.key)
+    return event&&((draft.key==="gaze"&&row.key==="away")||(draft.key==="away"&&row.key==="gaze"));
+  if(!event||draft.startMs!==row.startMs||draft.endMs!==row.endMs)return true;
+  return (row.pair||[row.id]).some(id=>draft.origins.has(id[0]));
+}
 function previewWarnings(){
   if(!editing)return;
   const startMs=Math.round($("start").valueAsNumber*1000);
@@ -207,21 +217,24 @@ function previewWarnings(){
   const valid=Number.isFinite(startMs)&&Number.isFinite(end)&&startMs>=0&&end>startMs&&end<=clip.durationMs;
   const exclude=new Set([editing.id,...(editing.pair||[]),$("also").value]);
   const pending=clip.pendingIds.filter(id=>!exclude.has(id)).length;
-  const hits=valid?rows().filter(r=>r.action!=="reject"&&!exclude.has(r.id)&&
-    (!r.pair||r.pair[0]===r.id)&&r.startMs<end&&startMs<(r.endMs??r.startMs+1)):[];
-  const warnings=[];
   const key=$("measure").value;
+  const origins=new Set([...exclude].filter(Boolean).map(id=>id[0]));
+  if(!editing.id)origins.add("H");
+  const draft={key,startMs,endMs:point?null:end,origins};
+  const hits=valid?rows().filter(r=>r.action!=="reject"&&!exclude.has(r.id)&&
+    (!r.pair||r.pair[0]===r.id)&&previewConflict(draft,r)):[];
+  const warnings=[];
   if(valid&&clip.records.some(r=>clip.decisions[r.id]?.reason==="no_event"&&r.key===key&&
         r.startMs<end&&startMs<(r.endMs??r.startMs+1)))
     warnings.push("סימון זה סותר דחייה קודמת של אותו מדד. לאחר השמירה יש לבדוק את סיבת הדחייה.");
   if(hits.length){
     const labels=hits.slice(0,3).map(r=>names[r.key]+" ("+(r.source==="H"?"ידני":r.id)+")");
-    warnings.push("חפיפות עם הסימון הזה ("+hits.length+") — "+labels.join(" · ")+(hits.length>3?"…":""));
+    warnings.push("התנגשויות עם הסימון הזה ("+hits.length+") — "+labels.join(" · ")+(hits.length>3?"…":""));
   }
   if(clip.overlapCount>clip.overlaps.length || clip.overlaps.some(ids=>ids.every(id=>!exclude.has(id))))
-    warnings.push("יש חפיפות נוספות לבדיקה בסרטון.");
+    warnings.push("יש התנגשויות נוספות לבדיקה בסרטון.");
   if(pending)warnings.push("סימונים שעדיין ממתינים להחלטה — "+pending);
-  if(warnings.length)warnings.push("אפשר לשמור טיוטה ולהמשיך בבדיקה. לפני הסיום יש להכריע בכל הסימונים ולפתור את החפיפות והסתירות.");
+  if(warnings.length)warnings.push("אפשר לשמור טיוטה ולהמשיך בבדיקה. לפני הסיום יש להכריע בכל הסימונים ולפתור את ההתנגשויות והסתירות.");
   text("draftHint",warnings.join("\n"));
   show("draftHint",!!warnings.length);
 }
@@ -318,17 +331,15 @@ function resolvePair(a,b,keep){
   if(locked()||!canEdit()||clip.done)return;
   const kept=keep===a.id?a:b, dropped=kept===a?b:a;
   const change={action:"resolve",id:a.id,other:b.id,keep};
-  if(keep!=="both"&&dropped.source!=="H")return reasonPrompt(dropped,change,kept);
-  const question=keep==="both"
-    ?"לאשר במפורש ששני הסימונים נכונים באותו זמן?\n"+describeChoice(a)+"\n"+describeChoice(b)
-    :"לשמור רק את הסימון הזה?\n"+describeChoice(kept)+"\n\nהסימון הבא יידחה\n"+describeChoice(dropped);
+  if(dropped.source!=="H")return reasonPrompt(dropped,change,kept);
+  const question="לשמור רק את הסימון הזה?\n"+describeChoice(kept)+"\n\nהסימון הבא יידחה\n"+describeChoice(dropped);
   if(confirm(question))save(change);
 }
 function renderChecks(all){
   const count=clip.overlapCount, pending=clip.pendingIds.length;
   const messages=[];
   if(pending)messages.push("לבדיקה ("+pending+")");
-  if(count)messages.push("חפיפות ("+count+")");
+  if(count)messages.push("התנגשויות ("+count+")");
   const conflicts=clip.negativeConflicts.length;
   if(conflicts)messages.push("סתירות ("+conflicts+")");
   show("showContradiction",!!conflicts);
@@ -345,11 +356,15 @@ function renderChecks(all){
   // Show clinical additions/corrections first, then AI, then program. No default choice.
   const order=r=>r.source==="H"||r.action==="edit"?0:r.source==="A"?1:2;
   const [a,b]=clip.overlaps[pairIndex].map(id=>all.find(r=>r.id===id)).sort((x,y)=>order(x)-order(y));
-  const different=a.key!==b.key;
-  text("pairTitle","חפיפה "+(pairIndex+1)+" מתוך "+count);
-  text("pairHint",different?"הסימונים מתארים מדדים שונים. אפשר לאשר את שניהם אם שניהם נכונים באותו זמן.":
-    "שני הסימונים מתארים את אותו מדד. בחרו אחד מהם, דחו את שניהם או תקנו את הזמנים.");
-  if(count>clip.overlaps.length)$("pairHint").append(" חפיפות נוספות יוצגו לאחר הכרעה בחפיפות המוצגות.");
+  const [label,hint]={
+    timing:["פער בתזמון","המקורות מציינים את אותו מדד בזמנים שונים. בחרו את התזמון הנכון או תקנו את הזמנים בעריכה."],
+    duplicate:["כפילות","שני סימונים מאותו מקור מתארים את אותו מדד בזמנים חופפים. בחרו אחד או תקנו את הזמנים."],
+    direction:["סתירה בכיוון המבט","מבט למצלמה והסטת מבט אינם יכולים לחול באותו רגע. בדקו את כיוון המבט ואת זמני המעבר."],
+    status:["מחלוקת על הממצא","המקורות חלוקים לגבי קיום האירוע. בדקו את הממצא ותקנו את הסימון לפי הצורך."]
+  }[clip.overlapKinds[pairIndex]];
+  text("pairTitle",label+" · "+(pairIndex+1)+" מתוך "+count);
+  text("pairHint",hint);
+  if(count>clip.overlaps.length)$("pairHint").append(" התנגשויות נוספות יוצגו לאחר ההכרעה.");
   for(const r of [a,b]){
     const card=node("div"), info=node("div","source");
     info.append(node("span","chip "+(r.action==="edit"?"H":r.source),sourceLabel(r)));
@@ -372,8 +387,6 @@ function renderChecks(all){
     }
     $("pairRows").append(card);
   }
-  show("both",different&&canEdit());
-  $("both").onclick=()=>resolvePair(a,b,"both");
   show("pairNav",clip.overlaps.length>1);
   show("previousPair",pairIndex>0);
   show("nextPair",pairIndex+1<clip.overlaps.length);
@@ -480,7 +493,7 @@ function timeline(all){
 }
 function render(){
   const all=rows(), count=Object.keys(clip.decisions).length, list=$("list"), old=list.scrollTop;
-  const confirmed=new Set(clip.confirmedPairs.flat());
+  const agreements=new Set(clip.agreementIds);
   const conflicts=new Set(clip.negativeConflicts);
   $("team").dataset.mode=editOther?"edit":target===own?"own":"view";
   show("enableEdit",target!==own);
@@ -507,7 +520,7 @@ function render(){
     info.append(node("span","chip "+r.source,sources[r.source]+(r.source==="H"?"":" · "+r.id)));
     if(states[r.status]&&r.action!=="edit")info.append(node("span","",states[r.status]));
     if(r.action)info.append(node("b","verdict",verdicts[r.action]+(r.pair?" · אוחד עם "+r.pair.find(x=>x!==r.id):"")));
-    if(confirmed.has(r.pair?.[0]??r.id))info.append(node("span","verdict","חפיפה אושרה"));
+    if(agreements.has(r.pair?.[0]??r.id))info.append(node("span","verdict","התאמה בין מקורות"));
     card.append(jump,info);
     if(r.action==="reject"&&r.source!=="H"){
       card.append(node("p","reasonLabel",reasonLabels[r.reason]||"דחייה קודמת ללא סיבה מתועדת"));
@@ -590,7 +603,7 @@ $("finish").onclick=()=>{
   film.pause();
   if(clip.done)return save({action:"reopen"});
   if(unfinished()||locked()||editing||!canEdit())return;
-  text("summary","כל הסימונים נבדקו ואין חפיפות או סתירות שטרם הוכרעו. לסיים את הבדיקה?");
+  text("summary","כל הסימונים נבדקו ואין התנגשויות או סתירות שטרם הוכרעו. לסיים את הבדיקה?");
   $("confirm").showModal();
 };
 $("keep").onclick=()=>$("confirm").close();
@@ -601,7 +614,7 @@ const memoryOnly=" אין עותק בדפדפן. אל תסגרו את הלשונ
 function pendingText(){
   const {action,id,event,other,keep,reason,also}=unsaved.change;
   const labels={accept:"אישור",reject:"דחייה",edit:"תיקון",add:"הוספה",finish:"סיום",reopen:"פתיחה מחדש",
-    reset:"ביטול החלטה",remove:"מחיקה",restore:"שחזור",resolve:"הכרעה בחפיפה"};
+    reset:"ביטול החלטה",remove:"מחיקה",restore:"שחזור",resolve:"הכרעה בהתנגשות"};
   return [labels[action]||action,id,other,keep,also,reason,event&&names[event.key],event&&span(event)].filter(Boolean).join(" · ");
 }
 function offer(message,retry=true,reload=false){

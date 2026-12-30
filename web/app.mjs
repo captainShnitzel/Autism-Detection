@@ -19,7 +19,7 @@ import {defaults, reviewGaze, reviewColumns, version} from "./review.mjs";
 import {references} from "./gaze.mjs";
 
 const field = id => document.getElementById(id);
-field("release").textContent = "v" + version + " · Clinician review v0.3.8";
+field("release").textContent = "v" + version + " · Clinician review v0.3.9";
 document.title = "Annotation review · Gaze Review v" + version;
 const video = field("video");
 const timeline = field("timeline");
