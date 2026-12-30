@@ -1,5 +1,6 @@
 """Windows launcher, also runnable with python -m clinician --help."""
 import argparse
+import sqlite3
 import asyncio
 import json
 import os
@@ -179,6 +180,7 @@ def host(root,remote,synthetic,config=None,*,owner_only=False):
                 return
             print("\nSynthetic test only." if synthetic else "\nLive decisions: "+str(root/"reviews.json"))
             if not synthetic:
+                print("Verified annotation backups:",root/"review-backups")
                 print("Approved markers:", root/"validated-markers.json")
                 print("Confirmed negatives:", root/"validated-negatives.json")
                 print("Linked corrections:", root/"validated-corrections.json")
@@ -286,6 +288,6 @@ def main():
 if __name__=="__main__":
     try:
         main()
-    except (ProjectError,ValueError,OSError) as exc:
+    except (ProjectError,ValueError,OSError,sqlite3.Error) as exc:
         print("Review startup failed:",exc)
         raise SystemExit(1)

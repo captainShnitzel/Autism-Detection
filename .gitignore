@@ -48,3 +48,9 @@ private/
 .venv-clinician/
 *.account
 *.env
+
+# Private review backups, local pending-operation secret and mirror configuration
+pending.key
+backup-drive.txt
+review-backups/
+.review-*.part

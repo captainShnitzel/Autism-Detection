@@ -11,6 +11,9 @@ const clock=t=>[Math.floor(t/60000),Math.floor(t/1000)%60].map(v=>String(v).padS
 const sec=ms=>(ms/1000).toFixed(3);
 const span=r=>clock(r.startMs)+(r.endMs==null?"":" – "+clock(r.endMs));
 const fmt=v=>v.alias.replace(/^demo[_ -]?(\d+)$/i,"סרטון $1");
+// Playback position is optional even if the browser blocks all site storage.
+function positionFor(id){try{return sessionStorage.getItem(id);}catch{return null;}}
+function remember(id,value){try{sessionStorage.setItem(id,value);}catch{}}
 let csrf="", clips=[], clip=null, tab="all", editing=null, busy=false, unsaved=null, loading=false;
 const reviewNames={clinician:"בדיקת הקלינאית",supervisor:"בדיקת המנחה",owner:"בדיקת מנהל הפרויקט"};
 let own=null, target=null, editOther=false;
@@ -101,7 +104,7 @@ async function list(){
     show("refresh");return;
   }
   fillMenu(items);
-  let preferred=sessionStorage.getItem("clip");
+  let preferred=positionFor("clip");
   await openClip(clips.find(v=>v.id===preferred)?.id??clips.find(v=>!v.done)?.id??clips[0].id);
 }
 // Pick up batch additions on return without reopening the film or replacing review data.
@@ -133,8 +136,9 @@ async function openClip(id){
   loading=true;controls();warn();film.pause();status("בטעינה…");
   try{
     const next=await api("/videos/"+id);
-    const saved=Number(sessionStorage.getItem(id)||0);
-    clip=next;editOther=false;selectCurrent();sessionStorage.setItem("clip",id);
+    const saved=Number(positionFor(id)||0);
+    const encoded=next.pendingKey;delete next.pendingKey;
+    clip=next;editOther=false;selectCurrent();remember("clip",id);
     show("gate",false);show("desk");show("chooser");show("playError",false);
     $("seek").max=clip.durationMs;text("length",clock(clip.durationMs));
     film.onloadedmetadata=()=>{
@@ -143,6 +147,7 @@ async function openClip(id){
     };
     film.src="/media/"+id;
     pairIndex=-1;tab="all";$("filter").value="";$("list").scrollTop=0;render();savedStatus();
+    await recoverEdit(encoded);
   }catch{
     if(clip)menu.value=clip.id;
     status("לא נטען",true);warn("הסרטון אינו זמין כרגע. יש לטעון מחדש.",false,true);
@@ -166,10 +171,10 @@ $("enableEdit").onclick=()=>{
   render();
 };
 $("prev").onclick=()=>changeVideo(-1);$("next").onclick=()=>changeVideo(1);
-$("refresh").onclick=$("reload").onclick=()=>{unsaved=null;editing=null;location.reload();};
+$("refresh").onclick=$("reload").onclick=()=>{if(busy||(unsaved&&!persisted))return;unsaved=null;editing=null;location.reload();};
 $("logout").onclick=async()=>{
   if(editing&&!confirm("לצאת בלי לשמור את העריכה הנוכחית?"))return;
-  try{await api("/logout",{});sessionStorage.clear();editing=null;location.reload();}
+  try{await api("/logout",{});try{sessionStorage.clear();}catch{}editing=null;location.reload();}
   catch{warn("היציאה נכשלה. יש לבדוק את החיבור ולנסות שוב.");}
 };
 window.addEventListener("beforeunload",e=>{
@@ -439,7 +444,7 @@ film.onplay=()=>textState(true);film.onpause=()=>textState(false);
 function textState(playing){$("glyph").setAttribute("d",playing?"M6 4h4v16H6zM14 4h4v16h-4z":"M7 4 20 12 7 20Z");}
 film.onseeked=syncTime;
 film.ontimeupdate=()=>{
-  if(clip&&film.readyState){sessionStorage.setItem(clip.id,now());syncTime();}
+  if(clip&&film.readyState){remember(clip.id,now());syncTime();}
 };
 film.onerror=()=>{if(clip && film.getAttribute("src"))show("playError");};
 if("requestVideoFrameCallback" in film){
@@ -591,14 +596,60 @@ $("finish").onclick=()=>{
 $("keep").onclick=()=>$("confirm").close();
 $("complete").onclick=()=>{$("confirm").close();if(!unfinished())save({action:"finish"});};
 
+let pendingStore=null, persisted=false, retryTimer=0, failures=0, reconnect=false;
+const memoryOnly=" אין עותק בדפדפן. אל תסגרו את הלשונית.";
+function pendingText(){
+  const {action,id,event,other,keep,reason,also}=unsaved.change;
+  const labels={accept:"אישור",reject:"דחייה",edit:"תיקון",add:"הוספה",finish:"סיום",reopen:"פתיחה מחדש",
+    reset:"ביטול החלטה",remove:"מחיקה",restore:"שחזור",resolve:"הכרעה בחפיפה"};
+  return [labels[action]||action,id,other,keep,also,reason,event&&names[event.key],event&&span(event)].filter(Boolean).join(" · ");
+}
+function offer(message,retry=true,reload=false){
+  status("השמירה לא אושרה",true);
+  warn(message+" "+pendingText()+(persisted?"":memoryOnly),retry,reload);
+  show("discardPending");
+}
+async function recoverEdit(encoded){
+  pendingStore=null;persisted=false;failures=0;reconnect=false;
+  try {
+    pendingStore=await PendingEdits.open(encoded);
+    const items=await pendingStore.read();
+    if(!items.length)return;
+    unsaved=items[0];persisted=true;
+    offer("נמצא שינוי קודם ללא אישור שמירה. לחצו על ניסיון נוסף כדי לבדוק ולשמור אותו לפי הצורך.");
+  }catch{
+    warn("שחזור מקומי אינו זמין. המתינו לאישור השרת לפני סגירת הלשונית.");
+  }
+}
+function clearPending(){
+  clearTimeout(retryTimer);
+  if(persisted)try{pendingStore.remove(unsaved);}catch{/* An acknowledged ID is safe to replay. */}
+  unsaved=null;persisted=false;failures=0;reconnect=false;
+  show("discardPending",false);
+}
+$("discardPending").onclick=()=>{
+  if(!unsaved||busy||!confirm("לוותר על השינוי המקומי ולטעון את גרסת השרת? פעולה זו לא תבטל שינוי שכבר נשמר בשרת."))return;
+  clearPending();editing=null;location.reload();
+};
 async function save(change){
-  if(busy||loading||!clip||!canEdit())return;
-  if(!unsaved)unsaved={requestId:crypto.randomUUID(),revision:clip.revision,change};
+  if(busy||loading||!clip)return;
+  if(!canEdit()){
+    if(!unsaved||!confirm("לחדש את עריכת "+reviewNames[target]+" בסרטון הזה ולנסות לשמור בשמך?"))return;
+    editOther=true;
+  }
+  if(!unsaved){
+    if(!change)return;
+    unsaved={requestId:crypto.randomUUID(),revision:clip.revision,change};
+  }
   const intent=unsaved.change;
-  warn();busy=true;controls();status("שומר…");
+  clearTimeout(retryTimer);reconnect=false;
+  warn();show("discardPending",false);busy=true;controls();status("שומר…");
   try{
+    if(!persisted&&pendingStore)try{await pendingStore.put(unsaved);persisted=true;}catch{/* Memory only. */}
     const updated=await api("/videos/"+clip.id,unsaved);
-    clip=updated;unsaved=null;
+    if(updated?.id!==clip.id||!Number.isInteger(updated.revision)||updated.revision<=unsaved.revision)
+      throw Error("Unconfirmed response");
+    clip=updated;clearPending();
     if(editing)closeEdit();
     if(["add","edit","finish","reopen"].includes(intent.action)){
       tab="all";$("filter").value="";
@@ -609,16 +660,26 @@ async function save(change){
       const item=activeRows.find(([,r])=>r.id===(intent.id||clip.manual.at(-1)?.id));
       if(item)$("list").scrollTop=Math.max(0,item[0].offsetTop-$("list").firstChild.offsetTop-30);
     }
-  } catch(e) {
-    status("השמירה לא אושרה",true);
-    if(e.status===409)warn("הסרטון השתנה בחלון אחר. טעינה מחדש תציג את הגרסה שנשמרה ותבטל את העריכה המקומית.",false,true);
-    else if([401,403,404].includes(e.status))warn("הגישה פגה או הוסרה. התחברו מחדש ובדקו את השינוי האחרון.",false,true);
-    else if(e.status===400){unsaved=null;warn("הסימון לא נשמר. בדקו את סוג האירוע ואת הזמנים.");}
-    else warn("השמירה לא אושרה. בדקו את החיבור ונסו שוב לפני מעבר לסרטון אחר.",true);
+    if(pendingStore&&(await pendingStore.read()).length)
+      warn("יש שינויים נוספים בדפדפן ללא אישור שמירה. טענו מחדש כדי לבדוק אותם.",false,true);
+  }catch(e){
+    if(!unsaved){warn("השרת אישר את השמירה. טענו מחדש לעדכון התצוגה.",false,true);return;}
+    if(e.status===409)offer("הגרסה בשרת השתנתה. השינוי המקומי לא ידרוס אותה. רשמו את פרטי השינוי ובדקו אותם מול הגרסה העדכנית.",false,persisted);
+    else if([401,403,404].includes(e.status))offer(persisted?
+      "הגישה אינה זמינה. היכנסו שוב באותו דפדפן ופתחו את אותה בדיקה וסרטון.":
+      "התחברו שוב בלשונית אחרת ובדקו את השינוי האחרון.",false,persisted);
+    else if(e.status===400){clearPending();status("השינוי נדחה",true);warn("הסימון לא נשמר. בדקו את סוג האירוע ואת הזמנים.");}
+    else{
+      const wait=Math.min(30,2**Math.min(++failures,5));
+      reconnect=true;
+      offer((e.status===503?"בעיה בשמירה או בגיבוי בשרת. עדכנו את מנהל המערכת.":"אין אישור מהשרת.")+
+        " ניסיון חוזר בעוד "+wait+" שניות.");
+      retryTimer=setTimeout(()=>{if(unsaved&&reconnect)save();},wait*1000);
+    }
   }finally{busy=false;controls();}
 }
 $("retry").onclick=()=>save();
-window.addEventListener("online",()=>{if(unsaved&&!$("retry").hidden)save();});
+window.addEventListener("online",()=>{if(unsaved&&reconnect)save();});
 window.addEventListener("keydown",e=>{
   if(!clip||$("confirm").open||reasonDialog.open||e.target.matches("input,select,textarea")||e.ctrlKey||e.altKey||e.metaKey)return;
   if(e.code==="Space"&&!e.target.matches("button")){e.preventDefault();play();}

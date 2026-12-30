@@ -12,13 +12,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from projects import ProjectError
+from . import recovery
 from .adjudication import blocked, decide_overlap, forget_pairs, issues, rejection
 from .examples import TIMING_FIELDS, correction_examples, negative_examples
 
 KEYS = ("gaze", "away", "smile", "reach", "au12", "au6", "gesture",
         "caregiverReach", "synchrony", "smileReview")
 STATUSES = {"A": ("Visible", "Likely", "Absent", "Unclear"), "P": ("Marked", "Possible")}
-RELEASE = "0.3.7"
+RELEASE = "0.3.8"
 PRIMARY = "clinician"
 FULL_ROLES = ("supervisor", "owner")
 REVIEW_FIELDS = ("revision", "manual", "decisions", "done", "updated", "reviewer",
@@ -222,7 +223,16 @@ class Store:
         self.markers = self.root/"validated-markers.json"
         self.negatives = self.root/"validated-negatives.json"
         self.corrections = self.root/"validated-corrections.json"
-        with self.db() as db:
+        self.path = self.root/recovery.DB
+        previous = any(p.exists() for p in (self.live, self.markers, self.negatives, self.corrections,
+                                            self.root/recovery.FOLDER))
+        if previous and (not self.path.exists() or not self.path.stat().st_size):
+            raise OSError("Review database missing or empty. Stop and run Restore-Clinician.cmd.")
+        with self.db(create=not previous) as db:
+            if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                raise sqlite3.DatabaseError("Review database damaged. Run Restore-Clinician.cmd.")
+            if previous and not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='clips'").fetchone():
+                raise OSError("Not a review database. Run Restore-Clinician.cmd.")
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS clips(
                     id TEXT PRIMARY KEY, enabled INTEGER NOT NULL, fingerprint TEXT NOT NULL,
@@ -241,10 +251,13 @@ class Store:
                     FROM history h LEFT JOIN review_roles r USING(clip,request);""")
 
     @contextmanager
-    def db(self, write=False):
-        db = sqlite3.connect(self.root/"review.sqlite3",timeout=12)
+    def db(self, write=False, *, create=False):
+        # Do not silently re-create a missing database while the service is running.
+        uri = self.path.resolve().as_uri() + ("?mode=rwc" if create else "?mode=rw")
+        db = sqlite3.connect(uri, uri=True, timeout=12)
         db.row_factory = sqlite3.Row
         try:
+            db.execute("PRAGMA synchronous=EXTRA")
             with db:
                 if write:
                     db.execute("BEGIN IMMEDIATE")
@@ -256,6 +269,7 @@ class Store:
         # Commit the audit record first. A fresh DB lock serializes concurrent writers
         # across both processes, even if a Windows file viewer temporarily blocks replace.
         with self.db(True) as db:
+            recovery.snapshot(self.root)
             videos, validated, negatives, corrections = [], [], [], []
             for r in db.execute("SELECT body,enabled FROM clips ORDER BY rowid"):
                 body = json.loads(r["body"])
@@ -361,9 +375,13 @@ class Store:
         return row
 
     def get(self, clip, role=PRIMARY):
+        return self.load_review(clip, role)[0]
+
+    def load_review(self, clip, role):
         with self.db() as db:
-            body = self.state(self.read(db,clip,role),role)
-            return dict(body, **issues(body))
+            row = self.read(db,clip,role)
+            body = self.state(row,role)
+            return dict(body, **issues(body)), row["fingerprint"]
 
     def media(self, clip):
         with self.db() as db:

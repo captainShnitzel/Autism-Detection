@@ -1,4 +1,6 @@
-# Gaze Review 0.3.7 | Clinician review on Windows
+# Gaze Review 0.3.8 | Clinician review on Windows
+
+**Save protection.** See [Backup and recovery](RECOVERY.md) for verified SQLite generations, encrypted browser retries, second-drive setup and offline recovery.
 
 This release adds a separate Hebrew player and editing service to the v0.2.31 annotation-review detector. The workstation is responsible for analysis, video preparation and saving. The reviewer uses a browser. No model runs on the reviewer's machine. Nothing is automatically published when the application is installed or started.
 
@@ -67,7 +69,7 @@ Stop the foreground Funnel first with Ctrl+C. Run `tailscale funnel status` and 
 3. For **Locate original**, click **Find originals** to search `C:\GazeData\Videos` or **Choose folder** to search another folder. Subfolders are included. Matching uses file contents, so names may change. A re-encoded copy requires matching annotations. Searching leaves projects and assignments unchanged.
 4. Check the selected demos. Click **Add all missing** or clear individual checkboxes and use **Add selected**. Confirm the numbers. **Each successful addition becomes available to approved reviewers during a live session.** Only include recordings approved for that audience.
 5. Keep the analysis tab open. The app opens recordings in order using **Near camera** and recommended settings. This clears temporary calibration windows. It reconnects moved files, reuses compatible measurements, runs missing analysis, checks duration and frame count, and prepares playback locally. If optional scene models are absent, the table flags recordings that used standard analysis. A failed required check leaves that recording out of the queue.
-6. Check the result for each demo. **Stop after this demo** keeps completed additions. You can run the batch again to finish the rest. When you return to the 0.3.7 clinician tab, the list updates without interrupting playback. If an edit is in progress or an older tab is open, save the edit and press **Ctrl+R**. Choose option **3** in **Start-Clinician.cmd** to open the real queue locally.
+6. Check the result for each demo. **Stop after this demo** keeps completed additions. You can run the batch again to finish the rest. When you return to the 0.3.8 clinician tab, the list updates without interrupting playback. If an edit is in progress or an older tab is open, save the edit and press **Ctrl+R**. Choose option **3** in **Start-Clinician.cmd** to open the real queue locally.
 
 **Already queued** and **Withdrawn** stay untouched, including all reviewer decisions. A conflicting demo number is blocked. For **Queued · check playback**, check the saved copy before trying the single-video workflow. Playback verification checks the saved path, size and modification time. A batch never replaces an existing snapshot or restores a withdrawn recording. Use **Refresh** to check for changes by another tab.
 
@@ -177,7 +179,7 @@ The three validated exports include only active, explicitly finished primary cli
 
 The negative and correction exports omit videos with no applicable examples. Nothing here triggers model training or changes detection thresholds.
 
-Do not save edits into the generated JSON. The SQLite database is authoritative. If a viewer locks the file, close it and click Retry. A repeated request carries the same operation ID. A conflicting tab receives an error and must reload. Unconfirmed changes are held in the open tab until retry. A refresh during an unresolved failure can lose the unsent change.
+Do not save edits into the generated JSON. The SQLite database is authoritative. If a viewer locks the file, close it and click Retry. A repeated request carries the same operation ID. A conflict blocks overwriting newer changes. Review the pending operation before discarding it. Submitted changes awaiting confirmation can be recovered in the same browser when encrypted storage is available. Keep the tab open until the server confirms the save.
 
 Each entry in `reviews.json` under `videos` contains the clip hash, anonymous alias, source frame count, duration, detector and AI versions, source records, coverage, decisions, manual entries, pending IDs, human events, status and revision. Coverage values use the order AI, program. Timing is in integer milliseconds with inclusive start and exclusive end. A null end indicates an instant. The final positive intervals are in `humanEvents`, with `sourceIds` linking to the original entries. Exclude pending and unassessed observations from scoring. Draft and withdrawn reviews have an empty `humanEvents` array. This clinician file has its own schema and does not overwrite or substitute for the AI input JSON.
 

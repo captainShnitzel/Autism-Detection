@@ -1,5 +1,9 @@
 """Private review service. Never mount the analysis application here."""
 import json
+import base64
+import hmac
+import os
+import secrets
 from pathlib import Path
 import sqlite3
 import time
@@ -12,6 +16,7 @@ from starlette.routing import Route
 
 from projects import ProjectError
 from .auth import Auth, OtherAccount
+from . import recovery
 from .records import FULL_ROLES, Store, check
 
 PUBLIC = Path(__file__).with_name("public")
@@ -37,6 +42,33 @@ async def body(request):
     return value
 
 
+def recovery_secret(root):
+    # A different data directory or server identity must not unlock old submissions.
+    path = Path(root)/"pending.key"
+    if not path.exists():
+        temp = recovery.temp_path(path.parent)
+        try:
+            temp.write_bytes(secrets.token_bytes(32))
+            recovery.flush(temp)
+            try:
+                # Do not replace another server's key if it won the startup race.
+                os.link(temp, path)
+                recovery.sync_dir(path.parent)
+            except FileExistsError:
+                pass
+        finally:
+            temp.unlink(missing_ok=True)
+    secret = path.read_bytes()
+    if len(secret) != 32:
+        raise OSError("Invalid pending.key. Check the private review directory.")
+    return secret
+
+
+def edit_key(secret, user, actor, review, clip, fingerprint):
+    context = json.dumps(["pending-v1", user, actor, review, clip, fingerprint]).encode()
+    return base64.b64encode(hmac.digest(secret, context, "sha256")).decode("ascii")
+
+
 def service(root, origin, config=None, synthetic=False, *, progress=None, owner_only=False):
     check(progress is None or (synthetic and config),"Progress is for Google practice only.")
     check(not owner_only or (synthetic and config and config.get("owner")),
@@ -46,15 +78,16 @@ def service(root, origin, config=None, synthetic=False, *, progress=None, owner_
           "Google sign-in is required for remote review of recordings.")
     store = Store(root)
     store.export()
+    secret = recovery_secret(root)
     auth = Auth(origin,config,Path(root)/"reviewer.account",owner_only=owner_only)
     host = urlsplit(origin).netloc.lower()
 
     async def endpoint(request):
         route = request.url.path
-        if route in ("/","/review.css","/review.js"):
+        if route in ("/","/review.css","/review.js","/pending.js"):
             name = "index.html" if route=="/" else route[1:]
             return FileResponse(PUBLIC/name,media_type={"index.html":"text/html","review.css":"text/css",
-                "review.js":"text/javascript"}[name])
+                "review.js":"text/javascript","pending.js":"text/javascript"}[name])
         if request.method=="POST":
             check(request.headers.get("origin")==origin,"Wrong origin.",403)
         if route=="/login" and config:
@@ -129,7 +162,8 @@ def service(root, origin, config=None, synthetic=False, *, progress=None, owner_
             if progress:
                 progress.saved((review,state["revision"]))
         else:
-            state = await run_in_threadpool(store.get,clip,review)
+            state, fingerprint = await run_in_threadpool(store.load_review,clip,review)
+            state["pendingKey"] = edit_key(secret, session["user"], actor, review, clip, fingerprint)
             if progress:
                 progress.loaded((review,state["revision"]))
         # Personal identity belongs only in the host audit log.
@@ -149,13 +183,15 @@ def service(root, origin, config=None, synthetic=False, *, progress=None, owner_
             response = JSONResponse({"error":str(exc)},status_code=exc.status)
         except (ValueError,TypeError,KeyError,OverflowError,RecursionError):
             response = JSONResponse({"error":"Invalid data."},status_code=400)
-        except (OSError,sqlite3.Error):
+        except (OSError,sqlite3.Error) as exc:
+            print("Review storage error:", type(exc).__name__,
+                  "Check database, free space, backup drive and export locks.", flush=True)
             response = JSONResponse({"error":"Storage unavailable. Retry."},status_code=503)
         response.headers.update(HEADERS)
         return response
 
     routes = [Route(p,handle,methods=["GET"]) for p in
-              ("/","/review.css","/review.js","/session","/videos","/media/{clip}")]
+              ("/","/review.css","/review.js","/pending.js","/session","/videos","/media/{clip}")]
     routes += [Route("/videos/{clip}",handle,methods=["GET","POST"]), Route("/logout",handle,methods=["POST"])]
     if config:
         routes += [Route("/login",handle),Route("/callback",handle)]

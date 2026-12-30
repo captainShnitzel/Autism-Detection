@@ -1,4 +1,6 @@
-# Gaze Review 0.3.7 · Clinician review
+# Gaze Review 0.3.8 · Clinician review
+
+**Save protection.** See [Backup and recovery](RECOVERY.md) for verified SQLite generations, encrypted browser retries, second-drive setup and offline recovery.
 
 **Review before using examples.** The Hebrew editor asks for a reason when the reviewer rejects a prediction. Only an explicit finding that the event never happened can create a negative example. The reviewer must address every suggestion, [resolve overlaps](CLINICIAN.md#resolving-overlaps) and clear contradictory decisions before finishing.
 
@@ -18,15 +20,17 @@ Side-view analysis now processes independent face model calls concurrently and r
 
 ## Upgrade from a previous local clinician installation
 
-Save your edits and stop any public route, review service and analysis app before upgrading. In PowerShell, run these commands from the previous Gaze Review worktree. They create a sibling worktree and preserve your staged and unstaged files.
+Wait for confirmed saves, stop the dedicated Funnel, and close the clinician server and analysis app. Preserve a private offline copy of the clinician data directory. From your existing working project folder, use PowerShell to create a separate checkout.
 
 ```powershell
-git fetch origin
-git worktree add --track -b gaze-v0.3.7-clinician ..\Gaze-Review-0.3.7 origin/gaze-v0.3.7-clinician
-..\Gaze-Review-0.3.7\Use-Existing-Setup.cmd
+git fetch origin gaze-v0.3.8-clinician:refs/remotes/origin/gaze-v0.3.8-clinician
+if ($LASTEXITCODE -ne 0) { throw "Fetch failed" }
+git worktree add --track -b gaze-v0.3.8-clinician ..\Gaze-Review-0.3.8 origin/gaze-v0.3.8-clinician
+if ($LASTEXITCODE -ne 0) { throw "Worktree creation failed" }
+..\Gaze-Review-0.3.8\Use-Existing-Setup.cmd
 ```
 
-The helper links existing model and environment directories with Windows junctions and starts the new copy. Keep the original directory. Both installations use the same default local data directory. For subsequent launches use **Run-Gaze-Review.cmd** in the new directory. Use **Start-Clinician.cmd** there to open the separate review service. For a fresh setup, run the launchers directly.
+The helper links existing environments and models, then launches the analysis app. Keep the old project folder. Both versions share the default data directory, so use only one release at a time. Run **Start-Clinician.cmd** from the new worktree. Rehearse with option **1**, then check the real queue locally with option **3** before enabling remote access with option **5**. Stop each service before starting the next. See [Backup and recovery](RECOVERY.md) for details.
 
 # Gaze Review v0.2.31 · Annotation review
 
